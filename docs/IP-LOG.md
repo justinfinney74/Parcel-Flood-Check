@@ -4702,3 +4702,26 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500 and Ventura/Oxnard/Camarillo/Simi still skipped; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville downtown assessed REST missing; Mendocino host unreachable from this VM; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — Paso Robles PRCityOpenData assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPasoRoblesCa` public PRCityOpenData LandValue+ImprvValue+NetValue |
+| `src/lib/data/parcel-tax.ts` | Routing before Santa Barbara; SLO neighbor cities/zips no longer enter the Santa Barbara 9345x/9346x net |
+
+### Data-sourcing methods
+- Paso Robles public `maps.prcity.com/server/rest/services/PRCityOpenData/MapServer/37` publishes LandValue, ImprvValue, NetValue, FULL_ADDR, SitusNo, SitusSt, LegalDesc, StatusDate, BaseDate, YearBuilt, TotSqFt, ACRES, and PrimLUCDes. Count 14,903. LandValue>0: 14,231. NetValue>0: 14,088. SitusNo is numeric. StatusDate and BaseDate are YYYYMMDD numbers. Owner name is not on the extract.
+- Address query is `SitusNo` plus SitusSt stem, then FULL_ADDR. Point fallback requires the house number and street stem. Headline uses NetValue when present.
+- Santa Barbara hint previously treated every 9345x/9346x ZIP as Santa Barbara County. Templeton `550 Main St, 93465` returned a Los Alamos Santa Barbara parcel. That ZIP net now excludes Templeton, Paso Robles, Atascadero, San Miguel, Santa Margarita, and Shandon. Santa Maria `201 E Main St, 93454` still routes to the Santa Barbara adapter.
+- Watchdog: board not idle. Running sidecars included this PR3 hunt, Lancaster PR two, Plains metro, Florida county deepen, and Florida prior-sale sweep. No relaunch. ERROR ids remain killedForever.
+
+### Samples
+- `1103 Spring St, Paso Robles, CA 93446` → APN 009-093-071 NetValue 20335144 / BaseDate year 2024 / legal CY PR SPR HOTEL TR PTN LT A.
+- `4515 Beacon Rd, Paso Robles, CA 93446` → APN 015-072-001 NetValue 262489.
+- `3200 Spring St, Paso Robles, CA 93446` → APN 008-042-016 NetValue 17279945.
+- Templeton `550 Main St` now skips instead of returning Los Alamos. SLO city `990 Palm St` still returns 523781. Thousand Oaks `140 E Thousand Oaks Blvd` still returns 6269214.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500; San Mateo countywide LANDVALUE not on public FS; Foster City 403; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; SLO County countywide outside Paso Robles and SLO city; Templeton/Atascadero assessed REST missing; Gilroy; San Benito TLS timeout; Watsonville downtown; Mendocino host unreachable; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.

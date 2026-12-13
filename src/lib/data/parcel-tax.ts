@@ -47265,6 +47265,210 @@ async function lookupSloCityCa(
   }
 }
 
+/** City of Paso Robles CA — PRCityOpenData parcels LandValue+ImprvValue+NetValue. */
+const PASO_ROBLES_CA_PARCELS_URL =
+  "https://maps.prcity.com/server/rest/services/PRCityOpenData/MapServer/37/query";
+const PASO_ROBLES_CA_OUT_FIELDS =
+  "APN,APN_11,FULL_ADDR,SitusNo,SitusSt,City,ZIP,LandValue,ImprvValue,NetValue,LegalDesc,StatusDate,BaseDate,YearBuilt,TotSqFt,ACRES,PrimLUCDes,IN_CITY";
+
+function pasoRoblesCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetValue")) ?? 0;
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprvValue")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+function pasoRoblesCaDate(raw: unknown): string | null {
+  const n = num(raw);
+  if (n == null) return sanJoseCaDate(raw);
+  return sanJoseCaDate(String(Math.trunc(n)));
+}
+
+function pasoRoblesCaMatchesStreet(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situs = String(readAttr(attrs, "FULL_ADDR") ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  if (!situs) return false;
+  if (numStr && !situs.startsWith(`${numStr} `)) return false;
+  if (stem && !situs.includes(stem.toUpperCase())) return false;
+  return true;
+}
+
+async function lookupPasoRoblesCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Paso Robles CA PRCityOpenData parcels (LandValue+ImprvValue+NetValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem && Number.isFinite(Number(parts.num))
+        ? await queryArcgisWhereBest(
+            PASO_ROBLES_CA_PARCELS_URL,
+            `SitusNo=${Number(parts.num)} AND UPPER(SitusSt) LIKE '%${stem}%'`,
+            PASO_ROBLES_CA_OUT_FIELDS,
+            pasoRoblesCaScore,
+          )
+        : null;
+    if (attrs && !pasoRoblesCaMatchesStreet(attrs, numStr, stem)) attrs = null;
+    if ((!attrs || pasoRoblesCaScore(attrs) <= 0) && parts && stem) {
+      const byAddr = await queryArcgisWhereBest(
+        PASO_ROBLES_CA_PARCELS_URL,
+        `UPPER(FULL_ADDR) LIKE '${numStr} %${stem}%'`,
+        PASO_ROBLES_CA_OUT_FIELDS,
+        pasoRoblesCaScore,
+      );
+      if (byAddr && pasoRoblesCaMatchesStreet(byAddr, numStr, stem)) {
+        attrs = byAddr;
+      }
+    }
+    if (!attrs || pasoRoblesCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        PASO_ROBLES_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || pasoRoblesCaMatchesStreet(pointAttrs, numStr, stem)) &&
+        pasoRoblesCaScore(pointAttrs) > 0
+      ) {
+        attrs = pointAttrs;
+      } else if (!attrs && pointAttrs && (!parts || pasoRoblesCaMatchesStreet(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Paso Robles parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_11") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprvValue"));
+    const net = num(readAttr(attrs, "NetValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situsStreet = readAttr(attrs, "FULL_ADDR");
+    const zipRaw = readAttr(attrs, "ZIP");
+    const situs =
+      [
+        situsStreet != null && String(situsStreet).trim()
+          ? String(situsStreet).replace(/\s+/g, " ").trim()
+          : null,
+        "Paso Robles",
+        zipRaw != null && String(zipRaw).trim() ? String(zipRaw).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "TotSqFt"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "PrimLUCDes");
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const statusDate = pasoRoblesCaDate(readAttr(attrs, "StatusDate"));
+    const baseRaw = num(readAttr(attrs, "BaseDate"));
+    const valuationYear =
+      baseRaw != null && baseRaw >= 19000101
+        ? Math.trunc(baseRaw / 10000)
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Luis Obispo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          valuationYear != null && valuationYear > 1900 ? valuationYear : null,
+        history: [
+          {
+            year:
+              valuationYear != null && valuationYear > 1900
+                ? valuationYear
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Paso Robles assessed).`
+                : "Paso Robles NetValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: statusDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.prcity.com/",
+        imapLabel: parcelId
+          ? `Paso Robles APN ${parcelId}`
+          : "Paso Robles parcels",
+        method:
+          "SitusNo+SitusSt then FULL_ADDR and valued point on PRCityOpenData/MapServer/37. LandValue+ImprvValue+NetValue (LandValue>0: 14,231 of 14,903). County SLO parcels remain APN/assmt-only.",
+        disclaimer:
+          "Paso Robles LandValue/ImprvValue/NetValue are Prop 13 assessed amounts from the city open-data extract for tax education — not a listing price or insurance quote. Owner name is not on the extract.",
+        ownerName: null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Paso Robles parcel request failed",
+    };
+  }
+}
+
 /** Scotts Valley CA — public parcel viewer Land+Improvements+Adjusted_Net_Taxable_Value. */
 const SCOTTS_VALLEY_CA_PARCELS_URL =
   "https://services6.arcgis.com/B40wkQx76bHpW2GH/arcgis/rest/services/PUBLIC_Scotts_Valley_Parcel_Viewer_V26_06_15_WFL1/FeatureServer/3/query";
@@ -59692,8 +59896,49 @@ async function lookupParcelTaxAdapters(input: {
     return lookupOrangeCa(input.lat, input.lng, input.address);
   }
 
+  // Paso Robles before Santa Barbara: 93446/93447 match the SB 9345x zip net.
+  const pasoRoblesNeighbor =
+    addr.includes("TEMPLETON") ||
+    addr.includes("ATASCADERO") ||
+    addr.includes("SAN MIGUEL") ||
+    addr.includes("SANTA MARGARITA") ||
+    addr.includes("SAN LUIS OBISPO");
+  const pasoRoblesNamed =
+    addr.includes("PASO ROBLES") || addr.includes("EL PASO DE ROBLES");
+  const pasoRoblesZip = /\b9344[67]\b/.test(addr);
+  const pasoRoblesBbox =
+    input.lng >= -120.73 &&
+    input.lng <= -120.55 &&
+    input.lat >= 35.57 &&
+    input.lat <= 35.71;
+  const pasoRoblesCaHint =
+    input.regionCode === "CA" &&
+    !pasoRoblesNeighbor &&
+    (pasoRoblesNamed || pasoRoblesZip || pasoRoblesBbox);
+  if (pasoRoblesCaHint) {
+    const paso = await lookupPasoRoblesCa(input.lat, input.lng, input.address);
+    if (paso.status === "ok" || pasoRoblesNamed || pasoRoblesZip) {
+      return paso;
+    }
+  }
+
+  const santaBarbaraSloNeighbor =
+    addr.includes("TEMPLETON") ||
+    addr.includes("ATASCADERO") ||
+    addr.includes("PASO ROBLES") ||
+    addr.includes("SAN MIGUEL") ||
+    addr.includes("SANTA MARGARITA") ||
+    addr.includes("SHANDON") ||
+    addr.includes("SAN LUIS OBISPO") ||
+    /\b93422\b/.test(addr) ||
+    /\b9344[67]\b/.test(addr) ||
+    /\b93451\b/.test(addr) ||
+    /\b93453\b/.test(addr) ||
+    /\b93461\b/.test(addr) ||
+    /\b93465\b/.test(addr);
   const santaBarbaraCaHint =
     input.regionCode === "CA" &&
+    !santaBarbaraSloNeighbor &&
     (county.includes("SANTA BARBARA") ||
       addr.includes("SANTA BARBARA") ||
       addr.includes("SANTA MARIA") ||
