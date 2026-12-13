@@ -4716,6 +4716,20 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LIX: NE sale/legal/class + SF/OP/Jefferson
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | NE statewide deepen: ImpSF, Classification_Code, Source_Document book/page, Other_Impr_Value/Ag_Land_Value, Parcel_URL; `lookupSiouxFallsSd` city TOTAL; `lookupOverlandParkKs` TotalValue; `lookupJeffersonKs` FinalTotal |
+
+### Data-sourcing methods
+- NE StatewideParcelsExternal still has no owner name. Deepen maps Sales_Value/Sales_Date, Legal_Description, Source_Document (`book~page`), ImpSF, Classification_Code/Zoning, acres, Parcel_URL.
+- Sioux Falls: Minnehaha `Equalization/AssessedValues/MapServer/1` City Assessed Values `TOTAL` + `OWNNAME1` + `LEGAL`. City hall TOTAL=0 is skipped.
+- Johnson KS AIMS Property remains token 499. Workaround: Overland Park `Population_Estimate_Test` MapServer/0 `TotalValue`/`LandValue`/`ImprovedValue` (city-only; owner not on extract).
+- Jefferson County KS `JFKS.GIS.ParcelOrion_Public_V4` FeatureServer/0 `FinalTotal` + `PartyName` + legal + BOOK/PAGE.
+- Wyandotte UGMAPS still owner/situs only; no public FinalTotal layer found this retry.
+
 ### Premium / scoring
 No formula change.
 

@@ -20546,6 +20546,164 @@ async function queryJohnsonKsByAddress(
   }
 }
 
+/** Overland Park KS Population Estimate — TotalValue (public city extract). */
+const OVERLAND_PARK_KS_PARCELS_URL =
+  "https://maps.opkansas.org/mapping/rest/services/Population_Estimate_Test/MapServer/0/query";
+const OVERLAND_PARK_KS_OUT_FIELDS =
+  "TaxPropertyID,SitAddLine1,TotalValue,LandValue,ImprovedValue,YearBuilt,FuncDesc";
+
+async function queryOverlandParkKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(OVERLAND_PARK_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TotalValue > 0 AND (UPPER(SitAddLine1) LIKE '${safe}%' OR UPPER(SitAddLine1) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set("outFields", OVERLAND_PARK_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    return (
+      feats.find((f) => {
+        const v = num(readAttr(f.attributes, "TotalValue"));
+        return v != null && v > 0;
+      })?.attributes ?? feats[0]?.attributes ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOverlandParkKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Overland Park KS Population Estimate (TotalValue)";
+  try {
+    const attrs =
+      (await queryOverlandParkKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        OVERLAND_PARK_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: OVERLAND_PARK_KS_OUT_FIELDS,
+          where: "TotalValue > 0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        OVERLAND_PARK_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Overland Park KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TotalValue"));
+    const land = num(readAttr(attrs, "LandValue"));
+    const improv = num(readAttr(attrs, "ImprovedValue"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pid = readAttr(attrs, "TaxPropertyID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "SitAddLine1");
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const landUseRaw = readAttr(attrs, "FuncDesc");
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd ? undefined : "Overland Park parcel matched; TotalValue unavailable.",
+      data: marketUsd
+        ? {
+            county: "Johnson",
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress:
+              site != null ? `${String(site).trim()}, Overland Park, KS` : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || improv != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · improved $${improv?.toLocaleString() ?? "—"} (Overland Park TotalValue).`
+                    : "Overland Park TotalValue — educational, not a listing price.",
+              },
+            ],
+            acres: null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl:
+              "https://maps.opkansas.org/mapping/rest/services/Population_Estimate_Test/MapServer/0",
+            imapLabel: idStr ? `Overland Park ${idStr}` : "Overland Park GIS",
+            method:
+              "SitAddLine1 then envelope/point on Overland Park Population_Estimate_Test (TotalValue). Johnson AIMS Property remains token-gated.",
+            disclaimer:
+              "Overland Park KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Johnson County Appraiser.",
+            ownerName: null,
+            legalDescription: null,
+            ownershipHistory: [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Overland Park KS parcel request failed",
+    };
+  }
+}
+
 async function lookupJohnsonKs(
   lat: number,
   lng: number,
@@ -20833,7 +20991,7 @@ async function lookupLancasterNe(
 const NE_STATEWIDE_PARCELS_URL =
   "https://gis.ne.gov/enterprise/rest/services/StatewideParcelsExternal/MapServer/0/query";
 const NE_STATEWIDE_OUT_FIELDS =
-  "State_PID,Parcel_ID,County_ID,Situs_Address,Ph_Full_Address,Ph_City,Ph_Zip5,Ph_Rd_Num,Ph_Rd_Name,Total_Assessed_Value,Land_Value,Improvements_Value,Sales_Value,Sales_Date,Legal_Description,GIS_Acres,BuildingYear";
+  "State_PID,Parcel_ID,County_ID,Situs_Address,Ph_Full_Address,Ph_City,Ph_Zip5,Ph_Rd_Num,Ph_Rd_Name,Total_Assessed_Value,Land_Value,Improvements_Value,Other_Impr_Value,Ag_Land_Value,Sales_Value,Sales_Date,Sale_Useability,Legal_Description,GIS_Acres,Acres_Deeded,BuildingYear,ImpSF,Classification_Code,Property_Parcel_Type,Zoning,Source_Document,Parcel_URL,CAMAUpdate";
 
 async function queryNeStatewideByAddress(
   countyId: string,
@@ -20939,8 +21097,18 @@ async function lookupNeStatewideCounty(
     const marketUsd = total != null && total > 0 ? Math.round(total) : null;
     const land = num(readAttr(attrs, "Land_Value"));
     const improv = num(readAttr(attrs, "Improvements_Value"));
-    const acres = num(readAttr(attrs, "GIS_Acres"));
+    const acresGis = num(readAttr(attrs, "GIS_Acres"));
+    const acresDeed = num(readAttr(attrs, "Acres_Deeded"));
+    const acres =
+      acresGis != null && acresGis > 0
+        ? acresGis
+        : acresDeed != null && acresDeed > 0
+          ? acresDeed
+          : null;
     const yearBuilt = num(readAttr(attrs, "BuildingYear"));
+    const living = num(readAttr(attrs, "ImpSF"));
+    const otherImpr = num(readAttr(attrs, "Other_Impr_Value"));
+    const agLand = num(readAttr(attrs, "Ag_Land_Value"));
     const sale = num(readAttr(attrs, "Sales_Value"));
     const saleDateRaw = readAttr(attrs, "Sales_Date");
     const saleDate =
@@ -20954,6 +21122,27 @@ async function lookupNeStatewideCounty(
       legalRaw != null && String(legalRaw).trim().length >= 4
         ? String(legalRaw).replace(/\s+/g, " ").trim()
         : null;
+    const classRaw =
+      readAttr(attrs, "Classification_Code") ??
+      readAttr(attrs, "Property_Parcel_Type") ??
+      readAttr(attrs, "Zoning");
+    const landUse =
+      classRaw != null && String(classRaw).trim()
+        ? String(classRaw).trim()
+        : null;
+    const docRaw = readAttr(attrs, "Source_Document");
+    const doc =
+      docRaw != null && String(docRaw).trim()
+        ? String(docRaw).trim()
+        : null;
+    const docParts = doc?.split("~") ?? [];
+    const deedBook = docParts[0]?.trim() || null;
+    const deedPage = docParts[1]?.trim() || null;
+    const parcelUrlRaw = readAttr(attrs, "Parcel_URL");
+    const parcelUrl =
+      parcelUrlRaw != null && String(parcelUrlRaw).trim().startsWith("http")
+        ? String(parcelUrlRaw).trim()
+        : imapUrl;
     const slug = county.toLowerCase().replace(/\s+/g, "-");
     const transfers: ParcelTransferRow[] = [];
     if (sale != null && sale > 0) {
@@ -20963,7 +21152,7 @@ async function lookupNeStatewideCounty(
         amountUsd: Math.round(sale),
         grantor: null,
         grantee: null,
-        deedRef: null,
+        deedRef: doc,
         source: `${county} NE Sales_Value`,
       });
     }
@@ -20989,26 +21178,26 @@ async function lookupNeStatewideCounty(
             marketOrJustUsd: marketUsd,
             taxAmountUsd: null,
             note:
-              land != null || improv != null
-                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} (${county} Total_Assessed_Value).`
+              land != null || improv != null || otherImpr != null || agLand != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${improv?.toLocaleString() ?? "—"} · other impr $${otherImpr?.toLocaleString() ?? "—"} · ag land $${agLand?.toLocaleString() ?? "—"} (${county} Total_Assessed_Value).`
                 : `${county} County NE Total_Assessed_Value — educational, not a listing price.`,
           },
         ],
         acres: acres != null && acres > 0 ? acres : null,
-        landUse: null,
+        landUse,
         yearBuilt:
           yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
-        livingAreaSqft: null,
+        livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
         lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
         lastSaleDate: saleDate,
-        deedBook: null,
-        deedPage: null,
-        imapUrl,
+        deedBook,
+        deedPage,
+        imapUrl: parcelUrl,
         imapLabel: idStr
           ? `${county} NE parcel ${idStr}`
           : `${county} County Assessor`,
-        method: `Ph_Full_Address/Situs then envelope on NE StatewideParcelsExternal filtered County_ID=${countyId} (Total_Assessed_Value + Sales_Value).`,
-        disclaimer: `${county} County NE assessed values and sales are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${county} County Assessor. Owner name is not published on the statewide extract.`,
+        method: `Ph_Full_Address/Situs then envelope on NE StatewideParcelsExternal filtered County_ID=${countyId} (Total_Assessed_Value + Sales_Value + Legal_Description + Source_Document + ImpSF + Classification_Code).`,
+        disclaimer: `${county} County NE assessed values, sales, legal, class, and deed references are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${county} County Assessor. Owner name is not published on the statewide extract.`,
         ownerName: null,
         legalDescription: legal,
         ownershipHistory: transfers,
@@ -48397,6 +48586,183 @@ async function lookupMinnehahaSd(
   }
 }
 
+/** Sioux Falls city assessed values on Minnehaha Equalization layer 1. */
+const SIOUX_FALLS_SD_PARCELS_URL =
+  "https://gis.minnehahacounty.gov/minnemap/rest/services/Equalization/AssessedValues/MapServer/1/query";
+const SIOUX_FALLS_SD_OUT_FIELDS =
+  "TAG,ADDRESS,OWNNAME1,OWNNAME2,TOTAL,LEGAL,LANDUSE,SQFT,ACREAGE,MRRDID";
+
+async function querySiouxFallsSdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(SIOUX_FALLS_SD_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TOTAL > 0 AND (UPPER(ADDRESS) LIKE '${safe}%' OR UPPER(ADDRESS) LIKE '%${safe}%')`,
+  );
+  url.searchParams.set("outFields", SIOUX_FALLS_SD_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0 (educational)" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    return (
+      feats.find((f) => {
+        const v = num(readAttr(f.attributes, "TOTAL"));
+        return v != null && v > 0;
+      })?.attributes ?? feats[0]?.attributes ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSiouxFallsSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sioux Falls SD City Assessed Values (TOTAL)";
+  try {
+    const attrs =
+      (await querySiouxFallsSdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SIOUX_FALLS_SD_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SIOUX_FALLS_SD_OUT_FIELDS,
+          where: "TOTAL > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SIOUX_FALLS_SD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sioux Falls SD city parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pid = readAttr(attrs, "TAG") ?? readAttr(attrs, "MRRDID");
+    const idStr = pid != null ? String(pid).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const ownerRaw = readAttr(attrs, "OWNNAME1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const landUseRaw = readAttr(attrs, "LANDUSE");
+    const living = num(readAttr(attrs, "SQFT"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : "Sioux Falls city parcel matched; TOTAL unavailable.",
+      data: marketUsd
+        ? {
+            county: "Minnehaha",
+            regionCode: "SD",
+            parcelId: idStr,
+            situsAddress: site != null ? `${String(site).trim()}, Sioux Falls, SD` : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note: "Sioux Falls City Assessed Values TOTAL — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt: null,
+            livingAreaSqft: living != null && living > 0 ? Math.round(living) : null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl:
+              "https://gis.minnehahacounty.gov/minnemap/rest/services/Equalization/AssessedValues/MapServer/1",
+            imapLabel: idStr ? `Sioux Falls TAG ${idStr}` : "Sioux Falls Equalization",
+            method:
+              "ADDRESS then envelope/point on Minnehaha Equalization/AssessedValues MapServer/1 (TOTAL + OWNNAME1 + LEGAL).",
+            disclaimer:
+              "Sioux Falls assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with Minnehaha County Equalization.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "sioux-falls-sd-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Sioux Falls OWNNAME1",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Sioux Falls SD parcel request failed",
+    };
+  }
+}
+
 /** Lincoln County SD ParcelRelate — Address join to DBO.GIS_Parcels Value*. */
 const LINCOLN_SD_PARCELS_URL =
   "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/0/query";
@@ -48638,6 +49004,184 @@ async function lookupElkKs(
       status: "unavailable",
       source,
       note: e instanceof Error ? e.message : "Elk County KS parcel request failed",
+    };
+  }
+}
+
+/** Jefferson County KS ParcelOrion Public V4 — FinalTotal + PartyName. */
+const JEFFERSON_KS_PARCELS_URL =
+  "https://services1.arcgis.com/tpr1e2h7Rmn9C5oc/ArcGIS/rest/services/JFKS_GIS_ParcelOrion_Public_V4/FeatureServer/0/query";
+const JEFFERSON_KS_OUT_FIELDS =
+  "PID,PARCELNUM,KSPID,PropertyAddress,City,FinalTotal,FinalLand,FinalBuilding,PartyName,LegalDescription,ACRES,BOOK,PAGE,QuickRefID";
+
+async function queryJeffersonKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JEFFERSON_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `FinalTotal>0 AND UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", JEFFERSON_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FinalTotal DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJeffersonKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Jefferson County KS ParcelOrion (FinalTotal)";
+  try {
+    const attrs =
+      (await queryJeffersonKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JEFFERSON_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JEFFERSON_KS_OUT_FIELDS,
+          where: "FinalTotal>0",
+          resultRecordCount: 5,
+          orderByFields: "FinalTotal DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JEFFERSON_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jefferson County KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "FinalTotal"));
+    const land = num(readAttr(attrs, "FinalLand"));
+    const bldg = num(readAttr(attrs, "FinalBuilding"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin =
+      readAttr(attrs, "KSPID") ??
+      readAttr(attrs, "QuickRefID") ??
+      readAttr(attrs, "PID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const ownerRaw = readAttr(attrs, "PartyName");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd ? undefined : "Jefferson County KS parcel matched; FinalTotal unavailable.",
+      data: marketUsd
+        ? {
+            county: "Jefferson",
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Jefferson FinalTotal).`
+                    : "Jefferson County KS FinalTotal — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse: null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: book != null && String(book).trim() ? String(book).trim() : null,
+            deedPage: page != null && String(page).trim() ? String(page).trim() : null,
+            imapUrl:
+              "https://services1.arcgis.com/tpr1e2h7Rmn9C5oc/ArcGIS/rest/services/JFKS_GIS_ParcelOrion_Public_V4/FeatureServer/0",
+            imapLabel: idStr ? `Jefferson KS ${idStr}` : "Jefferson County KS GIS",
+            method:
+              "PropertyAddress then envelope/point on JFKS ParcelOrion_Public_V4 (FinalTotal + PartyName + LegalDescription).",
+            disclaimer:
+              "Jefferson County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Jefferson County Appraiser.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "jefferson-ks-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef:
+                      book != null || page != null
+                        ? `${book ?? ""}/${page ?? ""}`.replace(/^\/|\/$/g, "")
+                        : null,
+                    source: "Jefferson KS PartyName",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jefferson County KS parcel request failed",
     };
   }
 }
@@ -54694,9 +55238,20 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    const overlandParkKsHint =
+      addr.includes("OVERLAND PARK") ||
+      /\b6620[0-9]\b/.test(addr) ||
+      /\b6621[0-9]\b/.test(addr) ||
+      /\b6622[0-4]\b/.test(addr) ||
+      (input.lng >= -94.78 &&
+        input.lng <= -94.62 &&
+        input.lat >= 38.88 &&
+        input.lat <= 39.02);
+    if (overlandParkKsHint) {
+      return lookupOverlandParkKs(input.lat, input.lng, input.address);
+    }
     const johnsonKsHint =
       county.includes("JOHNSON") ||
-      addr.includes("OVERLAND PARK") ||
       addr.includes("OLATHE") ||
       addr.includes("LENEXA") ||
       addr.includes("GARDNER") ||
@@ -54779,6 +55334,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.48);
     if (elkKsHint) {
       return lookupElkKs(input.lat, input.lng, input.address);
+    }
+    const jeffersonKsHint =
+      county.includes("JEFFERSON") ||
+      addr.includes("OSKALOOSA") ||
+      addr.includes("VALLEY FALLS") ||
+      addr.includes("MERIDEN") ||
+      addr.includes("NORTONVILLE") ||
+      addr.includes("MCLOUTH") ||
+      addr.includes("WINCHESTER") ||
+      (addr.includes("PERRY") && addr.includes("KS")) ||
+      /\b6606[6]\b/.test(addr) ||
+      /\b6607[3]\b/.test(addr) ||
+      /\b6651[2]\b/.test(addr) ||
+      /\b6606[0]\b/.test(addr) ||
+      /\b6605[4]\b/.test(addr) ||
+      /\b6609[7]\b/.test(addr) ||
+      (input.lng >= -95.41 &&
+        input.lng <= -95.39 &&
+        input.lat >= 39.18 &&
+        input.lat <= 39.20);
+    if (jeffersonKsHint) {
+      return lookupJeffersonKs(input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
@@ -56183,7 +56760,9 @@ async function lookupParcelTaxAdapters(input: {
     if (lincolnSdHint) {
       return lookupLincolnSd(input.lat, input.lng, input.address);
     }
-    if (addr.includes("SIOUX FALLS")) {
+    if (addr.includes("SIOUX FALLS") || /\b5710[0-9]\b/.test(addr) || /\b5719[0-9]\b/.test(addr)) {
+      const cityHit = await lookupSiouxFallsSd(input.lat, input.lng, input.address);
+      if (cityHit.status === "ok" && cityHit.data) return cityHit;
       const lincolnHit = await lookupLincolnSd(input.lat, input.lng, input.address);
       if (lincolnHit.status === "ok" && lincolnHit.data) return lincolnHit;
     }
