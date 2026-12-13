@@ -5832,3 +5832,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Suffolk Total_Value.
+
+## 2026-12-13 — Isle of Wight County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupIsleOfWightVa` TOT_VAL; Smithfield routing before Suffolk |
+
+### Data-sourcing methods
+- Isle of Wight IOW_Parcels FeatureServer/0 — ADDRESS1 then envelope/point. TOT_VAL, land/improvement, owner, sale date, acres, zoning.
+- Smoke: 5337 Tillery Ln, Smithfield VA 23430 → TPIN 06B-01-029, TOT_VAL **$246,500**, owner WILLIAMS MICHAEL & TOSHIKA. Suffolk Wigneil and Hampton Buckroe protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Isle of Wight TOT_VAL.
