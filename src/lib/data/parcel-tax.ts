@@ -52116,7 +52116,16 @@ async function queryCharlestonScValuedNearPoint(
     url.searchParams.set("resultRecordCount", "5");
     url.searchParams.set("f", "json");
     for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
-    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    // gisccapps ENERGOV can stall; cap each attempt so /api/report cannot hang to the smoke 180s abort.
+    let res: Response;
+    try {
+      res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      continue;
+    }
     if (!res.ok) continue;
     const json = (await res.json()) as {
       error?: { message?: string };

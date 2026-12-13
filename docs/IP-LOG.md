@@ -4388,3 +4388,14 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced asse
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced assessed $; Humboldt assessed $.
+
+## 2026-12-13 — Charleston SC ENERGOV timeout cap
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryCharlestonScValuedNearPoint` caps each ENERGOV attempt at 12s so a stalled host cannot hold `/api/report` until the smoke 180s abort. |
+
+### Design note
+- PR #3 CI at `896c780` failed both Actions jobs on `SC Charleston: report fetch TimeoutError` after retry. Vercel stayed green.
+- Cap keeps the funnel moving without dropping the Charleston market.
