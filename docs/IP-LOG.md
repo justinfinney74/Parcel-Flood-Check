@@ -4810,6 +4810,7 @@ No formula change.
 - Grant County SD Parcel Sales layer 14 joins on `PARCEL` for `SALE_PRICE`, `SALE_DATE_YMD`, `BOOK`/`PAGE` when a recent sale exists. Countywide values remain on layer 16.
 - Comanche County KS `forka/CM_Parcels` MapServer/0 publishes `FINALTOTAL`/`OWNER1`/`PROPERTYADDRESS`/`LEGALDESCRIPTION`. Coldwater/Protection/Wilmore routing before Shawnee fallback.
 - Wyandotte values, Johnson AIMS token, Leawood/Merriam/Mission situs-only, Reno hostname, and Butler owner-only extracts remain blocked.
+- Additional District III counties with public assessed totals: Bon Homme/Charles Mix `TC_VALUE`, Douglas/Sanborn/Jerauld `VAL_TOTAL_VALUE_1`, plus sale book/page where the CAMA join publishes them. Hanson parcels still lack a public assessed-total field. Address match also accepts leading-space situs strings used on Charles Mix extracts.
 
 ### Premium / scoring
 No formula change.

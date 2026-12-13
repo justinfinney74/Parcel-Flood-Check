@@ -49132,7 +49132,7 @@ async function queryFirstDistrictSdByAddress(
     const valueWhere = opts.valueWhere ?? `${opts.valueField}>0`;
     url.searchParams.set(
       "where",
-      `${valueWhere} AND UPPER(${opts.situsField}) LIKE '${parsed.num} %${stem}%'`,
+      `${valueWhere} AND (UPPER(${opts.situsField}) LIKE '${parsed.num} %${stem}%' OR UPPER(${opts.situsField}) LIKE '% ${parsed.num} %${stem}%')`,
     );
     url.searchParams.set("outFields", opts.outFields);
     url.searchParams.set("returnGeometry", "false");
@@ -49950,6 +49950,96 @@ const BRULE_SD: FirstDistrictSdCounty = {
   outFields:
     "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES,PROP_BUILT",
   sourceLabel: "Brule County SD District III parcels (TC_VALUE)",
+};
+
+const BON_HOMME_SD: FirstDistrictSdCounty = {
+  county: "Bon Homme",
+  url: "https://gis.districtiii.org/server/rest/services/BON_HOMME_COUNTY_WEB_LAYERS2/MapServer/1/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  acresField: "TC_ACRES",
+  idField: "PARCEL_ID",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES",
+  sourceLabel: "Bon Homme County SD District III parcels (TC_VALUE)",
+};
+
+const CHARLES_MIX_SD: FirstDistrictSdCounty = {
+  county: "Charles Mix",
+  url: "https://gis.districtiii.org/server/rest/services/CHARLES_MIX_WEB_LAYERS3/MapServer/6/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  acresField: "GrossAcres",
+  idField: "Parcelid",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "Parcelid,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,GrossAcres",
+  sourceLabel: "Charles Mix County SD District III parcels (TC_VALUE)",
+};
+
+const DOUGLAS_SD: FirstDistrictSdCounty = {
+  county: "Douglas",
+  url: "https://gis.districtiii.org/server/rest/services/DOUGLAS_COUNTY_WEB_LAYERS/MapServer/3/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Douglas County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const SANBORN_SD: FirstDistrictSdCounty = {
+  county: "Sanborn",
+  url: "https://gis.districtiii.org/server/rest/services/SANBORN_COUNTY_WEB_LAYERS/MapServer/13/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Sanborn County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0.0' AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const JERAULD_SD: FirstDistrictSdCounty = {
+  county: "Jerauld",
+  url: "https://gis.districtiii.org/server/rest/services/JERAULD_COUNTY_WEB_LAYERS/MapServer/9/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Jerauld County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
 
 const HAMLIN_SD: FirstDistrictSdCounty = {
@@ -58313,7 +58403,7 @@ async function lookupParcelTaxAdapters(input: {
       county.includes("BEADLE") ||
       addr.includes("HURON") ||
       addr.includes("HITCHCOCK") ||
-      addr.includes("WESSINGTON") ||
+      (addr.includes("WESSINGTON") && !addr.includes("WESSINGTON SPRINGS")) ||
       addr.includes("WOLSEY") ||
       addr.includes("CARPENTER") ||
       addr.includes("VIRGIL") ||
@@ -58573,6 +58663,102 @@ async function lookupParcelTaxAdapters(input: {
     if (bruleSdHint) {
       return lookupFirstDistrictSdCounty(
         BRULE_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const bonHommeSdHint =
+      county.includes("BON HOMME") ||
+      addr.includes("TYNDALL") ||
+      addr.includes("SPRINGFIELD, SD") ||
+      addr.includes("TABOR") ||
+      addr.includes("AVON") ||
+      addr.includes("SCOTLAND") ||
+      /\b5706[6]\b/.test(addr) ||
+      /\b5706[2]\b/.test(addr) ||
+      (input.lng >= -98.1 &&
+        input.lng <= -97.7 &&
+        input.lat >= 42.9 &&
+        input.lat <= 43.15);
+    if (bonHommeSdHint) {
+      return lookupFirstDistrictSdCounty(
+        BON_HOMME_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const charlesMixSdHint =
+      county.includes("CHARLES MIX") ||
+      addr.includes("WAGNER") ||
+      addr.includes("LAKE ANDES") ||
+      addr.includes("PLATTE") ||
+      /\b5738[0]\b/.test(addr) ||
+      /\b5735[6]\b/.test(addr) ||
+      /\b5736[9]\b/.test(addr) ||
+      (input.lng >= -98.7 &&
+        input.lng <= -98.2 &&
+        input.lat >= 43.0 &&
+        input.lat <= 43.4);
+    if (charlesMixSdHint) {
+      return lookupFirstDistrictSdCounty(
+        CHARLES_MIX_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const douglasSdHint =
+      (county.includes("DOUGLAS") && !addr.includes("NE")) ||
+      addr.includes("ARMOUR") ||
+      addr.includes("DELMONT") ||
+      addr.includes("CORSICA") ||
+      /\b5731[3]\b/.test(addr) ||
+      /\b5733[0]\b/.test(addr) ||
+      (input.lng >= -98.45 &&
+        input.lng <= -98.2 &&
+        input.lat >= 43.25 &&
+        input.lat <= 43.5);
+    if (douglasSdHint) {
+      return lookupFirstDistrictSdCounty(
+        DOUGLAS_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const sanbornSdHint =
+      county.includes("SANBORN") ||
+      addr.includes("WOONSOCKET") ||
+      addr.includes("ARTESIAN") ||
+      addr.includes("LETCHER") ||
+      /\b5738[5]\b/.test(addr) ||
+      (input.lng >= -98.4 &&
+        input.lng <= -98.1 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.15);
+    if (sanbornSdHint) {
+      return lookupFirstDistrictSdCounty(
+        SANBORN_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const jerauldSdHint =
+      county.includes("JERAULD") ||
+      addr.includes("WESSINGTON SPRINGS") ||
+      addr.includes("ALPENA") ||
+      addr.includes("LANE, SD") ||
+      /\b5738[2]\b/.test(addr) ||
+      (input.lng >= -98.7 &&
+        input.lng <= -98.4 &&
+        input.lat >= 44.0 &&
+        input.lat <= 44.2);
+    if (jerauldSdHint) {
+      return lookupFirstDistrictSdCounty(
+        JERAULD_SD,
         input.lat,
         input.lng,
         input.address,
