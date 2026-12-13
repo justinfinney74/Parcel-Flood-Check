@@ -5269,3 +5269,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing owner names.
+
+## 2026-12-13 — Linn County IA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLinnIa` ValueTotal + ValueAssessedTotal + TaxNet; Cedar Rapids/Marion routing before Polk IA default |
+
+### Data-sourcing methods
+- Linn County RealEstateParcel FeatureServer/0 — SitusAddress then envelope/point; ValueTotal, assessed/taxable, TaxNet, owner, recorder book/page. Sale $ N/A.
+- Smoke: 1011 20th St SE, Cedar Rapids IA 52403 → GPN 142710304100000, ValueTotal $142,900, owner DETWEILER CALEB. Polk IA Des Moines protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ValueTotal; disclose TaxNet when present.
