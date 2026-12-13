@@ -51021,6 +51021,56 @@ async function lookupSawyerWi(
   });
 }
 
+/** ---- Wave30: Taylor·Vilas·Washburn WI ---- */
+
+async function lookupTaylorWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Taylor",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Taylor County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.taylor.wi.us/",
+    coname: "TAYLOR",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupVilasWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Vilas",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Vilas County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.vilascountywi.gov/",
+    coname: "VILAS",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupWashburnWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Washburn",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Washburn County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.washburn.wi.us/",
+    coname: "WASHBURN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57867,6 +57917,41 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLangladeWi(input.lat, input.lng, input.address);
   }
 
+  // Taylor (Medford) before Price/Clark — north-central WI.
+  const taylorWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("MEDFORD") ||
+      /\b54451\b/.test(addr) ||
+      (input.lng >= -90.5 &&
+        input.lng <= -90.15 &&
+        input.lat >= 45.05 &&
+        input.lat <= 45.25 &&
+        !county.includes("CLARK") &&
+        !county.includes("PRICE") &&
+        !county.includes("LINCOLN") &&
+        !county.includes("MARATHON")));
+  if (taylorWiHint) {
+    return lookupTaylorWi(input.lat, input.lng, input.address);
+  }
+
+  // Vilas (Eagle River) — far north WI.
+  const vilasWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("EAGLE RIVER") ||
+      addr.includes("PHELPS") ||
+      /\b54521\b/.test(addr) ||
+      /\b54554\b/.test(addr) ||
+      (input.lng >= -89.45 &&
+        input.lng <= -89.1 &&
+        input.lat >= 45.85 &&
+        input.lat <= 46.05 &&
+        !county.includes("ONEIDA") &&
+        !county.includes("FOREST") &&
+        !county.includes("IRON")));
+  if (vilasWiHint) {
+    return lookupVilasWi(input.lat, input.lng, input.address);
+  }
+
   // Price (Park Falls) before Lincoln — north-central WI.
   const priceWiHint =
     input.regionCode === "WI" &&
@@ -58810,6 +58895,25 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("SAWYER")));
   if (ruskWiHint) {
     return lookupRuskWi(input.lat, input.lng, input.address);
+  }
+
+  // Washburn County (Spooner / Shell Lake) before Sawyer. City of Washburn is Bayfield.
+  const washburnWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("SPOONER") ||
+      addr.includes("SHELL LAKE") ||
+      /\b54801\b/.test(addr) ||
+      /\b54871\b/.test(addr) ||
+      (input.lng >= -92.05 &&
+        input.lng <= -91.7 &&
+        input.lat >= 45.7 &&
+        input.lat <= 45.95 &&
+        !county.includes("BURNETT") &&
+        !county.includes("SAWYER") &&
+        !county.includes("BARRON") &&
+        !/\b54891\b/.test(addr)));
+  if (washburnWiHint) {
+    return lookupWashburnWi(input.lat, input.lng, input.address);
   }
 
   // Sawyer (Hayward) before Rusk/Washburn — northwest WI.

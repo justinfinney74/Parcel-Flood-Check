@@ -4210,3 +4210,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave30: Taylor·Vilas·Washburn WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Last three remaining V1200 county wrappers on this stack; Taylor before Price; Vilas; Washburn County Spooner before Sawyer. City of Washburn stays on Bayfield. |
+
+### Data-sourcing methods
+- **Taylor / Vilas / Washburn WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Washburn County routing uses Spooner/Shell Lake and excludes ZIP 54891 (Bayfield city of Washburn).
+- Smokes: Medford Taylor St → $150k / $151k; Eagle River Sherburn → $251k / $279k; Spooner Smith → $169k / $170k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
