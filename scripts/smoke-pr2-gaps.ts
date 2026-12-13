@@ -259,6 +259,16 @@ const CASES = [
     expectCounty: /pinellas/i,
   },
   {
+    label: "Orange Church St (not W-stem LANDSTREET)",
+    address: "501 W Church St, Orlando, FL 32805",
+    expectCounty: /orange/i,
+  },
+  {
+    label: "Alachua University Ave (not W-stem WILSHIRE)",
+    address: "201 W University Ave, Gainesville, FL 32601",
+    expectCounty: /alachua/i,
+  },
+  {
     label: "Homestead Campbell Drive (not Gilchrist BELL substring)",
     address: "3100 Campbell Dr, Homestead, FL 33033",
     expectCounty: /miami|dade/i,

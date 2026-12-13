@@ -12096,8 +12096,11 @@ async function queryOrangeFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const city = fdorCityFromAddress(address);
+  const cityClause = city ? ` AND UPPER(CITY_SITUS) LIKE '${city.replace(/'/g, "''")}%'` : "";
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'${cityClause}`;
   const url = new URL(ORANGE_FL_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", ORANGE_FL_OUT_FIELDS);
@@ -12112,15 +12115,23 @@ async function queryOrangeFlByAddress(
   };
   const feats = json.features ?? [];
   if (!feats.length) return null;
-  const want = `${parts.num} ${stem}`.toUpperCase();
+  const hints = fdorStreetHints(fdorStreetLine(address));
   const ranked = [...feats].sort((a, b) => {
-    const sa = String(a.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    const sb = String(b.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
+    const score = (attrs: Record<string, unknown>) => {
+      const situs = String(attrs.SITUS ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ");
+      const cityName = String(attrs.CITY_SITUS ?? "").toUpperCase();
+      const stemHit = situs.includes(stem);
+      const dirHit =
+        hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+      const cityHit = !city || cityName.includes(city) || city.includes(cityName);
+      if (stemHit && dirHit && cityHit) return 0;
+      if (stemHit && dirHit) return 1;
+      if (stemHit) return 2;
+      return 9;
+    };
+    return score(a.attributes) - score(b.attributes);
   });
   return ranked[0]?.attributes ?? null;
 }
@@ -13405,11 +13416,21 @@ async function lookupVolusia(
       (await queryVolusiaByAddress(address)) ||
       (await queryArcGisPoint<Record<string, unknown>>(VOLUSIA_PARCELS_URL, lat, lng));
     if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Volusia County parcel matched this address/point.",
-      };
+      // maps5 Open Data can return an empty layer; Health EHWATER/63 still publishes situs.
+      return lookupFdorCadastralCounty({
+        lat,
+        lng,
+        address,
+        county: "Volusia",
+        queryUrl: flHealthParcelsQueryUrl(63),
+        coNo: null,
+        countyName: null,
+        preferPoint: false,
+        addressTimeoutMs: 20_000,
+        source: "Volusia County parcels (Florida Health EHWATER MapServer/63)",
+        imapUrl: "https://vcpa.vcgov.org/",
+        imapLabel: "Volusia County Property Appraiser",
+      });
     }
     const land = num(readAttr(attrs, "LANDJUST"));
     const impr = num(readAttr(attrs, "IMPRJUST"));
@@ -15057,21 +15078,47 @@ async function queryGainesvilleByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(Address1) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(GAINESVILLE_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", GAINESVILLE_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "JustValue DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const queries = [
+    `UPPER(Address1) LIKE '${parts.num} %${stem}%'`,
+    `UPPER(Address1) LIKE '%${stem}%'`,
+  ];
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  let best: Record<string, unknown> | null = null;
+  let bestScore = 99;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const where of queries) {
+    const url = new URL(GAINESVILLE_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", GAINESVILLE_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    for (const feat of json.features ?? []) {
+      const situs = String(feat.attributes.Address1 ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ");
+      const stemHit = situs.includes(stem);
+      const dirHit =
+        hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+      const score = stemHit && dirHit ? 0 : stemHit ? 1 : 9;
+      const m = situs.match(/^(\d+)\b/);
+      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
+      if (score < bestScore || (score === bestScore && delta < bestDelta)) {
+        best = feat.attributes;
+        bestScore = score;
+        bestDelta = delta;
+      }
+    }
+    if (best && bestScore === 0 && bestDelta === 0) return best;
+  }
+  return bestScore <= 1 ? best : null;
 }
 
 async function queryAcpaByAddress(
@@ -15079,20 +15126,47 @@ async function queryAcpaByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(FULLADDR) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(ACPA_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", ACPA_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const queries = [
+    `UPPER(FULLADDR) LIKE '${parts.num} %${stem}%'`,
+    `UPPER(FULLADDR) LIKE '%${stem}%'`,
+  ];
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  let best: Record<string, unknown> | null = null;
+  let bestScore = 99;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const where of queries) {
+    const url = new URL(ACPA_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", ACPA_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    for (const feat of json.features ?? []) {
+      const situs = String(feat.attributes.FULLADDR ?? "")
+        .toUpperCase()
+        .replace(/\s+/g, " ");
+      const stemHit = situs.includes(stem);
+      const dirHit =
+        hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+      const score = stemHit && dirHit ? 0 : stemHit ? 1 : 9;
+      const m = situs.match(/^(\d+)\b/);
+      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
+      if (score < bestScore || (score === bestScore && delta < bestDelta)) {
+        best = feat.attributes;
+        bestScore = score;
+        bestDelta = delta;
+      }
+    }
+    if (best && bestScore === 0 && bestDelta === 0) return best;
+  }
+  return bestScore <= 1 ? best : null;
 }
 
 async function lookupAlachuaFl(
@@ -15103,13 +15177,25 @@ async function lookupAlachuaFl(
   const sourceGnv = "Gainesville / Alachua parcels (JustValue + sale)";
   const sourceAcpa = "Alachua County ACPA PublicParcel (owner/site)";
   try {
+    const gnvByAddress = await queryGainesvilleByAddress(address);
+    const gnvHouse = String(readAttr(gnvByAddress ?? {}, "Address1") ?? "").match(/^(\d+)\b/)?.[1];
+    const wantHouse = parseStreetParts(address)?.num;
+    const acpaByAddress =
+      gnvByAddress && gnvHouse === wantHouse
+        ? null
+        : await queryAcpaByAddress(address);
+    const acpaHouse = String(readAttr(acpaByAddress ?? {}, "FULLADDR") ?? "").match(/^(\d+)\b/)?.[1];
     const gnv =
-      (await queryGainesvilleByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
-        GAINESVILLE_PARCELS_URL,
-        lat,
-        lng,
-      ));
+      (acpaByAddress && acpaHouse === wantHouse
+        ? null
+        : gnvByAddress) ||
+      (acpaByAddress
+        ? null
+        : await queryArcGisPoint<Record<string, unknown>>(
+            GAINESVILLE_PARCELS_URL,
+            lat,
+            lng,
+          ));
     if (gnv && (num(readAttr(gnv, "JustValue")) || readAttr(gnv, "parcel"))) {
       const market = num(readAttr(gnv, "JustValue"));
       const impr = num(readAttr(gnv, "ImpValue"));
@@ -15253,29 +15339,44 @@ async function lookupAlachuaFl(
       (readAttr(acpa, "Owner_Mail_Name") != null
         ? String(readAttr(acpa, "Owner_Mail_Name")).trim()
         : null);
+    const flAttrs = await queryFlParcelsSalesByCounty(
+      "Alachua",
+      address,
+      lat,
+      lng,
+    );
+    const legal =
+      pickLegalDescription(acpa) ||
+      (flAttrs ? pickLegalDescription(flAttrs) : null) ||
+      (parcelId ? `ACPA parcel ${parcelId}` : null);
+    const market = flAttrs ? num(readAttr(flAttrs, "JV")) : null;
     return {
       status: "ok",
-      source: sourceAcpa,
+      source: flAttrs
+        ? "Alachua County ACPA PublicParcel + FL_Parcels legal/JV (public)"
+        : sourceAcpa,
       data: {
         county: "Alachua",
         regionCode: "FL",
         parcelId,
         situsAddress: situs,
-        assessedUsd: null,
+        assessedUsd: market,
         taxableUsd: null,
-        marketOrJustUsd: null,
+        marketOrJustUsd: market,
         taxAmountUsd: null,
         taxAmountEstimated: false,
         valuationYear: null,
         history: [
           {
             year: null,
-            assessedUsd: null,
+            assessedUsd: market,
             taxableUsd: null,
-            marketOrJustUsd: null,
+            marketOrJustUsd: market,
             taxAmountUsd: null,
             note:
-              "ACPA PublicParcel publishes owner/site; just values not on this layer — confirm on ACPA.",
+              market != null
+                ? "FL_Parcels JV deepen after ACPA PublicParcel owner/site match."
+                : "ACPA PublicParcel publishes owner/site; just values not on this layer — confirm on ACPA.",
           },
         ],
         acres: num(readAttr(acpa, "StatedArea")),
@@ -15295,7 +15396,7 @@ async function lookupAlachuaFl(
         disclaimer:
           "ACPA PublicParcel is an ownership/site sketch — certified values and sale history are on ACPA. Educational only.",
         ownerName: owner,
-        legalDescription: null,
+        legalDescription: legal,
         ownershipHistory: owner
           ? [
               {

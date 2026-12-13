@@ -3654,3 +3654,17 @@ No formula change.
 ### Data-sourcing methods
 - Pinellas Parcel_JOIN publishes `315 COURT ST, CLEARWATER 33756` (Pinellas County). Stem `CT` previously matched `315 SUNBURST CT`.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Orange/Alachua direction stems and Volusia Health fallback
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Orange and Gainesville address queries skip leading `W`/`E` so `501 W Church` does not match `LANDSTREET` and University Ave does not match Wilshire. Alachua falls through to ACPA when the Gainesville layer misses the exact house. Volusia Open Data empty-layer responses fall back to Florida Health EHWATER/63 |
+| `scripts/smoke-pr2-gaps.ts` | Orange Church St and Alachua University Ave samples |
+
+### Data-sourcing methods
+- OCPA Dynamic_Parcels publishes `501 W CHURCH ST, ORLANDO`; first-token stem `W` previously ranked `501 W LANDSTREET RD` by land value.
+- ACPA PublicParcel publishes `201 W UNIVERSITY AVE`; Gainesville_Parcels_35 does not list that house and previously returned `201 WILSHIRE BLVD`.
+- maps5.vcgov.org Open_Data FeatureServer/34 returned zero features; Health EHWATER/63 still has DeLand/Orange City/Port Orange situs.
+- Public GIS only; no MLS.
