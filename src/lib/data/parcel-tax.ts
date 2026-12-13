@@ -51385,6 +51385,22 @@ const HARVEY_KS: KsValueCounty = {
   sourceLabel: "Harvey County KS CRS parcels (FTV)",
 };
 
+const LEAVENWORTH_KS: KsValueCounty = {
+  county: "Leavenworth",
+  url: "https://services9.arcgis.com/YvdlPN5z971EmeG3/arcgis/rest/services/Master/FeatureServer/0/query",
+  situsField: "SiteAddr",
+  valueField: "F2026_Value",
+  valueWhere: "F2026_Value>0",
+  ownerField: "OwnerName",
+  landField: "F2026_Land",
+  improvField: "F2026_Build",
+  idField: "PID",
+  acresField: "ACRES",
+  outFields:
+    "PID,FULL_PID,QuickRef,OwnerName,SiteAddr,SitusAddre,F2026_Value,F2026_Land,F2026_Build,RP_AprTot,ACRES,Prop_Class",
+  sourceLabel: "Leavenworth County KS Master parcels (F2026_Value)",
+};
+
 const SALINE_KS: KsValueCounty = {
   county: "Saline",
   url: "https://services2.arcgis.com/cuBVqVP04yYSBGZ9/arcgis/rest/services/Parcels_1/FeatureServer/0/query",
@@ -57719,6 +57735,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.86);
     if (salineKsHint) {
       return lookupKsValueCounty(SALINE_KS, input.lat, input.lng, input.address);
+    }
+    const leavenworthKsHint =
+      county.includes("LEAVENWORTH") ||
+      addr.includes("LEAVENWORTH") ||
+      addr.includes("LANSING") ||
+      addr.includes("TONGANOXIE") ||
+      addr.includes("BASEHOR") ||
+      addr.includes("LINWOOD") ||
+      /\b66048\b/.test(addr) ||
+      /\b66043\b/.test(addr) ||
+      /\b66086\b/.test(addr) ||
+      /\b66007\b/.test(addr) ||
+      (input.lng >= -95.05 &&
+        input.lng <= -94.88 &&
+        input.lat >= 39.08 &&
+        input.lat <= 39.33);
+    if (leavenworthKsHint) {
+      return lookupKsValueCounty(
+        LEAVENWORTH_KS,
+        input.lat,
+        input.lng,
+        input.address,
+      );
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }

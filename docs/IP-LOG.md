@@ -4942,6 +4942,25 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXXI: Leavenworth County KS F2026_Value
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Leavenworth County KS `Master` FeatureServer adapter using `F2026_Value` / land / building, owner, situs |
+
+### Data-sourcing methods
+- Leavenworth County public AGOL `Master` layer publishes current `F2026_Value` plus land/building splits, owner, and situs. Lookup queries `F2026_Value>0` then envelope/point.
+- Companion `Appraiserdata.RP_AprTot` is a different published total on the same parcel extract; current routing uses the newer `F2026_Value`.
+- Routing covers Leavenworth, Lansing, Tonganoxie, Basehor, and Linwood before the Shawnee fallback.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 
