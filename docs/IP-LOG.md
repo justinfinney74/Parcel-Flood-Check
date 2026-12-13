@@ -4964,3 +4964,27 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Saratoga city assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSaratogaCa` city parcels LAND+IMPROVEMENT+NetAssessedValue+ASSESSEE |
+| `src/lib/data/parcel-tax.ts` | Saratoga routing before the partial Campbell west-valley extract |
+
+### Data-sourcing methods
+- City of Saratoga public AGOL `services3.arcgis.com/rExmJXzTylAKURvh/.../Parcels/FeatureServer/0` publishes LAND, IMPROVEMENT, NetAssessedValue, ASSESSEE, SitusAddress, SITUS_HOUSE_NBR, SITUS_STREET_NAM, SITUS_CITY_NAME, YEAR_BUILT, TOTAL_SQ_FOOTAGE, and PARCEL_IN_ACRES. Count 12,861. LAND>0: 12,392. Saratoga city LAND>0: 11,270.
+- Address query requires exact house number, street stem, and Saratoga city. Point fallback is kept only when situs still matches. Sale price is not on the extract.
+- Campbell ParcelsPublic previously returned unavailable for Saratoga samples. `13777 Fruitvale Ave` is not on the Saratoga layer and stays unavailable.
+- Cupertino `Property_Info_Public` publishes SCC_LAND and SCC_IMPROVEMENT for 16,310 Cupertino parcels, but this pass did not ship it. Mountain View public parcel layers remain situs/owner only. Palo Alto city GIS still fails Node TLS verification.
+- Watchdog check: board not idle. Running sidecars included this PR3 hunt, Plains metro, Nationwide WI assessor hunt, and Florida prior-sale sweep. No relaunch.
+
+### Samples
+- `11995 Beauchamps Ln, Saratoga, CA 95070` → APN 36605023 / net 3779384 / GUPTA RAGHAV AND VARSHNEY MEENAL H.
+- `12023 Beauchamps Ln, Saratoga, CA 95070` → APN 36605024 / net 4299535.
+- `15288 Fruitvale Ave, Saratoga, CA 95070` → APN 39710009 / net 1270499.
+- Los Gatos and Monte Sereno samples still return their prior assessed values.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Cupertino assessed layer not yet wired; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

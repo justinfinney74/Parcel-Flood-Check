@@ -50687,6 +50687,178 @@ function losGatosCaMatches(
   return true;
 }
 
+/** Saratoga CA — city Parcels LAND+IMPROVEMENT+NetAssessedValue+ASSESSEE. */
+const SARATOGA_CA_PARCELS_URL =
+  "https://services3.arcgis.com/rExmJXzTylAKURvh/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SARATOGA_CA_OUT_FIELDS =
+  "APN,SitusAddress,SITUS_HOUSE_NBR,SITUS_STREET_NAM,SITUS_CITY_NAME,SITUS_ZIP_CODE,LAND,IMPROVEMENT,NetAssessedValue,ASSESSEE,YEAR_BUILT,TOTAL_SQ_FOOTAGE,PARCEL_IN_ACRES,LandUsedescription";
+
+function saratogaCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetAssessedValue")) ?? 0;
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENT")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+function saratogaCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SITUS_HOUSE_NBR") ?? "").trim();
+  const street = String(readAttr(attrs, "SITUS_STREET_NAM") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "SitusAddress") ?? "").toUpperCase();
+  const city = String(readAttr(attrs, "SITUS_CITY_NAME") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  if (city && city !== "SARATOGA") return false;
+  return true;
+}
+
+async function lookupSaratogaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Saratoga CA parcels (LAND+IMPROVEMENT+NetAssessedValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts
+      ? losGatosCaStem(address, parts.name).replace(/'/g, "''")
+      : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SARATOGA_CA_PARCELS_URL,
+            `SITUS_HOUSE_NBR=${numStr} AND UPPER(SITUS_STREET_NAM) LIKE '%${stem}%' AND UPPER(SITUS_CITY_NAME)='SARATOGA'`,
+            SARATOGA_CA_OUT_FIELDS,
+            saratogaCaScore,
+          )
+        : null;
+    if (attrs && !saratogaCaMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SARATOGA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || saratogaCaMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Saratoga CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT"));
+    const net = num(readAttr(attrs, "NetAssessedValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const zipRaw = readAttr(attrs, "SITUS_ZIP_CODE");
+    const situs =
+      [
+        readAttr(attrs, "SitusAddress"),
+        "Saratoga",
+        zipRaw != null && String(zipRaw).trim()
+          ? String(zipRaw).trim()
+          : null,
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOTAL_SQ_FOOTAGE"));
+    const acres = num(readAttr(attrs, "PARCEL_IN_ACRES"));
+    const landUseRaw = readAttr(attrs, "LandUsedescription");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Saratoga assessed).`
+                : "Saratoga NetAssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.saratoga.ca.us/",
+        imapLabel: parcelId
+          ? `Saratoga APN ${parcelId}`
+          : "Saratoga assessor parcels",
+        method:
+          "Exact SITUS_HOUSE_NBR plus street stem, city-filtered to Saratoga, then point fallback only if situs matches. LAND+IMPROVEMENT+NetAssessedValue + ASSESSEE. Saratoga LAND>0 11,270 of 12,861. Sale price is not on the extract.",
+        disclaimer:
+          "Saratoga assessed values are Prop 13 public records for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Saratoga CA parcel request failed",
+    };
+  }
+}
+
 async function lookupMonteSerenoCa(
   lat: number,
   lng: number,
@@ -63083,6 +63255,17 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.47));
   if (sanJoseCaHint) {
     return lookupSanJoseCa(input.lat, input.lng, input.address);
+  }
+
+  // Saratoga city extract before the partial Campbell west-valley layer.
+  const saratogaCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SARATOGA") ||
+      /\b9507[01]\b/.test(addr));
+  if (saratogaCaHint) {
+    const saratoga = await lookupSaratogaCa(input.lat, input.lng, input.address);
+    if (saratoga.status === "ok") return saratoga;
+    return lookupCampbellCa(input.lat, input.lng, input.address);
   }
 
   // Monte Sereno shares the Los Gatos ParcelsWeb extract and zip 95030.
