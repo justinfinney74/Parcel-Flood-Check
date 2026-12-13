@@ -5067,6 +5067,21 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXXVII: Brookings SD and Miami County KS values
 
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | City of Brookings SD parcel adapter (`Totalassesedvalue`) and Miami County KS Housing parcels adapter (`TotalValue`) routed before the Johnson bbox and the Minnehaha fallback |
 
+### Data-sourcing methods
+- City of Brookings SD public AGOL `Parcels` FeatureServer layer 121 publishes `Totalassesedvalue`, string `Landvalue` / `buildingva`, `Deedhold`, `address`, `Legaldesc`, `Gross_Acre`, and `Class`. About 4,744 valued parcels. Lookup uses `Totalassesedvalue>0`. The layer extent is the Brookings urban area, including some Aurora and Volga situs rows. Routing covers Brookings County, Brookings, Volga, Aurora SD, ZIPs 57006/57007/57071, and that urban bbox before the Minnehaha fallback.
+- Miami County KS public AGOL `Housing_Analysis` FeatureServer layer 3 publishes `TotalValue`, `LandValue`, `BldgValue`, `SitusAddr`, `YearBuilt`, and `ACRES`. About 11,897 valued housing parcels. Owner and sale fields are absent on this extract, so the report leaves those blank. Routing covers Miami County, Paola, Osawatomie, Louisburg, Bucyrus, Hillsdale, Fontana KS, ZIPs 66071/66064/66053/66013/66036, and a county bbox capped at 38.745 so Johnson County’s 38.75 south edge stays intact. Spring Hill stays off the Miami hint.
+- Smoke: `516 9th Ave, Brookings, SD` 187000 ENGELMANN; `724 5th St, Brookings, SD` 394200 HOLM; `1216 Main St, Paola, KS` 179200 yearBuilt 1970; `23616 State Line Rd, Louisburg, KS` 238670 yearBuilt 2004. Omaha protect `5018 Underwood Ave` remains 3091700 RED BRICK DEVELOPMENT LLC. Winner protect `100 N Main St` remains Tripp 153061 ROOT FARMS INC.
+- Rechecked this pass: Anderson ORKA parcels still have owner/situs/legal and no assessed total. Brandon and Tea SD public parcel views have address/owner/zoning without assessed totals. Lansing tax-info totals are already covered by Leavenworth `F2026_Value`. Marysville `MS_CAMA_Parcels` is a 196-parcel 2019 sample. Osage `OsageCoKS_ParcelsOpenRecords` still has owner/situs/legal and no assessed total.
 
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

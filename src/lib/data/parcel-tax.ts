@@ -50326,6 +50326,24 @@ const MADISON_SD: FirstDistrictSdCounty = {
   ],
 };
 
+const BROOKINGS_SD: FirstDistrictSdCounty = {
+  county: "Brookings",
+  url: "https://services5.arcgis.com/ghMlwLxET54qDmAf/arcgis/rest/services/Parcels/FeatureServer/121/query",
+  situsField: "address",
+  valueField: "Totalassesedvalue",
+  ownerField: "Deedhold",
+  landField: "Landvalue",
+  improvField: "buildingva",
+  acresField: "Gross_Acre",
+  landUseField: "Class",
+  idField: "parcelid",
+  legalField: "Legaldesc",
+  outFields:
+    "parcelid,Deedhold,Deedhold_1,Deedhold_2,address,Landvalue,buildingva,Totalassesedvalue,Legaldesc,Gross_Acre,Class,LocationCity,LocationZip",
+  sourceLabel: "City of Brookings SD parcels (Totalassesedvalue)",
+  valueWhere: "Totalassesedvalue>0",
+};
+
 const MEADE_SD: FirstDistrictSdCounty = {
   county: "Meade",
   url: "https://wfs.schneidercorp.com/arcgis/rest/services/MeadeCountySD_WFS/MapServer/1/query",
@@ -51311,6 +51329,22 @@ async function lookupKsValueCounty(
     };
   }
 }
+
+const MIAMI_KS: KsValueCounty = {
+  county: "Miami",
+  url: "https://services5.arcgis.com/1LNf6OXwtRXKrgaG/arcgis/rest/services/Housing_Analysis/FeatureServer/3/query",
+  situsField: "SitusAddr",
+  valueField: "TotalValue",
+  valueWhere: "TotalValue>0",
+  landField: "LandValue",
+  improvField: "BldgValue",
+  idField: "PID",
+  acresField: "ACRES",
+  yearBuiltField: "YearBuilt",
+  outFields:
+    "PID,PIDdash,QuickRefID,SitusAddr,TotalValue,LandValue,BldgValue,YearBuilt,ACRES,PropDesc,LBCSFuDesc",
+  sourceLabel: "Miami County KS Housing parcels (TotalValue)",
+};
 
 const CLARK_KS: KsValueCounty = {
   county: "Clark",
@@ -57612,6 +57646,27 @@ async function lookupParcelTaxAdapters(input: {
     if (overlandParkKsHint) {
       return lookupOverlandParkKs(input.lat, input.lng, input.address);
     }
+    const miamiKsHint =
+      county.includes("MIAMI") ||
+      addr.includes("PAOLA") ||
+      addr.includes("OSAWATOMIE") ||
+      addr.includes("LOUISBURG") ||
+      addr.includes("BUCYRUS") ||
+      addr.includes("HILLSDALE") ||
+      (addr.includes("FONTANA") && addr.includes("KS")) ||
+      /\b66071\b/.test(addr) ||
+      /\b66064\b/.test(addr) ||
+      /\b66053\b/.test(addr) ||
+      /\b66013\b/.test(addr) ||
+      /\b66036\b/.test(addr) ||
+      (!addr.includes("SPRING HILL") &&
+        input.lng >= -95.08 &&
+        input.lng <= -94.59 &&
+        input.lat >= 38.37 &&
+        input.lat <= 38.745);
+    if (miamiKsHint) {
+      return lookupKsValueCounty(MIAMI_KS, input.lat, input.lng, input.address);
+    }
     const johnsonKsHint =
       county.includes("JOHNSON") ||
       addr.includes("OLATHE") ||
@@ -59952,6 +60007,26 @@ async function lookupParcelTaxAdapters(input: {
     if (madisonSdHint) {
       return lookupFirstDistrictSdCounty(
         MADISON_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const brookingsSdHint =
+      county.includes("BROOKINGS") ||
+      addr.includes("BROOKINGS") ||
+      addr.includes("VOLGA") ||
+      (addr.includes("AURORA") && addr.includes("SD")) ||
+      /\b57006\b/.test(addr) ||
+      /\b57007\b/.test(addr) ||
+      /\b57071\b/.test(addr) ||
+      (input.lng >= -96.88 &&
+        input.lng <= -96.69 &&
+        input.lat >= 44.22 &&
+        input.lat <= 44.38);
+    if (brookingsSdHint) {
+      return lookupFirstDistrictSdCounty(
+        BROOKINGS_SD,
         input.lat,
         input.lng,
         input.address,
