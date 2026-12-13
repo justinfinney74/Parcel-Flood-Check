@@ -3436,3 +3436,17 @@ No formula change.
 ### Design note
 - CI at `c2d4ad9` still failed `SC Charleston: report fetch TimeoutError` after 180s on both Actions jobs because the first harden aborted and continued with **no retry**. Vercel preview stayed green.
 - Charleston public ENERGOV currently times out from this agent (0 bytes / 15s curl). Retry + adapter timeout keep the funnel moving without dropping the market.
+
+## 2026-12-13 — remaining Health-primary FL counties via Health situs + FDOR PARCELNO
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Rewire Clay/Citrus/Hernando/Indian River/Okaloosa/Santa Rosa/St Johns/St Lucie/Martin/Seminole/Osceola off Health-only. Helper now: Health PHY_ADDR1 situs match → FDOR statewide `PARCELNO`/`PARCEL_ID` join (dash-stripped Okaloosa, Citrus prefix suffix, Martin 18-digit dashed PCN). FDOR address fallback when Health situs misses (Santa Rosa Lake End, St Lucie Golf, Osceola condo situs). Exact `PHY_ADDR1` before LIKE (Citrus/Okaloosa LIKE 400). Situs token rank so `5179 LAKE` does not steal `EAST LAKE RD`. |
+| `scripts/smoke-fl-fdor-thin3.mjs` | Owner/legal/SALE_PRC smoke for the 11 remaining Health-primary counties |
+| `scripts/smoke-fl-fdor-thin3-retry.mjs` | Retry subset used while AGO address scans 400/timeout |
+
+### Data-sourcing methods
+- Health EHWATER MapServer layers for situs + parcel id (fast). FDOR `Florida_Statewide_Cadastral` `CO_NO` + `PARCELNO` for live `SALE_PRC1` / current owner / legal when Health sale slots are 0.
+- CO_NO: Clay=20, Citrus=19, Hernando=37, Indian River=41, Okaloosa=56, Santa Rosa=67, Saint Johns=65, Saint Lucie=66, Martin=53, Seminole=69, Osceola=59.
+- Smoke **11/11**: Clay **$312k**, Citrus **$160k**, Hernando **$340k**, Indian River **$650k**, Okaloosa **$455k**, Santa Rosa **$245k**, St Johns **$515k**, St Lucie **$255.1k**, Martin **$1.385M**, Seminole **$520k**, Osceola **$323k**.

@@ -639,6 +639,24 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   return { num: m[1], name };
 }
 
+function situsMatchesLookupAddress(
+  situs: string | null | undefined,
+  address: string,
+): boolean {
+  const parts = parseStreetParts(address);
+  if (!parts || !situs) return false;
+  const phy = situs.toUpperCase().replace(/\s+/g, " ").trim();
+  const houseOk =
+    phy.startsWith(`${parts.num} `) ||
+    phy.startsWith(parts.num) ||
+    phy.startsWith(parts.num.padStart(5, "0"));
+  if (!houseOk) return false;
+  const tokens = parts.name
+    .split(/\s+/)
+    .filter((t) => t.length > 1 && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  return tokens.every((t) => phy.includes(t));
+}
+
 async function queryHcadByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -12842,6 +12860,65 @@ async function queryFdorCadastralByAddress(
   }
   url.searchParams.set("f", "json");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
+  const fetchFdorWhere = async (clause: string, clauseTimeoutMs = timeoutMs) => {
+    const q = new URL(queryUrl);
+    q.searchParams.set("where", clause);
+    q.searchParams.set(
+      "outFields",
+      opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
+    );
+    q.searchParams.set("returnGeometry", "false");
+    q.searchParams.set("resultRecordCount", "8");
+    if (!queryUrl.includes("/Florida_Statewide_Cadastral/")) {
+      q.searchParams.set("orderByFields", "JV DESC");
+    }
+    q.searchParams.set("f", "json");
+    const res = await fetch(q.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(clauseTimeoutMs),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features ?? [];
+  };
+
+  // Citrus (and some other CO_NO bands) 400 on PHY_ADDR1 LIKE; exact situs still answers.
+  if (queryUrl.includes("/Florida_Statewide_Cadastral/")) {
+    const streetLine = address
+      .split(",")[0]
+      ?.trim()
+      .toUpperCase()
+      .replace(/\./g, "")
+      .replace(/\s+/g, " ")
+      .replace(/'/g, "''");
+    if (streetLine) {
+      // Equality first. Prefix LIKE 400s on some CO_NO bands (Citrus/Okaloosa)
+      // after ~55s and burns the address timeout.
+      const houseRest = streetLine.match(/^(\d+)\s+(.+)$/);
+      const exactLines = [streetLine];
+      if (houseRest) {
+        // Some FDOR rows store a double space after the house number (Indian River).
+        exactLines.push(`${houseRest[1]}  ${houseRest[2]}`);
+      }
+      // One equality attempt per situs variant. Extra retries stacked 55s AGO 400s.
+      for (const line of exactLines) {
+        const exactClause = `${filterClause}PHY_ADDR1 = '${line}'`;
+        try {
+          const exactFeats = await fetchFdorWhere(exactClause, timeoutMs);
+          if (exactFeats?.length) {
+            return exactFeats[0]?.attributes ?? null;
+          }
+        } catch {
+          /* try next situs variant, then LIKE */
+        }
+      }
+    }
+  }
+
   const res = await fetch(url.toString(), {
     next: { revalidate: 86400 },
     signal: AbortSignal.timeout(timeoutMs),
@@ -12863,8 +12940,11 @@ async function queryFdorCadastralByAddress(
         .replace(/\s+/g, " ")
         .trim();
       let s = 0;
-      if (phy.startsWith(`${parts.num} `) || phy.startsWith(parts.num)) s += 10;
+      if (phy.startsWith(`${parts.num} `) || phy.startsWith(parts.num) || phy.startsWith(parts.num.padStart(5, "0"))) s += 10;
       if (stemU && phy.includes(stemU)) s += 5;
+      for (const tok of parts.name.split(/\s+/).filter((t) => t.length > 1)) {
+        if (phy.includes(tok.toUpperCase())) s += 3;
+      }
       const sale = num(readAttr(attrs, "SALE_PRC1")) ?? 0;
       if (sale > 100) s += 4;
       return s;
@@ -12872,6 +12952,63 @@ async function queryFdorCadastralByAddress(
     return score(b.attributes) - score(a.attributes);
   });
   return ranked[0]?.attributes ?? null;
+}
+
+/** FDOR statewide PARCELNO/PARCEL_ID equality — fast even when PHY_ADDR1 scans 400. */
+async function queryFdorStatewideByParcelNo(
+  parcelNo: string,
+  coNo: number,
+): Promise<Record<string, unknown> | null> {
+  const raw = parcelNo.replace(/'/g, "''").trim();
+  if (!raw) return null;
+  const compact = raw.replace(/[^A-Za-z0-9]/g, "");
+  const dashedMartin =
+    compact.length === 18 && /^\d{18}$/.test(compact)
+      ? `${compact.slice(0, 2)}-${compact.slice(2, 4)}-${compact.slice(4, 6)}-${compact.slice(6, 9)}-${compact.slice(9, 12)}-${compact.slice(12, 17)}-${compact.slice(17)}`
+      : null;
+  const ids = Array.from(new Set([raw, compact, dashedMartin].filter(Boolean)));
+  const fetchWhere = async (where: string) => {
+    const url = new URL(FDOR_STATEWIDE_CADASTRAL_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "5");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    return json.features ?? [];
+  };
+  try {
+    for (const id of ids) {
+      const exact = await fetchWhere(
+        `CO_NO=${coNo} AND (PARCELNO = '${id}' OR PARCEL_ID = '${id}')`,
+      );
+      if (exact[0]?.attributes) return exact[0].attributes;
+    }
+    // Citrus FDOR PARCELNO appends a 4-char suffix onto the Health id.
+    for (const id of ids) {
+      const pref = await fetchWhere(
+        `CO_NO=${coNo} AND (PARCELNO LIKE '${id}%' OR PARCEL_ID LIKE '${id}%')`,
+      );
+      const ranked = [...pref].sort((a, b) => {
+        const sale = (attrs: Record<string, unknown>) =>
+          num(readAttr(attrs, "SALE_PRC1")) ?? 0;
+        return sale(b.attributes) - sale(a.attributes);
+      });
+      if (ranked[0]?.attributes) return ranked[0].attributes;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function queryFdorCadastralEnvelope(
@@ -16763,16 +16900,15 @@ async function lookupSeminoleFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // Casselberry Service_Area_Parcels are polygons-only. Statewide FDOR/FL_Parcels
-  // attribute scans for CO_NO=69 often time out; Health MapServer/58 answers
-  // PHY_ADDR1 + JV/SALE and accepts 4326 envelopes.
-  return lookupFlHealthCounty({
+  // Casselberry Service_Area_Parcels are polygons-only. Prefer FDOR statewide
+  // CO_NO=69 address scan for live SALE_PRC; Health MapServer/58 remains fallback.
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Seminole",
-    layerId: 58,
     coNo: 69,
+    healthLayerId: 58,
     imapUrl: "https://www.scpafl.org/",
     imapLabel: "Seminole County Property Appraiser",
   });
@@ -16783,12 +16919,13 @@ async function lookupOsceolaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Osceola",
-    layerId: 48,
+    coNo: 59,
+    healthLayerId: 48,
     imapUrl: "https://www.property-appraiser.org/osceola/",
     imapLabel: "Osceola County Property Appraiser",
   });
@@ -16993,12 +17130,13 @@ async function lookupStLucieFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Saint Lucie",
-    layerId: 55,
+    coNo: 66,
+    healthLayerId: 55,
     imapUrl: "https://www.paslc.org/",
     imapLabel: "St. Lucie County Property Appraiser",
   });
@@ -17009,12 +17147,13 @@ async function lookupMartinFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Martin",
-    layerId: 41,
+    coNo: 53,
+    healthLayerId: 41,
     imapUrl: "https://www.pa.martin.fl.us/",
     imapLabel: "Martin County Property Appraiser",
   });
@@ -17025,12 +17164,13 @@ async function lookupSantaRosaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Santa Rosa",
-    layerId: 56,
+    coNo: 67,
+    healthLayerId: 56,
     imapUrl: "https://www.srcpa.org/",
     imapLabel: "Santa Rosa County Property Appraiser",
   });
@@ -17041,12 +17181,13 @@ async function lookupStJohnsFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Saint Johns",
-    layerId: 54,
+    coNo: 65,
+    healthLayerId: 54,
     imapUrl: "https://www.sjcpa.us/",
     imapLabel: "St. Johns County Property Appraiser",
   });
@@ -17057,12 +17198,13 @@ async function lookupIndianRiverFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Indian River",
-    layerId: 29,
+    coNo: 41,
+    healthLayerId: 29,
     imapUrl: "https://www.ircpa.org/",
     imapLabel: "Indian River County Property Appraiser",
   });
@@ -17074,12 +17216,13 @@ async function lookupClayFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Clay",
-    layerId: 9,
+    coNo: 20,
+    healthLayerId: 9,
     imapUrl: "https://www.ccpao.com/",
     imapLabel: "Clay County Property Appraiser",
   });
@@ -17091,12 +17234,13 @@ async function lookupOkaloosaFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Okaloosa",
-    layerId: 45,
+    coNo: 56,
+    healthLayerId: 45,
     imapUrl: "https://www.okaloosapa.com/",
     imapLabel: "Okaloosa County Property Appraiser",
   });
@@ -17126,12 +17270,13 @@ async function lookupCitrusFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Citrus",
-    layerId: 8,
+    coNo: 19,
+    healthLayerId: 8,
     imapUrl: "https://www.citruspa.org/",
     imapLabel: "Citrus County Property Appraiser",
   });
@@ -17143,12 +17288,13 @@ async function lookupHernandoFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Hernando",
-    layerId: 25,
+    coNo: 37,
+    healthLayerId: 25,
     imapUrl: "https://www.hernandocounty.us/departments/departments-f-m/property-appraiser",
     imapLabel: "Hernando County Property Appraiser",
   });
@@ -18444,6 +18590,65 @@ async function lookupFlFdorStatewideWithHealthFallback(input: {
   imapUrl: string;
   imapLabel: string;
 }): Promise<SourceResult<ParcelTaxRecord>> {
+  // Health PHY_ADDR1 is fast and situs-accurate; FDOR address scans 400/timeout.
+  // Join FDOR statewide by PARCELNO for live SALE_PRC / current owner / legal.
+  const health = await lookupFlHealthCounty({
+    lat: input.lat,
+    lng: input.lng,
+    address: input.address,
+    county: input.county,
+    layerId: input.healthLayerId,
+    coNo: input.coNo,
+    preferEnvelope: false,
+    imapUrl: input.imapUrl,
+    imapLabel: input.imapLabel,
+  });
+  const healthSitusOk = situsMatchesLookupAddress(
+    health.data?.situsAddress,
+    input.address,
+  );
+  if (health.status === "ok" && health.data?.parcelId && healthSitusOk) {
+    const fdorAttrs = await queryFdorStatewideByParcelNo(
+      health.data.parcelId,
+      input.coNo,
+    );
+    if (fdorAttrs) {
+      const fdorSales = fdorSaleSlots(
+        fdorAttrs,
+        `${input.county} FDOR statewide SALE_PRC/OR_BOOK by PARCELNO`,
+      );
+      const priced = fdorSales.filter(
+        (s) => s.amountUsd != null && s.amountUsd > 0,
+      );
+      const owner = pickOwnerName(fdorAttrs) || health.data.ownerName || null;
+      const legal =
+        pickLegalDescription(fdorAttrs) || health.data.legalDescription || null;
+      const sales = priced.length
+        ? priced
+        : health.data.priorSaleHistory ?? [];
+      const last = sales[0] ?? null;
+      return {
+        ...health,
+        source: `${input.county} County Health EHWATER + FDOR statewide PARCELNO (CO_NO=${input.coNo})`,
+        data: {
+          ...health.data,
+          ownerName: owner,
+          legalDescription: legal,
+          priorSaleHistory: sales,
+          ownershipHistory: sales.length
+            ? sales
+            : health.data.ownershipHistory,
+          lastSalePriceUsd: last?.amountUsd ?? health.data.lastSalePriceUsd,
+          lastSaleDate: last?.dateLabel ?? health.data.lastSaleDate,
+          method:
+            "Health EHWATER PHY_ADDR1 for parcel id; FDOR Florida_Statewide_Cadastral PARCELNO join for SALE_PRC/OWN_NAME/S_LEGAL.",
+          sourceLabel: `${input.county} County Health EHWATER + FDOR statewide PARCELNO (CO_NO=${input.coNo})`,
+          fetchedAt: new Date().toISOString(),
+        },
+      };
+    }
+    return health;
+  }
   const fdor = await lookupFdorCadastralCounty({
     lat: input.lat,
     lng: input.lng,
@@ -18461,17 +18666,7 @@ async function lookupFlFdorStatewideWithHealthFallback(input: {
     imapLabel: input.imapLabel,
   });
   if (fdor.status === "ok") return fdor;
-  return lookupFlHealthCounty({
-    lat: input.lat,
-    lng: input.lng,
-    address: input.address,
-    county: input.county,
-    layerId: input.healthLayerId,
-    coNo: input.coNo,
-    preferEnvelope: true,
-    imapUrl: input.imapUrl,
-    imapLabel: input.imapLabel,
-  });
+  return health;
 }
 
 
