@@ -3702,3 +3702,17 @@ No formula change.
 - Martin Health/41 publishes `935 SE OSCEOLA AV`; `1 SE Osceola Ave` previously kept `1 SW OSCEOLA ST` because `AV` did not match suffix `AVE` and the opposite-direction house had delta 0.
 - Citrus Health/8 publishes `00212 W MAIN ST` and no Inverness `S MAIN` row for that house.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Palmetto Ave street vs Manatee city routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Manatee routing treats `PALMETTO` as a city token (`flNamedCity`) and ZIP `34221`, so a street named Palmetto Ave does not steal the lookup |
+| `scripts/smoke-pr2-gaps.ts` | Daytona Beach Palmetto Ave and Palmetto city samples |
+
+### Data-sourcing methods
+- Manatee hint previously used `addr.includes("PALMETTO")`, which matched `400 S Palmetto Ave, Daytona Beach, FL 32114` before the Volusia hint and returned Manatee unavailable.
+- Volusia Open_Data_3 publishes `400 S PALMETTO AVE, DAYTONA BEACH`.
+- Manatee PA publishes `516 8TH AVE W` for Palmetto city hall; geocode city `PALMETTO` still routes to Manatee.
+- Public GIS only; no MLS.

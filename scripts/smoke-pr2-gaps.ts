@@ -338,6 +338,16 @@ const CASES = [
     address: "123 W Indiana Ave, DeLand, FL 32720",
     expectCounty: /volusia/i,
   },
+  {
+    label: "Volusia Daytona Palmetto Ave (not Manatee city)",
+    address: "400 S Palmetto Ave, Daytona Beach, FL 32114",
+    expectCounty: /volusia/i,
+  },
+  {
+    label: "Manatee Palmetto city (not street substring)",
+    address: "516 8th Ave W, Palmetto, FL 34221",
+    expectCounty: /manatee/i,
+  },
 ] as const;
 
 async function main() {

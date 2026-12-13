@@ -33479,8 +33479,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BRADENTON") ||
       addr.includes("ANNA MARIA") ||
       addr.includes("HOLMES BEACH") ||
-      addr.includes("PALMETTO") ||
+      // City token only — "Palmetto Ave" (Daytona Beach) is not the Manatee city.
+      flNamedCity(addr, county, "PALMETTO") ||
       addr.includes("ELLENTON") ||
+      /\b34221\b/.test(addr) ||
       /\b3421[7-9]\b/.test(addr) ||
       /\b3420[5-9]\b/.test(addr) ||
       // Coastal Manatee / Bradenton Beach approx (west of -82.65, north of ~27.35)
