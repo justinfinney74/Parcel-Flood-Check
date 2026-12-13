@@ -5013,6 +5013,25 @@ No formula change.
 - Routing covers Todd County, Mission SD, Saint Francis, Rosebud, Parmelee, and ZIPs 57555/57570/57572 after the Tripp/Winner hint.
 - Rechecked this pass: Lane/Meade/Scott KS Aumentum parcel MapServers publish PIN/PID only. Butler KS public parcel layers still have owner/situs/legal and no assessed total. Hutchinson SD `TOTAL` is a tax bill, not an assessed value. Buffalo, Campbell, Jackson, Jones, Marshall, and McPherson SD District III parcel layers still have owner/situs/legal without assessed totals. The Union County parcel viewer item `8ce9289b0dbf4fa8a41a16794d8f0032` is Union County, New Mexico.
 
+## 2026-12-13 — Plains/metro deepen LXXVI: Sedgwick unused parcel fields and directional situs match
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Sedgwick `PIN`, `Legal`, `YRBuilt`, `SFLA`, `ParcAcresC`, and `Class`; address query keeps the street direction so `2702 W DOUGLAS` does not match `2702 W 44TH` |
+
+### Data-sourcing methods
+- Sedgwick County KS public AGOL `Sedgwick_County_Parcels_2021` already supplied `TotVal` and `SaleYR`. This pass maps unused `PIN`, `Legal`, `YRBuilt`, `SFLA`, `ParcAcresC`, and `Class`.
+- The previous address query used the first street token as the stem, so a directional prefix such as `W` matched unrelated parcels. The query now skips direction tokens and, when a direction is present, requires `house direction street`.
+- Smoke: `2702 W Douglas Ave, Wichita, KS` PIN 00203698, TotVal 118800, yearBuilt 1930, SFLA 1553, acres 0.16344, sale year 2014.
+- Rechecked this pass: Brown SD `Parcels_2025` still has owner/situs/deed and no assessed total. Moody and Clark SD First District parcel layers have owner/situs/legal without assessed totals. Kansas DASC `forka` still publishes valued county parcels only for Elk and Comanche plus EagleView `CQ`/`EK`/`GY`.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
 ### Premium / scoring
 No formula change.
 

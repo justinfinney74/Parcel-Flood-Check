@@ -48345,15 +48345,22 @@ async function queryShawneeKsByAddress(
 const SEDGWICK_KS_PARCELS_URL =
   "https://services9.arcgis.com/TuMyQVg8YRPEnbjv/arcgis/rest/services/Sedgwick_County_Parcels_2021/FeatureServer/0/query";
 const SEDGWICK_KS_OUT_FIELDS =
-  "Owner,Prop_Addr,LandVal,ImprVal,TotVal,SaleYR,SaleTypeDs,SaleValCD,TaxUnit";
+  "PIN,Owner,Prop_Addr,Legal,LandVal,ImprVal,TotVal,SaleYR,SaleTypeDs,SaleValCD,TaxUnit,YRBuilt,SFLA,TotalSF,ParcAcresC,Class";
 
 async function querySedgwickKsByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(Prop_Addr) LIKE '%${parts.num}%${stem}%'`;
+  const tokens = parts.name.split(" ").filter(Boolean);
+  const dir = tokens.find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = tokens
+    .filter((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t))[0]
+    ?.replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const where = dir
+    ? `UPPER(Prop_Addr) LIKE '${parts.num} ${dir} %${stem}%'`
+    : `UPPER(Prop_Addr) LIKE '${parts.num} %${stem}%'`;
   const url = new URL(SEDGWICK_KS_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", SEDGWICK_KS_OUT_FIELDS);
@@ -48403,6 +48410,13 @@ async function lookupSedgwickKs(
           : null;
     const owner = pickOwnerName(attrs) || readAttr(attrs, "Owner");
     const situs = readAttr(attrs, "Prop_Addr");
+    const pin = readAttr(attrs, "PIN");
+    const legalRaw = readAttr(attrs, "Legal");
+    const yearBuilt = num(readAttr(attrs, "YRBuilt"));
+    const living =
+      num(readAttr(attrs, "SFLA")) ?? num(readAttr(attrs, "TotalSF"));
+    const acres = num(readAttr(attrs, "ParcAcresC"));
+    const landUseRaw = readAttr(attrs, "Class");
     const saleYr = num(readAttr(attrs, "SaleYR"));
     const saleType = readAttr(attrs, "SaleTypeDs");
     const saleDate =
@@ -48429,7 +48443,7 @@ async function lookupSedgwickKs(
       data: {
         county: "Sedgwick",
         regionCode: "KS",
-        parcelId: null,
+        parcelId: pin != null ? String(pin).trim() || null : null,
         situsAddress: situs != null ? String(situs).trim() || null : null,
         assessedUsd: market,
         taxableUsd: market,
@@ -48450,10 +48464,15 @@ async function lookupSedgwickKs(
                 : "Sedgwick parcel matched; TotVal unavailable.",
           },
         ],
-        acres: null,
-        landUse: null,
-        yearBuilt: null,
-        livingAreaSqft: null,
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+        livingAreaSqft:
+          living != null && living > 0 ? Math.round(living) : null,
         lastSalePriceUsd: null,
         lastSaleDate: saleDate,
         deedBook: null,
@@ -48461,11 +48480,14 @@ async function lookupSedgwickKs(
         imapUrl: "https://www.sedgwickcounty.org/appraiser/",
         imapLabel: "Sedgwick County Appraiser",
         method:
-          "Address/point on Sedgwick_County_Parcels_2021 — TotVal + SaleYR sold-history deepen.",
+          "Address/point on Sedgwick_County_Parcels_2021 — TotVal + PIN/Legal/YRBuilt/SFLA/ParcAcresC + SaleYR.",
         disclaimer:
           "Sedgwick County KS assessed values and sale-year fields are for public-record education — not a listing price, appraisal quote, or insurance quote. Confirm with the county appraiser.",
         ownerName: owner != null ? String(owner) : null,
-        legalDescription: null,
+        legalDescription:
+          legalRaw != null && String(legalRaw).trim().length >= 4
+            ? String(legalRaw).replace(/\s+/g, " ").trim()
+            : null,
         ownershipHistory,
         priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
         sourceLabel: source,
