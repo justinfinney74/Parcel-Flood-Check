@@ -50920,6 +50920,308 @@ async function lookupComancheKs(
   }
 }
 
+type KsValueCounty = {
+  county: string;
+  url: string;
+  situsField: string;
+  valueField: string;
+  valueWhere: string;
+  ownerField?: string;
+  legalField?: string;
+  landField?: string;
+  improvField?: string;
+  idField: string;
+  saleField?: string;
+  saleDateField?: string;
+  bookField?: string;
+  pageField?: string;
+  acresField?: string;
+  yearBuiltField?: string;
+  extraWhere?: string;
+  outFields: string;
+  sourceLabel: string;
+};
+
+async function queryKsValueCountyByAddress(
+  cfg: KsValueCounty,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const extra = cfg.extraWhere ? ` AND ${cfg.extraWhere}` : "";
+  const url = new URL(cfg.url);
+  url.searchParams.set(
+    "where",
+    `${cfg.valueWhere}${extra} AND UPPER(${cfg.situsField}) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", cfg.outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupKsValueCounty(
+  cfg: KsValueCounty,
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = cfg.sourceLabel;
+  try {
+    const envelopeWhere = cfg.extraWhere
+      ? `${cfg.valueWhere} AND ${cfg.extraWhere}`
+      : cfg.valueWhere;
+    const attrs =
+      (await queryKsValueCountyByAddress(cfg, address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
+        outFields: cfg.outFields,
+        where: envelopeWhere,
+        resultRecordCount: 5,
+        timeoutMs: 15000,
+      })) ||
+      (await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${cfg.county} County KS parcel matched this address/point.`,
+      };
+    }
+    const market = num(readAttr(attrs, cfg.valueField));
+    const land = cfg.landField ? num(readAttr(attrs, cfg.landField)) : null;
+    const bldg = cfg.improvField ? num(readAttr(attrs, cfg.improvField)) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, cfg.idField);
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, cfg.situsField);
+    const ownerRaw = cfg.ownerField ? readAttr(attrs, cfg.ownerField) : null;
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = cfg.legalField ? readAttr(attrs, cfg.legalField) : null;
+    const legal =
+      legalRaw != null &&
+      String(legalRaw).trim().length >= 4 &&
+      String(legalRaw).trim().toUpperCase() !== "NULL"
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sale = cfg.saleField ? num(readAttr(attrs, cfg.saleField)) : null;
+    const saleDateRaw = cfg.saleDateField
+      ? readAttr(attrs, cfg.saleDateField)
+      : null;
+    const saleDate =
+      saleDateRaw == null || String(saleDateRaw).trim().toUpperCase() === "NULL"
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
+    const deedBook = cfg.bookField ? cleanDeedPart(readAttr(attrs, cfg.bookField)) : null;
+    const deedPage = cfg.pageField ? cleanDeedPart(readAttr(attrs, cfg.pageField)) : null;
+    const acres = cfg.acresField ? num(readAttr(attrs, cfg.acresField)) : null;
+    const yearBuilt = cfg.yearBuiltField
+      ? num(readAttr(attrs, cfg.yearBuiltField))
+      : null;
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : `${cfg.county} County KS parcel matched; ${cfg.valueField} unavailable.`,
+      data: marketUsd
+        ? {
+            county: cfg.county,
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress:
+              site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (${cfg.county} ${cfg.valueField}).`
+                    : `${cfg.county} County KS ${cfg.valueField} — educational, not a listing price.`,
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse: null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+            lastSaleDate: saleDate,
+            deedBook,
+            deedPage,
+            imapUrl: cfg.url.replace(/\/query$/, ""),
+            imapLabel: idStr ? `${cfg.county} KS ${idStr}` : `${cfg.county} County KS GIS`,
+            method: `${cfg.situsField} then envelope/point on ${cfg.county} County KS public parcels (${cfg.valueField}).`,
+            disclaimer: `${cfg.county} County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${cfg.county} County Appraiser.`,
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: `${cfg.county.toLowerCase()}-ks-owner`,
+                    dateLabel: saleDate,
+                    amountUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef:
+                      deedBook || deedPage
+                        ? `${deedBook ?? ""}/${deedPage ?? ""}`.replace(/^\/|\/$/g, "")
+                        : null,
+                    source: `${cfg.county} KS ${cfg.ownerField ?? "owner"}`,
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${cfg.county} County KS parcel request failed`,
+    };
+  }
+}
+
+const GRAY_KS: KsValueCounty = {
+  county: "Gray",
+  url: "https://services.kansasgis.org/arcgis3/rest/services/forka/EagleView_Parcels/MapServer/0/query",
+  situsField: "PROPERTYADDRESS",
+  valueField: "FINALTOTAL",
+  valueWhere: "FINALTOTAL>0",
+  extraWhere: "CO_ABBR='GY'",
+  ownerField: "OWNER1",
+  legalField: "LEGALDESCRIPTION",
+  landField: "FINALLAND",
+  improvField: "FINALBUILDING",
+  idField: "KSPID",
+  acresField: "ACRES",
+  outFields:
+    "KSPID,QUICKREFID,PROPERTYADDRESS,OWNER1,LEGALDESCRIPTION,FINALTOTAL,FINALLAND,FINALBUILDING,ACRES,CITY,TAXYR1,CO_ABBR",
+  sourceLabel: "Gray County KS EagleView parcels (FINALTOTAL)",
+};
+
+const FINNEY_KS: KsValueCounty = {
+  county: "Finney",
+  url: "https://utility.arcgis.com/usrsvcs/servers/9e3691d1d0e64182aa19dac298b6c7f8/rest/services/FinneyCountyAppraisers/Parcels/MapServer/0/query",
+  situsField: "SitusAddress",
+  valueField: "FinalTotal",
+  valueWhere: "FinalTotal>0",
+  ownerField: "PartyName",
+  legalField: "LegalLocationDesc",
+  landField: "FinalLand",
+  improvField: "FinalBuilding",
+  idField: "PID",
+  acresField: "ACRES",
+  outFields:
+    "PID,PARCELNUM,QuickRefID,SitusAddress,PartyName,LegalLocationDesc,FinalTotal,FinalLand,FinalBuilding,ACRES",
+  sourceLabel: "Finney County KS Appraiser parcels (FinalTotal)",
+};
+
+const ELLIS_KS: KsValueCounty = {
+  county: "Ellis",
+  url: "https://geodataportal.net/arcgis/rest/services/MultiPlatformParcels/MapServer/1/query",
+  situsField: "SitusAddress",
+  valueField: "AppraisedTotal",
+  valueWhere: "AppraisedTotal IS NOT NULL AND AppraisedTotal <> '0'",
+  ownerField: "OwnerName",
+  legalField: "LegalDescription",
+  landField: "AppraisedLandValue",
+  improvField: "AppraisedBldgValue",
+  idField: "PARCEL_ID",
+  saleDateField: "SaleDate",
+  acresField: "TotalAcres",
+  outFields:
+    "PARCEL_ID,QuickRefID,SitusAddress,OwnerName,LegalDescription,AppraisedTotal,AppraisedLandValue,AppraisedBldgValue,SaleDate,TotalAcres,AddressCity",
+  sourceLabel: "Ellis County KS MultiPlatform parcels (AppraisedTotal)",
+};
+
+const COWLEY_KS: KsValueCounty = {
+  county: "Cowley",
+  url: "https://wfs.schneidercorp.com/arcgis/rest/services/CowleyCountyKS_WFS/MapServer/2/query",
+  situsField: "SitusAddress",
+  valueField: "Value",
+  valueWhere: "Value>0",
+  ownerField: "OwnerName",
+  legalField: "LegalDesc",
+  idField: "PIN",
+  outFields: "PIN,SitusAddress,OwnerName,LegalDesc,Value,SitusCity",
+  sourceLabel: "Cowley County KS Schneider parcels (Value)",
+};
+
+const MONTGOMERY_KS: KsValueCounty = {
+  county: "Montgomery",
+  url: "https://wfs.schneidercorp.com/arcgis/rest/services/MontgomeryCountyKS_WFS/MapServer/0/query",
+  situsField: "Situs",
+  valueField: "Value",
+  valueWhere: "Value > 0",
+  ownerField: "OwnerName",
+  legalField: "LegalDesc",
+  idField: "ParcelID",
+  saleField: "SalePrice",
+  saleDateField: "SaleDate",
+  bookField: "Book",
+  pageField: "Page",
+  acresField: "GIS_Acres",
+  yearBuiltField: "YearBuilt",
+  outFields:
+    "ParcelID,KSPID,Situs,SitusCity,OwnerName,LegalDesc,Value,SalePrice,SaleDate,Book,Page,GIS_Acres,YearBuilt",
+  sourceLabel: "Montgomery County KS Schneider parcels (Value)",
+};
+
+const GEARY_KS: KsValueCounty = {
+  county: "Geary",
+  url: "https://services6.arcgis.com/FV7KF2rCsQjt0P3e/arcgis/rest/services/GeCo_Parcel_Ownership/FeatureServer/0/query",
+  situsField: "PROPADDR",
+  valueField: "FINALVALUE",
+  valueWhere: "FINALVALUE IS NOT NULL AND FINALVALUE <> '0'",
+  ownerField: "OWNERNAME",
+  legalField: "LEGALDESC",
+  idField: "PIN",
+  outFields: "PIN,PROPADDR,OWNERNAME,LEGALDESC,FINALVALUE",
+  sourceLabel: "Geary County KS ownership parcels (FINALVALUE)",
+};
+
 async function lookupLincolnSd(
   lat: number,
   lng: number,
@@ -57115,6 +57417,95 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.4);
     if (comancheKsHint) {
       return lookupComancheKs(input.lat, input.lng, input.address);
+    }
+    const grayKsHint =
+      county.includes("GRAY") ||
+      addr.includes("CIMARRON") ||
+      addr.includes("INGALLS") ||
+      addr.includes("MONTEZUMA") ||
+      addr.includes("COPELAND") ||
+      /\b67835\b/.test(addr) ||
+      /\b67853\b/.test(addr) ||
+      /\b67867\b/.test(addr) ||
+      (input.lng >= -100.55 &&
+        input.lng <= -100.35 &&
+        input.lat >= 37.8 &&
+        input.lat <= 37.86);
+    if (grayKsHint) {
+      return lookupKsValueCounty(GRAY_KS, input.lat, input.lng, input.address);
+    }
+    const finneyKsHint =
+      county.includes("FINNEY") ||
+      addr.includes("GARDEN CITY") ||
+      addr.includes("HOLCOMB") ||
+      /\b67846\b/.test(addr) ||
+      /\b67851\b/.test(addr) ||
+      (input.lng >= -100.95 &&
+        input.lng <= -100.8 &&
+        input.lat >= 37.95 &&
+        input.lat <= 38.05);
+    if (finneyKsHint) {
+      return lookupKsValueCounty(FINNEY_KS, input.lat, input.lng, input.address);
+    }
+    const ellisKsHint =
+      county.includes("ELLIS") ||
+      addr.includes("HAYS") ||
+      addr.includes("VICTORIA") ||
+      addr.includes("ELLIS, KS") ||
+      /\b67601\b/.test(addr) ||
+      /\b67671\b/.test(addr) ||
+      (input.lng >= -99.4 &&
+        input.lng <= -99.25 &&
+        input.lat >= 38.85 &&
+        input.lat <= 38.9);
+    if (ellisKsHint) {
+      return lookupKsValueCounty(ELLIS_KS, input.lat, input.lng, input.address);
+    }
+    const cowleyKsHint =
+      county.includes("COWLEY") ||
+      addr.includes("WINFIELD") ||
+      addr.includes("ARKANSAS CITY") ||
+      addr.includes("LATHAM") ||
+      /\b67156\b/.test(addr) ||
+      /\b67005\b/.test(addr) ||
+      /\b67072\b/.test(addr) ||
+      (input.lng >= -97.05 &&
+        input.lng <= -96.9 &&
+        input.lat >= 37.22 &&
+        input.lat <= 37.28);
+    if (cowleyKsHint) {
+      return lookupKsValueCounty(COWLEY_KS, input.lat, input.lng, input.address);
+    }
+    const montgomeryKsHint =
+      county.includes("MONTGOMERY") ||
+      addr.includes("INDEPENDENCE") ||
+      addr.includes("COFFEYVILLE") ||
+      addr.includes("CHERRYVALE") ||
+      /\b67301\b/.test(addr) ||
+      /\b67337\b/.test(addr) ||
+      (input.lng >= -95.75 &&
+        input.lng <= -95.68 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.25);
+    if (montgomeryKsHint) {
+      return lookupKsValueCounty(
+        MONTGOMERY_KS,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const gearyKsHint =
+      county.includes("GEARY") ||
+      addr.includes("JUNCTION CITY") ||
+      addr.includes("GRANDVIEW PLAZA") ||
+      /\b66441\b/.test(addr) ||
+      (input.lng >= -96.86 &&
+        input.lng <= -96.78 &&
+        input.lat >= 39.01 &&
+        input.lat <= 39.05);
+    if (gearyKsHint) {
+      return lookupKsValueCounty(GEARY_KS, input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }

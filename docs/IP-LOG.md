@@ -4830,6 +4830,28 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXV: Gray/Finney/Ellis/Cowley/Montgomery/Geary KS
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupKsValueCounty` adapter; Gray EagleView `FINALTOTAL`; Finney `FinalTotal`; Ellis `AppraisedTotal` + `SaleDate`; Cowley Schneider `Value`; Montgomery Schneider `Value` + sale/deed; Geary `FINALVALUE` |
+
+### Data-sourcing methods
+- Gray uses DASC forka EagleView parcels filtered to `CO_ABBR='GY'` because only CQ/EK/GY currently publish `FINALTOTAL>0`.
+- Finney County Appraiser public MapServer maps `SitusAddress`, `PartyName`, `FinalTotal`/`FinalLand`/`FinalBuilding`, and `LegalLocationDesc`.
+- Ellis `MultiPlatformParcels` stores `AppraisedTotal` as a string; queries use `IS NOT NULL` rather than numeric `>0`. `SaleDate` is mapped when the extract is not `NULL`.
+- Cowley and Montgomery Schneider WFS layers publish numeric `Value`. Montgomery also publishes `SalePrice`, `SaleDate`, `Book`, and `Page`.
+- Geary `GeCo_Parcel_Ownership` publishes string `FINALVALUE` plus owner, situs, and legal.
+- Wyandotte public layers remain owner/situs only on this pass.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 ### Premium / scoring
 No formula change.
