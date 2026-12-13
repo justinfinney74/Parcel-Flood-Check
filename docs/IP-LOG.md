@@ -4759,3 +4759,24 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXI: Codington + Beadle SD First District parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCodingtonSd` ASSESSED_T/OWNER1/SALE_PR/BOOK/PAGE; `lookupBeadleSd` TOTAL_AV/OWNER_NAME/SALE_PR/TOTAL_BILL; ordinal-stripped situs match for Watertown `2 ST` style addresses; SD routing before Minnehaha catch-all |
+
+### Data-sourcing methods
+- First District Association of Local Governments (`www.1stdistrict.org`) hosts public MapServer parcel layers for Codington (Watertown) and Beadle (Huron).
+- Codington `codingtonmapnetpro/MapServer/9` `ASSESSED_T`/`ASSESSED_L`/`ASSESSED_B` + `OWNER1` + `LEGAL` + `SALE_PR` + `BOOK`/`PAGE`. PROP_STREE stores `313 4 ST SE` rather than ordinals.
+- Beadle `beadlemapnetpro/MapServer/1` `TOTAL_AV` + `OWNER_NAME` + `LEGAL` + `SALE_PR`/`SALE_DATE` + `TOTAL_BILL`.
+- Sibling First District extracts with values (Deuel ASSESSED_T, Edmunds/Hamlin/Hand/Miner TOTAL_TV, Grant TOTAL_AV, Kingsbury/Roberts ASSESSED_T) queued next. Clark owner-only and Moody legal-only skipped this batch.
+- Reno County KS `renogis3.renogov.org` hostname no longer resolves. Wyandotte values remain unpublished on public FeatureServers.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+

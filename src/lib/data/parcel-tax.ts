@@ -49074,6 +49074,447 @@ async function lookupSiouxFallsSd(
   }
 }
 
+function firstDistrictStreetStems(address: string): {
+  num: string;
+  stems: string[];
+  dir: string | null;
+} | null {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const raw = (tokens[0] || "").replace(/'/g, "''");
+  if (!raw || raw.length < 1) return null;
+  const stems = [raw];
+  const ordinal = raw.match(/^(\d+)(ST|ND|RD|TH)$/);
+  if (ordinal) stems.push(ordinal[1]);
+  const dirMatch = parts.name.match(/\b(NE|NW|SE|SW|N|S|E|W)\b/);
+  return { num: parts.num, stems, dir: dirMatch ? dirMatch[1] : null };
+}
+
+function pickFirstDistrictFeature(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+  situsField: string,
+  valueField: string,
+  dir: string | null,
+): Record<string, unknown> | null {
+  const valued = feats.filter((f) => {
+    const v = num(readAttr(f.attributes, valueField));
+    return v != null && v > 0;
+  });
+  const pool = valued.length ? valued : feats;
+  if (dir) {
+    const hit = pool.find((f) => {
+      const situs = String(readAttr(f.attributes, situsField) ?? "").toUpperCase();
+      return new RegExp(`\\b${dir}\\b`).test(situs);
+    });
+    if (hit) return hit.attributes;
+  }
+  return pool[0]?.attributes ?? null;
+}
+
+async function queryFirstDistrictSdByAddress(
+  urlBase: string,
+  address: string,
+  opts: { situsField: string; valueField: string; outFields: string },
+): Promise<Record<string, unknown> | null> {
+  const parsed = firstDistrictStreetStems(address);
+  if (!parsed) return null;
+  for (const stem of parsed.stems) {
+    const url = new URL(urlBase);
+    url.searchParams.set(
+      "where",
+      `${opts.valueField}>0 AND UPPER(${opts.situsField}) LIKE '${parsed.num} %${stem}%'`,
+    );
+    url.searchParams.set("outFields", opts.outFields);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json.error) continue;
+      const hit = pickFirstDistrictFeature(
+        json.features ?? [],
+        opts.situsField,
+        opts.valueField,
+        parsed.dir,
+      );
+      if (hit) return hit;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/** Codington County SD First District parcels — ASSESSED_T + OWNER1 + SALE_PR. */
+const CODINGTON_SD_PARCELS_URL =
+  "https://www.1stdistrict.org/arcgis/rest/services/Codington/codingtonmapnetpro/MapServer/9/query";
+const CODINGTON_SD_OUT_FIELDS =
+  "RECORD,OWNER1,ADD_L_OWNE,LEGAL,PROP_STREE,ASSESSED_L,ASSESSED_B,ASSESSED_T,SALE_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME";
+
+async function lookupCodingtonSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Codington County SD First District parcels (ASSESSED_T)";
+  try {
+    const attrs =
+      (await queryFirstDistrictSdByAddress(CODINGTON_SD_PARCELS_URL, address, {
+        situsField: "PROP_STREE",
+        valueField: "ASSESSED_T",
+        outFields: CODINGTON_SD_OUT_FIELDS,
+      })) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CODINGTON_SD_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CODINGTON_SD_OUT_FIELDS,
+          where: "ASSESSED_T>0",
+          resultRecordCount: 5,
+          orderByFields: "ASSESSED_T DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CODINGTON_SD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Codington County SD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "ASSESSED_T"));
+    const land = num(readAttr(attrs, "ASSESSED_L"));
+    const bldg = num(readAttr(attrs, "ASSESSED_B"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, "RECORD");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_STREE");
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sale = num(readAttr(attrs, "SALE_PR"));
+    const saleYearRaw = readAttr(attrs, "SALE_YEAR");
+    const saleYear =
+      saleYearRaw != null && String(saleYearRaw).trim() && String(saleYearRaw).trim() !== "0"
+        ? String(saleYearRaw).trim()
+        : null;
+    const bookRaw = readAttr(attrs, "BOOK");
+    const pageRaw = readAttr(attrs, "PAGE");
+    const deedBook =
+      bookRaw != null && String(bookRaw).trim() && String(bookRaw).trim() !== "0"
+        ? String(bookRaw).trim()
+        : null;
+    const deedPage =
+      pageRaw != null && String(pageRaw).trim() && String(pageRaw).trim() !== "0"
+        ? String(pageRaw).trim()
+        : null;
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const acres = num(readAttr(attrs, "acres"));
+    const landUseRaw = readAttr(attrs, "CODE_NAME");
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : "Codington County SD parcel matched; ASSESSED_T unavailable.",
+      data: marketUsd
+        ? {
+            county: "Codington",
+            regionCode: "SD",
+            parcelId: idStr,
+            situsAddress:
+              site != null
+                ? `${String(site).replace(/\s+/g, " ").trim()}, Watertown, SD`
+                : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Codington ASSESSED_T).`
+                    : "Codington County SD ASSESSED_T — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+            lastSaleDate: saleYear,
+            deedBook,
+            deedPage,
+            imapUrl:
+              "https://www.1stdistrict.org/arcgis/rest/services/Codington/codingtonmapnetpro/MapServer/9",
+            imapLabel: idStr ? `Codington ${idStr}` : "Codington County SD GIS",
+            method:
+              "PROP_STREE (ordinal-stripped) then envelope/point on First District codingtonmapnetpro parcels (ASSESSED_T + OWNER1 + SALE_PR + BOOK/PAGE).",
+            disclaimer:
+              "Codington County SD assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Codington County Equalization office.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "codington-sd-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef:
+                      deedBook || deedPage
+                        ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                        : null,
+                    source: "Codington OWNER1",
+                  },
+                ]
+              : [],
+            priorSaleHistory:
+              sale != null && sale > 0
+                ? [
+                    {
+                      id: "codington-sd-sale",
+                      dateLabel: saleYear,
+                      amountUsd: Math.round(sale),
+                      grantor: null,
+                      grantee: owner,
+                      deedRef:
+                        deedBook || deedPage
+                          ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                          : null,
+                      source: "Codington SALE_PR",
+                    },
+                  ]
+                : [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Codington County SD parcel request failed",
+    };
+  }
+}
+
+/** Beadle County SD First District parcels — TOTAL_AV + OWNER_NAME + SALE_PR. */
+const BEADLE_SD_PARCELS_URL =
+  "https://www.1stdistrict.org/arcgis/rest/services/Beadle/beadlemapnetpro/MapServer/1/query";
+const BEADLE_SD_OUT_FIELDS =
+  "RECORD,OWNER_NAME,ADDL_OWNER,LEGAL,PROPERTY_A,LAND_TV,BUILD_TV,TOTAL_AV,SALE_PR,SALE_DATE,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,LEGAL_ACRE,CODE_NAME,TOTAL_BILL";
+
+async function lookupBeadleSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Beadle County SD First District parcels (TOTAL_AV)";
+  try {
+    const attrs =
+      (await queryFirstDistrictSdByAddress(BEADLE_SD_PARCELS_URL, address, {
+        situsField: "PROPERTY_A",
+        valueField: "TOTAL_AV",
+        outFields: BEADLE_SD_OUT_FIELDS,
+      })) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BEADLE_SD_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BEADLE_SD_OUT_FIELDS,
+          where: "TOTAL_AV>0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_AV DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(BEADLE_SD_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Beadle County SD parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "TOTAL_AV"));
+    const land = num(readAttr(attrs, "LAND_TV"));
+    const bldg = num(readAttr(attrs, "BUILD_TV"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, "RECORD");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPERTY_A");
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const sale = num(readAttr(attrs, "SALE_PR"));
+    const saleDateRaw = readAttr(attrs, "SALE_DATE");
+    const saleYearRaw = readAttr(attrs, "SALE_YEAR");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim()
+        : saleYearRaw != null && Number(saleYearRaw) > 1800
+          ? String(Math.round(Number(saleYearRaw)))
+          : null;
+    const bookRaw = readAttr(attrs, "BOOK");
+    const pageRaw = readAttr(attrs, "PAGE");
+    const deedBook =
+      bookRaw != null && String(bookRaw).trim() && String(bookRaw).trim() !== "0"
+        ? String(bookRaw).trim()
+        : null;
+    const deedPage =
+      pageRaw != null && String(pageRaw).trim() && String(pageRaw).trim() !== "0"
+        ? String(pageRaw).trim()
+        : null;
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const acres = num(readAttr(attrs, "LEGAL_ACRE"));
+    const taxBill = num(readAttr(attrs, "TOTAL_BILL"));
+    const landUseRaw = readAttr(attrs, "CODE_NAME");
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : "Beadle County SD parcel matched; TOTAL_AV unavailable.",
+      data: marketUsd
+        ? {
+            county: "Beadle",
+            regionCode: "SD",
+            parcelId: idStr,
+            situsAddress:
+              site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: taxBill != null && taxBill > 0 ? taxBill : null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: taxBill != null && taxBill > 0 ? taxBill : null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Beadle TOTAL_AV).`
+                    : "Beadle County SD TOTAL_AV — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+            lastSaleDate: saleDate,
+            deedBook,
+            deedPage,
+            imapUrl:
+              "https://www.1stdistrict.org/arcgis/rest/services/Beadle/beadlemapnetpro/MapServer/1",
+            imapLabel: idStr ? `Beadle ${idStr}` : "Beadle County SD GIS",
+            method:
+              "PROPERTY_A then envelope/point on First District beadlemapnetpro parcels (TOTAL_AV + OWNER_NAME + SALE_PR + BOOK/PAGE).",
+            disclaimer:
+              "Beadle County SD assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Beadle County Equalization office.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "beadle-sd-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef:
+                      deedBook || deedPage
+                        ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                        : null,
+                    source: "Beadle OWNER_NAME",
+                  },
+                ]
+              : [],
+            priorSaleHistory:
+              sale != null && sale > 0
+                ? [
+                    {
+                      id: "beadle-sd-sale",
+                      dateLabel: saleDate,
+                      amountUsd: Math.round(sale),
+                      grantor: null,
+                      grantee: owner,
+                      deedRef:
+                        deedBook || deedPage
+                          ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                          : null,
+                      source: "Beadle SALE_PR",
+                    },
+                  ]
+                : [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Beadle County SD parcel request failed",
+    };
+  }
+}
+
 /** Lincoln County SD ParcelRelate — Address join to DBO.GIS_Parcels Value*. */
 const LINCOLN_SD_PARCELS_URL =
   "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/0/query";
@@ -57080,6 +57521,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.32);
     if (lincolnSdHint) {
       return lookupLincolnSd(input.lat, input.lng, input.address);
+    }
+    const codingtonSdHint =
+      county.includes("CODINGTON") ||
+      addr.includes("WATERTOWN") ||
+      addr.includes("FLORENCE") ||
+      addr.includes("HENRY") ||
+      addr.includes("KRANZBURG") ||
+      addr.includes("SOUTH SHORE") ||
+      /\b5720[1]\b/.test(addr) ||
+      /\b5723[5]\b/.test(addr) ||
+      /\b5724[3]\b/.test(addr) ||
+      /\b5725[2]\b/.test(addr) ||
+      /\b5726[3]\b/.test(addr) ||
+      (input.lng >= -97.9 &&
+        input.lng <= -97.0 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.1);
+    if (codingtonSdHint) {
+      return lookupCodingtonSd(input.lat, input.lng, input.address);
+    }
+    const beadleSdHint =
+      county.includes("BEADLE") ||
+      addr.includes("HURON") ||
+      addr.includes("HITCHCOCK") ||
+      addr.includes("WESSINGTON") ||
+      addr.includes("WOLSEY") ||
+      addr.includes("CARPENTER") ||
+      addr.includes("VIRGIL") ||
+      addr.includes("YALE") ||
+      addr.includes("IROQUOIS") ||
+      /\b5735[0]\b/.test(addr) ||
+      /\b5733[2]\b/.test(addr) ||
+      /\b5738[4]\b/.test(addr) ||
+      /\b5732[2]\b/.test(addr) ||
+      /\b5737[9]\b/.test(addr) ||
+      (input.lng >= -98.5 &&
+        input.lng <= -97.9 &&
+        input.lat >= 44.2 &&
+        input.lat <= 44.6);
+    if (beadleSdHint) {
+      return lookupBeadleSd(input.lat, input.lng, input.address);
     }
     if (addr.includes("SIOUX FALLS") || /\b5710[0-9]\b/.test(addr) || /\b5719[0-9]\b/.test(addr)) {
       const cityHit = await lookupSiouxFallsSd(input.lat, input.lng, input.address);
