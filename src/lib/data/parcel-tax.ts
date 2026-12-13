@@ -66213,10 +66213,25 @@ async function lookupParcelTaxAdapters(input: {
       (/\b23692\b/.test(addr) && !county.includes("NEWPORT NEWS")) ||
       /\b23693\b/.test(addr) ||
       /\b23690\b/.test(addr) ||
-      (input.lng >= -76.8 &&
+      (/\b2318[58]\b/.test(addr) &&
+        input.lng >= -76.82 &&
         input.lng <= -76.35 &&
         input.lat >= 37.15 &&
-        input.lat <= 37.35 &&
+        input.lat <= 37.42 &&
+        !county.includes("JAMES CITY") &&
+        !addr.includes("JAMES CITY") &&
+        !addr.includes("LANEXA") &&
+        !addr.includes("TOANO") &&
+        !(
+          input.lng >= -76.74 &&
+          input.lng <= -76.68 &&
+          input.lat >= 37.25 &&
+          input.lat <= 37.29
+        )) ||
+      (input.lng >= -76.82 &&
+        input.lng <= -76.35 &&
+        input.lat >= 37.15 &&
+        input.lat <= 37.42 &&
         county.includes("YORK") &&
         !county.includes("JAMES CITY") &&
         !county.includes("NEWPORT NEWS") &&
@@ -66237,7 +66252,13 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TOANO") ||
       addr.includes("NORGE") ||
       (/\b23089\b/.test(addr) && !county.includes("WILLIAMSBURG")) ||
-      /\b23188\b/.test(addr) ||
+      (/\b23188\b/.test(addr) &&
+        (county.includes("JAMES CITY") ||
+          addr.includes("JAMES CITY") ||
+          addr.includes("LANEXA") ||
+          addr.includes("TOANO") ||
+          addr.includes("NORGE") ||
+          input.lng < -76.82)) ||
       (input.lng >= -77.0 &&
         input.lng <= -76.6 &&
         input.lat >= 37.2 &&
