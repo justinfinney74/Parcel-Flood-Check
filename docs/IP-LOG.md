@@ -5866,3 +5866,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Portsmouth TOTAL_VAL.
+
+## 2026-12-13 — Lynchburg VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLynchburgVa` Current_Total + sale; Lynchburg routing |
+
+### Data-sourcing methods
+- Lynchburg ParcelViewer_CV_FS FeatureServer/0 — LocAddr then envelope/point. Current_Total, owner, sale date/amount, ZIP, legal, property class.
+- Smoke: 791 Leesville Rd → Parcel_ID 26606008, Current_Total **$246,200**, owner JONES, GEORGE L & ANGELA H. Portsmouth and Norfolk protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+- Williamsburg Property_Information_Lookup tax parcels returned count 0. Roanoke County public parcel layers expose assessed-value fields, but live queries returned null values, so those localities were not shipped.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Lynchburg Current_Total.
