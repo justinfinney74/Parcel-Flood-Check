@@ -5201,3 +5201,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline SEV disclosed as ~50% of true cash.
+
+## 2026-12-13 — Pima County AZ parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPimaAz` FCV + LIMNET; Tucson routing before Maricopa |
+
+### Data-sourcing methods
+- Pima GISOpenData LandRecords MapServer/12 — ADDRESS_OL then envelope/point; FCV headline + LIMNET taxable + MAIL1. Sale $ N/A.
+- Smoke: 2390 W Donatello Wy, Tucson AZ → PARCEL 101013860, FCV $384,627, LIMNET $26,557, owner SCHUENEMAN GREGORY J. Maricopa Phoenix protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline FCV; disclose LIMNET.
