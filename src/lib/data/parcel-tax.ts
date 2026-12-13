@@ -53198,6 +53198,191 @@ async function lookupSpotsylvaniaVa(
 }
 
 
+/** Rutherford County TN parcels — TotalValue + TotalAssessedValue. */
+const RUTHERFORD_TN_PARCELS_URL =
+  "https://maps.rutherfordcountytn.gov/server/rest/services/CoreServices/Addresses/MapServer/0/query";
+const RUTHERFORD_TN_OUT_FIELDS =
+  "GISLINK,FormattedLocation,STREETADDRESS,LocationCity,CITY,Owner1,Owner2,TotalValue,TotalAssessedValue,TotalLandValue,TotalBuildingValue,SalePrice,SaleDate,YearBuilt,TotalFinishedArea,DEEDACRES,LegalReference";
+
+async function queryRutherfordTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(RUTHERFORD_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FormattedLocation) LIKE '${parts.num} %${stem}%' AND TotalValue>0`,
+  );
+  url.searchParams.set("outFields", RUTHERFORD_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRutherfordTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Rutherford County TN parcels (TotalValue + TotalAssessedValue)";
+  try {
+    const attrs =
+      (await queryRutherfordTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        RUTHERFORD_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: RUTHERFORD_TN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        RUTHERFORD_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "TotalValue")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "TotalAssessedValue")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Rutherford County TN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GISLINK");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site =
+      readAttr(attrs, "FormattedLocation") ?? readAttr(attrs, "STREETADDRESS");
+    const city = readAttr(attrs, "LocationCity") ?? readAttr(attrs, "CITY");
+    const marketUsd = Math.round(market);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = [readAttr(attrs, "Owner1"), readAttr(attrs, "Owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SalePrice"));
+    const saleRaw = readAttr(attrs, "SaleDate");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    } else if (saleRaw != null && String(saleRaw).trim()) {
+      saleDate = String(saleRaw).trim().slice(0, 10);
+    }
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "rutherford-tn-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Rutherford SalePrice / SaleDate",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "DEEDACRES"));
+    const yb = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "TotalFinishedArea"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Rutherford",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim()
+                  ? `, ${String(city).trim()}`
+                  : ""
+              }, TN`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Rutherford TotalValue appraisal and TotalAssessedValue — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://rutherfordcountytn.gov/assessor",
+        imapLabel: idStr
+          ? `Rutherford County parcel ${idStr}`
+          : "Rutherford County Assessor",
+        method:
+          "Address then envelope/point on Rutherford Addresses MapServer/0 (TotalValue + TotalAssessedValue).",
+        disclaimer:
+          "Rutherford County appraisal and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Tennessee residential assessed value is typically a fraction of appraisal. Confirm with the Rutherford County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "LegalReference") != null
+            ? String(readAttr(attrs, "LegalReference")).trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Rutherford County TN parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -68688,6 +68873,33 @@ async function lookupParcelTaxAdapters(input: {
   if (hamiltonTnHint) {
     return lookupHamiltonTn(input.lat, input.lng, input.address);
   }
+
+  // Rutherford TN (Murfreesboro / Smyrna) before Williamson / Nashville.
+  const rutherfordTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("RUTHERFORD") ||
+      addr.includes("RUTHERFORD") ||
+      addr.includes("MURFREESBORO") ||
+      addr.includes("SMYRNA") ||
+      addr.includes("LA VERGNE") ||
+      addr.includes("EAGLEVILLE") ||
+      /\b3712[7-9]\b/.test(addr) ||
+      /\b37130\b/.test(addr) ||
+      /\b37167\b/.test(addr) ||
+      /\b37086\b/.test(addr) ||
+      (input.lng >= -86.7 &&
+        input.lng <= -86.2 &&
+        input.lat >= 35.6 &&
+        input.lat <= 36.05 &&
+        !county.includes("WILLIAMSON") &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("CANNON") &&
+        !addr.includes("FRANKLIN") &&
+        !addr.includes("NASHVILLE")));
+  if (rutherfordTnHint) {
+    return lookupRutherfordTn(input.lat, input.lng, input.address);
+  }
+
 
   // Williamson TN (Franklin / Brentwood) before Nashville bbox overlap.
   const williamsonTnHint =
