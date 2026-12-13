@@ -5763,3 +5763,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Williamsburg mailing addresses inside York stay on the York layer. Independent Williamsburg City remains outside the York bbox carve-out.
+
+## 2026-12-13 — Norfolk VA assessment adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNorfolkVa` FY27 SODA current_total_value; Norfolk routing before Chesapeake |
+
+### Data-sourcing methods
+- Norfolk Open Data `qva7-tzrf` Property Assessment and Sales FY27 — street number + name query. Values, owner, transfer date, consideration, year built, living area. Parcel polygons on OpenData/Parcels FeatureServer/1 supply GPIN when the street query misses.
+- Smoke: 3044 Sewells Point Rd → parcel 11605, current_total_value **$7,015,600**, owner A A A Of Norfolk Inc. Chesapeake and Virginia Beach protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Norfolk current total assessed value.
