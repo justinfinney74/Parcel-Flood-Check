@@ -4674,3 +4674,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — Forest County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupForestWi` statewide WI parcels CONAME=FOREST; ESTFMKVALUE + CNTASSDVALUE; routing before Oconto/Florence |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='FOREST' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A. Shared URL/out-fields with Marinette/Oconto.
+- Smoke: 4534 Folkman St, Wabeno WI 54566 → PARCELID 028000020000, ESTFMKVALUE $95,200, CNTASSDVALUE $57,200, owner ZACKARY G ASHBECK. Oconto protect re-smoked (5195 Sampson Rd → ESTFMKVALUE $396,400). Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Forest County Beacon public map.
