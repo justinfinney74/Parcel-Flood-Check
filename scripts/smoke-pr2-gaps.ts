@@ -254,6 +254,11 @@ const CASES = [
     expectCounty: /calhoun/i,
   },
   {
+    label: "Pinellas Court St (not CT suffix collision)",
+    address: "315 Court St, Clearwater, FL 33756",
+    expectCounty: /pinellas/i,
+  },
+  {
     label: "Homestead Campbell Drive (not Gilchrist BELL substring)",
     address: "3100 Campbell Dr, Homestead, FL 33033",
     expectCounty: /miami|dade/i,

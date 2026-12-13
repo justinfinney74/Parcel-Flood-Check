@@ -3642,3 +3642,15 @@ No formula change.
 - Lafayette Health/32 has two house-only `120` county parcels; higher JV keeps the 1.00-acre courthouse record.
 - Taylor Health/61 Steinhatchee geocode misses the `1209` polygons, so the countywide house-only match remains the public fallback.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Pinellas Court St vs CT suffix collision
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `parseStreetParts` abbreviates Court→CT; Pinellas address queries now also search `COURT` so `315 Court St` does not match every `CT` suffix street |
+| `scripts/smoke-pr2-gaps.ts` | Pinellas Clearwater Court St sample |
+
+### Data-sourcing methods
+- Pinellas Parcel_JOIN publishes `315 COURT ST, CLEARWATER 33756` (Pinellas County). Stem `CT` previously matched `315 SUNBURST CT`.
+- Public GIS only; no MLS.

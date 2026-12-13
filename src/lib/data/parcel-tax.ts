@@ -11729,11 +11729,16 @@ async function queryPinellasByAddress(
   if (!parts) return null;
   const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
   if (!stem) return null;
+  const stems = fdorStreetStemVariants(stem);
+  if (/\bCOURT\b/i.test(address) && !stems.includes("COURT")) stems.push("COURT");
   const city = fdorCityFromAddress(address);
   const cityClause = city ? ` AND UPPER(SITE_CITY) LIKE '${city.replace(/'/g, "''")}%'` : "";
+  const streetClause = stems
+    .map((s) => `UPPER(FULLADDRESS) LIKE '%${s.replace(/'/g, "''")}%'`)
+    .join(" OR ");
   const queries = [
-    `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'${cityClause}`,
-    `UPPER(FULLADDRESS) LIKE '%${stem}%'${cityClause}`,
+    `SITE_ADDRESS_NUM=${parts.num} AND (${streetClause})${cityClause}`,
+    `(${streetClause})${cityClause}`,
   ];
   let bestAttrs: Record<string, unknown> | null = null;
   let bestDelta = Number.POSITIVE_INFINITY;
@@ -11750,10 +11755,20 @@ async function queryPinellasByAddress(
       features?: Array<{ attributes: Record<string, unknown> }>;
     };
     for (const feat of json.features ?? []) {
+      const full = String(feat.attributes.FULLADDRESS ?? "").toUpperCase();
+      const streetHit = stems.some((s) => full.includes(s));
       const numRaw = String(feat.attributes.SITE_ADDRESS_NUM ?? "");
       const m = numRaw.match(/(\d+)/);
       const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
-      if (delta < bestDelta) {
+      const bestFull = String(bestAttrs?.FULLADDRESS ?? "").toUpperCase();
+      const bestStreetHit = stems.some((s) => bestFull.includes(s) && s.length > 2);
+      const streetPreferred =
+        streetHit && stems.some((s) => s.length > 2 && full.includes(s));
+      if (
+        !bestAttrs ||
+        (streetPreferred && !bestStreetHit) ||
+        (streetPreferred === bestStreetHit && delta < bestDelta)
+      ) {
         bestAttrs = feat.attributes;
         bestDelta = delta;
       }
@@ -12589,6 +12604,10 @@ function fdorStreetStemVariants(stem: string): string[] {
   if (raw === "COUNTY") out.push("CR", "COUNTY ROAD");
   if (raw === "SPRING") out.push("SPRINGS");
   if (raw === "SPRINGS") out.push("SPRING");
+  if (raw === "CT") out.push("COURT");
+  if (raw === "COURT") out.push("CT");
+  if (raw === "ST") out.push("STREET");
+  if (raw === "DR") out.push("DRIVE");
   if (ordinalToWord[raw]) out.push(ordinalToWord[raw]);
   if (wordToOrdinal[raw]) out.push(wordToOrdinal[raw]);
   // Rural FDOR extracts often store "25 SW 1 ST" / "12 SE 1 ST" without the ordinal suffix.
