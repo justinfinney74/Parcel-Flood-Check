@@ -49761,6 +49761,177 @@ async function lookupLinnIa(
   }
 }
 
+/** Macomb County MI tax parcels — mborsev_0 SEV + mbortax taxable. */
+const MACOMB_MI_PARCELS_URL =
+  "https://services6.arcgis.com/K0qS4r8AEJxrE8em/arcgis/rest/services/Macomb_County_Parcel_Data/FeatureServer/10/query";
+const MACOMB_MI_OUT_FIELDS =
+  "TAX_ID,ADDRESS,propstreetcombined,propertyCityStateZip,ownername1,mborsev_0,mbortax,LEGAL,CVT_NAME,zoning";
+
+async function queryMacombMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MACOMB_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(propstreetcombined) LIKE '${parts.num} %${stem}%' AND mborsev_0>0`,
+  );
+  url.searchParams.set("outFields", MACOMB_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMacombMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Macomb County MI Tax Parcels (mborsev_0 SEV + mbortax)";
+  try {
+    const attrs =
+      (await queryMacombMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MACOMB_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MACOMB_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MACOMB_MI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const sev = attrs ? num(readAttr(attrs, "mborsev_0")) : null;
+    if (!attrs || sev == null || sev <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Macomb County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TAX_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = readAttr(attrs, "propstreetcombined") ?? readAttr(attrs, "ADDRESS");
+    const cityzip = readAttr(attrs, "propertyCityStateZip");
+    const situs = [
+      street != null ? String(street).replace(/\s+/g, " ").trim() : null,
+      cityzip != null ? String(cityzip).replace(/\s+/g, " ").trim() : "MI",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(sev);
+    const taxable = num(readAttr(attrs, "mbortax"));
+    const assessedUsd =
+      taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd;
+    const owner =
+      readAttr(attrs, "ownername1") != null &&
+      String(readAttr(attrs, "ownername1")).trim().length >= 2
+        ? String(readAttr(attrs, "ownername1")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legal = readAttr(attrs, "LEGAL");
+    const cvt = readAttr(attrs, "CVT_NAME");
+    const zone = readAttr(attrs, "zoning");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "macomb-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Macomb ownername1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Macomb",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Macomb mborsev_0 is SEV (~50% of true cash). mbortax is taxable value. Educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          [cvt, zone]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" · ") || null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.macombgov.org/departments/equalization",
+        imapLabel: idStr ? `Macomb County parcel ${idStr}` : "Macomb County Equalization",
+        method:
+          "propstreetcombined then envelope/point on Macomb_County_Parcel_Data FeatureServer/10 (mborsev_0 + mbortax).",
+        disclaimer:
+          "Macomb County SEV and taxable values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the local assessor / Macomb Equalization.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Macomb County MI parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64879,6 +65050,43 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Kent MI (Grand Rapids) before Ottawa/Detroit.
+  // Macomb (Warren / Sterling Heights / Clinton Twp) before Kent/Oakland/Detroit.
+  const macombMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("MACOMB") ||
+      addr.includes("WARREN") ||
+      addr.includes("STERLING HEIGHTS") ||
+      addr.includes("CLINTON TOWNSHIP") ||
+      addr.includes("CLINTON TWP") ||
+      addr.includes("MACOMB") ||
+      addr.includes("ROSEVILLE") ||
+      addr.includes("ST CLAIR SHORES") ||
+      addr.includes("SAINT CLAIR SHORES") ||
+      addr.includes("MOUNT CLEMENS") ||
+      addr.includes("MT CLEMENS") ||
+      addr.includes("SHELBY TOWNSHIP") ||
+      addr.includes("SHELBY TWP") ||
+      addr.includes("CHESTERFIELD") ||
+      addr.includes("NEW BALTIMORE") ||
+      addr.includes("ROMEO") ||
+      addr.includes("UTICA") ||
+      addr.includes("FRASER") ||
+      addr.includes("EASTPOINTE") ||
+      /\b480[0-9]{2}\b/.test(addr) ||
+      /\b4831[0-9]\b/.test(addr) ||
+      (input.lng >= -83.15 &&
+        input.lng <= -82.5 &&
+        input.lat >= 42.42 &&
+        input.lat <= 42.92 &&
+        !county.includes("OAKLAND") &&
+        !county.includes("WAYNE") &&
+        !addr.includes("DETROIT") &&
+        !addr.includes("TROY") &&
+        !addr.includes("ROYAL OAK")));
+  if (macombMiHint) {
+    return lookupMacombMi(input.lat, input.lng, input.address);
+  }
+
   const kentMiHint =
     input.regionCode === "MI" &&
     (county.includes("KENT") ||
