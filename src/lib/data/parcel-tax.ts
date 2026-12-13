@@ -27326,6 +27326,242 @@ async function lookupShawanoWi(
 }
 
 /**
+ * Bayfield County WI — statewide Wisconsin_Statewide_Parcels_DB filtered by CONAME
+ * (ESTFMKVALUE + CNTASSDVALUE).
+ */
+const BAYFIELD_WI_PARCELS_URL = WI_STATEWIDE_PARCELS_URL;
+const BAYFIELD_WI_OUT_FIELDS = WI_STATEWIDE_PARCELS_OUT_FIELDS;
+
+async function queryBayfieldWiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const numRaw = parts.num.replace(/^[NSEW]+/i, "");
+  if (!/^\d+$/.test(numRaw)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(BAYFIELD_WI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `CONAME='BAYFIELD' AND ((ADDNUM='${numRaw}' AND UPPER(STREETNAME) LIKE '%${stem}%') OR UPPER(SITEADRESS) LIKE '%${numRaw} %${stem}%') AND (ESTFMKVALUE>0 OR CNTASSDVALUE>0)`,
+  );
+  url.searchParams.set("outFields", BAYFIELD_WI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a) => {
+        const v =
+          num(readAttr(a, "ESTFMKVALUE")) ?? num(readAttr(a, "CNTASSDVALUE"));
+        return v != null && v > 0;
+      });
+    feats.sort((a, b) => {
+      const ma =
+        num(readAttr(a, "ESTFMKVALUE")) ??
+        num(readAttr(a, "CNTASSDVALUE")) ??
+        0;
+      const mb =
+        num(readAttr(b, "ESTFMKVALUE")) ??
+        num(readAttr(b, "CNTASSDVALUE")) ??
+        0;
+      return mb - ma;
+    });
+    return feats[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupBayfieldWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Bayfield County WI Parcels (ESTFMKVALUE + CNTASSDVALUE)";
+  try {
+    const attrs =
+      (await queryBayfieldWiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        BAYFIELD_WI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: BAYFIELD_WI_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        BAYFIELD_WI_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (
+      attrs &&
+      String(readAttr(attrs, "CONAME") ?? "")
+        .toUpperCase()
+        .trim() !== "BAYFIELD"
+    ) {
+      return {
+        status: "unavailable",
+        source,
+        note: "Statewide parcel hit was not Bayfield County.",
+      };
+    }
+    const marketRaw = attrs
+      ? num(readAttr(attrs, "ESTFMKVALUE")) ??
+        num(readAttr(attrs, "CNTASSDVALUE"))
+      : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Bayfield County WI parcel matched this address/point.",
+      };
+    }
+    const pin =
+      readAttr(attrs, "PARCELID") ?? readAttr(attrs, "TAXPARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADRESS");
+    const place = readAttr(attrs, "PLACENAME");
+    const zip = readAttr(attrs, "ZIPCODE");
+    const streetLine = [
+      readAttr(attrs, "ADDNUM"),
+      readAttr(attrs, "PREFIX"),
+      readAttr(attrs, "STREETNAME"),
+      readAttr(attrs, "STREETTYPE"),
+      readAttr(attrs, "SUFFIX"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const situs =
+      (site != null && String(site).trim()
+        ? String(site).replace(/\s+/g, " ").trim()
+        : streetLine) || null;
+    const situsFull = [situs, place, zip != null ? `WI ${zip}` : "WI"]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(", ");
+    const assessed = num(readAttr(attrs, "CNTASSDVALUE"));
+    const land = num(readAttr(attrs, "LNDVALUE"));
+    const impr = num(readAttr(attrs, "IMPVALUE"));
+    const marketUsd = Math.round(marketRaw);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TAXROLLYEAR"));
+    const acres = num(readAttr(attrs, "DEEDACRES"));
+    const propClass = readAttr(attrs, "PROPCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "bayfield-wi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Bayfield County OWNERNME1",
+            },
+          ]
+        : [];
+
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Bayfield",
+        regionCode: "WI",
+        parcelId: idStr,
+        situsAddress: situsFull || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Bayfield ESTFMKVALUE / CNTASSDVALUE).`
+                : "Bayfield County ESTFMKVALUE — educational Assessed Just Value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.bayfieldcounty.wi.gov/",
+        imapLabel: idStr
+          ? `Bayfield County parcel ${idStr}`
+          : "Bayfield County WI",
+        method:
+          "CONAME=BAYFIELD on Wisconsin_Statewide_Parcels_DB; ADDNUM+STREETNAME / SITEADRESS then envelope/point (ESTFMKVALUE). Sale $ not on this extract.",
+        disclaimer:
+          "Bayfield County estimated fair market / assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Sale consideration is not published on this extract; confirm with the Bayfield County Treasurer.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Bayfield County WI parcel request failed",
+    };
+  }
+}
+
+/**
  * Ashland County WI — statewide Wisconsin_Statewide_Parcels_DB filtered by CONAME
  * (ESTFMKVALUE + CNTASSDVALUE).
  */
@@ -60471,6 +60707,27 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("HURLEY")));
   if (ashlandWiHint) {
     return lookupAshlandWi(input.lat, input.lng, input.address);
+  }
+
+  // Bayfield WI (Bayfield / Washburn) — Apostle Islands shore, before Ashland.
+  const bayfieldWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("BAYFIELD") ||
+      addr.includes("BAYFIELD") ||
+      addr.includes("WASHBURN, WI") ||
+      addr.includes("WASHBURN WI") ||
+      /\b54814\b/.test(addr) ||
+      /\b54891\b/.test(addr) ||
+      (input.lng >= -91.35 &&
+        input.lng <= -90.6 &&
+        input.lat >= 46.5 &&
+        input.lat <= 47.1 &&
+        !county.includes("ASHLAND") &&
+        !county.includes("DOUGLAS") &&
+        !addr.includes("ASHLAND") &&
+        !addr.includes("SUPERIOR")));
+  if (bayfieldWiHint) {
+    return lookupBayfieldWi(input.lat, input.lng, input.address);
   }
 
   // Shawano (Shawano / Wittenberg / Bonduel) — before Oconto/Langlade.
