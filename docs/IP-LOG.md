@@ -4999,6 +4999,26 @@ No formula change.
 - Routing covers Ashland, Minneola, Englewood, ZIPs 67831/67865/67840, and the Clark County interior bbox before the Shawnee fallback. Comanche's bbox stays north of 37.20 so Ashland is not stolen.
 - Rechecked this pass: Deadwood / Lawrence SD `TaxParcels_20260805` and `LaCoData/TaxParcels20250707` still publish owner/situs/legal/acres and no assessed total. Kansas DASC EagleView `FINALTOTAL` remains limited to `CQ`/`EK`/`GY`.
 
+## 2026-12-13 — Plains/metro deepen LXXV: Todd County SD TC_VALUE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Todd County SD adapter on the shared Tripp/Todd District III layer, with `TRIPP_TODD_COUNTY` filters so Winner stays on Tripp |
+| `src/lib/data/geocode.ts` | Census-miss fallback that geocodes Todd/Tripp rural situs from the public parcel polygon |
+
+### Data-sourcing methods
+- District III `TRIPP_TODD_WEB_LAYERS` MapServer layer 6 publishes `TC_VALUE`, `TC_OWNER`, `TC_SITE_ADDRESS`, `TC_LEGAL1`, sale amount, and deed book/page for both Tripp and Todd. Lookup filters `TRIPP_TODD_COUNTY='TODD COUNTY'` and `TC_VALUE>0`.
+- Mission city parcels on this layer often have `TC_VALUE=0`. Smoke uses rural valued situs that Census misses: `29707 293RD AVE` 305118 and `30041 283RD AVE` 205882. The geocode fallback queries the same public layer by house number and street stem, then uses the parcel-ring centroid.
+- Routing covers Todd County, Mission SD, Saint Francis, Rosebud, Parmelee, and ZIPs 57555/57570/57572 after the Tripp/Winner hint.
+- Rechecked this pass: Lane/Meade/Scott KS Aumentum parcel MapServers publish PIN/PID only. Butler KS public parcel layers still have owner/situs/legal and no assessed total. Hutchinson SD `TOTAL` is a tax bill, not an assessed value. Buffalo, Campbell, Jackson, Jones, Marshall, and McPherson SD District III parcel layers still have owner/situs/legal without assessed totals. The Union County parcel viewer item `8ce9289b0dbf4fa8a41a16794d8f0032` is Union County, New Mexico.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
 ### Premium / scoring
 No formula change.
 

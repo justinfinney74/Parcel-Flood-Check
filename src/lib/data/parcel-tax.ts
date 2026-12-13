@@ -50223,8 +50223,29 @@ const TRIPP_SD: FirstDistrictSdCounty = {
   idField: "PARCEL",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1",
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TRIPP_TODD_COUNTY",
   sourceLabel: "Tripp County SD District III parcels (TC_VALUE)",
+  valueWhere: "TC_VALUE>0 AND TRIPP_TODD_COUNTY='TRIPP COUNTY'",
+};
+
+const TODD_SD: FirstDistrictSdCounty = {
+  county: "Todd",
+  url: "https://gis.districtiii.org/server/rest/services/TRIPP_TODD_WEB_LAYERS/MapServer/6/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  idField: "PARCEL",
+  legalField: "TC_LEGAL1",
+  yearBuiltField: "PROP_BUILT",
+  acresField: "TC_ACRES",
+  outFields:
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_BUILT,TC_ACRES,TRIPP_TODD_COUNTY",
+  sourceLabel: "Todd County SD District III parcels (TC_VALUE)",
+  valueWhere: "TC_VALUE>0 AND TRIPP_TODD_COUNTY='TODD COUNTY'",
 };
 
 const BUTTE_SD: FirstDistrictSdCounty = {
@@ -59853,6 +59874,29 @@ async function lookupParcelTaxAdapters(input: {
     if (trippSdHint) {
       return lookupFirstDistrictSdCounty(
         TRIPP_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const toddSdHint =
+      county.includes("TODD") ||
+      (addr.includes("MISSION") && addr.includes("SD")) ||
+      addr.includes("SAINT FRANCIS") ||
+      addr.includes("ST FRANCIS, SD") ||
+      addr.includes("ST. FRANCIS") ||
+      addr.includes("ROSEBUD") ||
+      addr.includes("PARMELEE") ||
+      /\b57555\b/.test(addr) ||
+      /\b57570\b/.test(addr) ||
+      /\b57572\b/.test(addr) ||
+      (input.lng >= -101.07 &&
+        input.lng <= -99.96 &&
+        input.lat >= 42.99 &&
+        input.lat <= 43.52);
+    if (toddSdHint) {
+      return lookupFirstDistrictSdCounty(
+        TODD_SD,
         input.lat,
         input.lng,
         input.address,
