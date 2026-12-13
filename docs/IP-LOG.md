@@ -3450,3 +3450,14 @@ No formula change.
 - Health EHWATER MapServer layers for situs + parcel id (fast). FDOR `Florida_Statewide_Cadastral` `CO_NO` + `PARCELNO` for live `SALE_PRC1` / current owner / legal when Health sale slots are 0.
 - CO_NO: Clay=20, Citrus=19, Hernando=37, Indian River=41, Okaloosa=56, Santa Rosa=67, Saint Johns=65, Saint Lucie=66, Martin=53, Seminole=69, Osceola=59.
 - Smoke **11/11**: Clay **$312k**, Citrus **$160k**, Hernando **$340k**, Indian River **$650k**, Okaloosa **$455k**, Santa Rosa **$245k**, St Johns **$515k**, St Lucie **$255.1k**, Martin **$1.385M**, Seminole **$520k**, Osceola **$323k**.
+
+## 2026-12-13 — Lafayette + Nassau residential prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Nassau uses Health+FDOR PARCELNO helper (Health extract PHY_ADDR1 often blank/wrong situs). Lafayette keeps gis14 CAMA when situs+sale match; otherwise FDOR statewide CO_NO=44 (Foster Dr **$300k**). |
+
+### Smoke
+- Lafayette 117 SE Foster **$300k** (CAMA had matched 205 SE Foster with no sale).
+- Nassau 1857 Turtle Dunes **$950k**; 310 Sargasso **$725k** on retry after AGO address timeout.

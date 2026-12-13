@@ -14662,9 +14662,6 @@ async function lookupWilliamsonTx(
   }
 }
 
-const NASSAU_PARCELS_URL =
-  "https://services3.arcgis.com/ImYoiBnIj5kSaAsi/arcgis/rest/services/Nassau_FL_Parcels/FeatureServer/0/query";
-
 /** Polk County FL PA extract hosted as ArcGIS Online "Ownership" (layer name polk_parcel). */
 const POLK_PARCELS_URL =
   "https://services.arcgis.com/4qIOeADCgonipFEW/arcgis/rest/services/Ownership/FeatureServer/0/query";
@@ -14674,33 +14671,13 @@ async function lookupNassauFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  // Prefer Health EHWATER/44 when Nassau AGO extract is thin on SALE.
-  const health = await lookupFlHealthCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Nassau",
-    layerId: 44,
     coNo: 55,
-    imapUrl: "https://www.nassauflpa.com/",
-    imapLabel: "Nassau County Property Appraiser",
-  });
-  if (
-    health.status === "ok" &&
-    health.data &&
-    (health.data.priorSaleHistory?.some((s) => (s.amountUsd ?? 0) > 0) ||
-      health.data.ownerName)
-  ) {
-    return health;
-  }
-  return lookupFdorCadastralCounty({
-    lat,
-    lng,
-    address,
-    county: "Nassau",
-    queryUrl: NASSAU_PARCELS_URL,
-    coNo: null,
-    source: "Nassau County FL Parcels (public ArcGIS Online cadastral)",
+    healthLayerId: 44,
     imapUrl: "https://www.nassauflpa.com/",
     imapLabel: "Nassau County Property Appraiser",
   });
@@ -18264,7 +18241,7 @@ async function lookupLafayetteFl(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   // Health extract is ~2011 with blank PHY_ADDR1; live CAMA has price/adj_price/dos.
-  return lookupFlGis14CamaCounty({
+  const cama = await lookupFlGis14CamaCounty({
     lat,
     lng,
     address,
@@ -18275,6 +18252,23 @@ async function lookupLafayetteFl(
     imapUrl: "https://www.lafayettepa.com/",
     imapLabel: "Lafayette County Property Appraiser",
   });
+  const priced = cama.data?.priorSaleHistory?.some(
+    (s) => (s.amountUsd ?? 0) > 1000,
+  );
+  const situsOk = situsMatchesLookupAddress(cama.data?.situsAddress, address);
+  if (cama.status === "ok" && priced && situsOk) return cama;
+  const fdor = await lookupFlFdorStatewideWithHealthFallback({
+    lat,
+    lng,
+    address,
+    county: "Lafayette",
+    coNo: 44,
+    healthLayerId: 32,
+    imapUrl: "https://www.lafayettepa.com/",
+    imapLabel: "Lafayette County Property Appraiser",
+  });
+  if (fdor.status === "ok") return fdor;
+  return cama;
 }
 
 
