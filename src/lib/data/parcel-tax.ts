@@ -50015,10 +50015,13 @@ const BRULE_SD: FirstDistrictSdCounty = {
   bookField: "BOOK1",
   pageField: "PAGE1",
   acresField: "TC_ACRES",
+  yearBuiltField: "PROP_BUILT",
+  livingAreaField: "PROP_SQUARE_FT",
+  landUseField: "CURRENT_LAND_USE",
   idField: "PARCEL_ID",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES,PROP_BUILT",
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES,PROP_BUILT,PROP_SQUARE_FT,CURRENT_LAND_USE",
   sourceLabel: "Brule County SD District III parcels (TC_VALUE)",
 };
 
@@ -50033,10 +50036,11 @@ const BON_HOMME_SD: FirstDistrictSdCounty = {
   bookField: "BOOK1",
   pageField: "PAGE1",
   acresField: "TC_ACRES",
+  yearBuiltField: "RES_YEARBUILT_1",
   idField: "PARCEL_ID",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES",
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES,RES_YEARBUILT_1",
   sourceLabel: "Bon Homme County SD District III parcels (TC_VALUE)",
 };
 
@@ -50071,10 +50075,11 @@ const DOUGLAS_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Douglas County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50089,10 +50094,11 @@ const SANBORN_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Sanborn County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0.0' AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50107,10 +50113,11 @@ const JERAULD_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Jerauld County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50125,10 +50132,12 @@ const DAY_SD: FirstDistrictSdCounty = {
   saleDateField: "DATE1",
   bookField: "BOOK1",
   pageField: "PAGE1",
+  yearBuiltField: "PROP_BUILT",
+  livingAreaField: "PROP_SQUARE_FT",
   idField: "PARCEL_ID",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_SALE_PRICE,PROP_SALE_DATE",
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_SALE_PRICE,PROP_SALE_DATE,PROP_BUILT,PROP_SQUARE_FT",
   sourceLabel: "Day County SD District III parcels (TC_VALUE)",
 };
 
@@ -50142,10 +50151,11 @@ const GREGORY_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Gregory County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50160,10 +50170,11 @@ const LYMAN_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "OBJECTID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "OBJECTID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "OBJECTID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Lyman County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50178,10 +50189,11 @@ const POTTER_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Potter County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50196,10 +50208,11 @@ const STANLEY_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Stanley County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50214,10 +50227,11 @@ const SULLY_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Sully County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50232,10 +50246,11 @@ const MELLETTE_SD: FirstDistrictSdCounty = {
   saleDateField: "SALES_FILING_DATE_1",
   bookField: "SALES_BOOK_1",
   pageField: "SALES_PAGE_1",
+  yearBuiltField: "CAMA_YEAR_BUILT",
   idField: "PARCEL_ID",
   legalField: "CAMA_LEGAL1",
   outFields:
-    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1,CAMA_YEAR_BUILT",
   sourceLabel: "Mellette County SD District III parcels (VAL_TOTAL_VALUE_1)",
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0.0' AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
@@ -50250,10 +50265,11 @@ const TRIPP_SD: FirstDistrictSdCounty = {
   saleDateField: "DATE1",
   bookField: "BOOK1",
   pageField: "PAGE1",
+  livingAreaField: "PROP_SQUARE_FT",
   idField: "PARCEL",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TRIPP_TODD_COUNTY",
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_SQUARE_FT,TRIPP_TODD_COUNTY",
   sourceLabel: "Tripp County SD District III parcels (TC_VALUE)",
   valueWhere: "TC_VALUE>0 AND TRIPP_TODD_COUNTY='TRIPP COUNTY'",
 };
@@ -50271,9 +50287,10 @@ const TODD_SD: FirstDistrictSdCounty = {
   idField: "PARCEL",
   legalField: "TC_LEGAL1",
   yearBuiltField: "PROP_BUILT",
+  livingAreaField: "PROP_SQUARE_FT",
   acresField: "TC_ACRES",
   outFields:
-    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_BUILT,TC_ACRES,TRIPP_TODD_COUNTY",
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_BUILT,PROP_SQUARE_FT,TC_ACRES,TRIPP_TODD_COUNTY",
   sourceLabel: "Todd County SD District III parcels (TC_VALUE)",
   valueWhere: "TC_VALUE>0 AND TRIPP_TODD_COUNTY='TODD COUNTY'",
 };
@@ -50288,10 +50305,12 @@ const BUTTE_SD: FirstDistrictSdCounty = {
   saleDateField: "DATE1",
   bookField: "BOOK1",
   pageField: "PAGE1",
+  yearBuiltField: "PROP_BUILT",
+  livingAreaField: "PROP_SQUARE_FT",
   idField: "PARCEL",
   legalField: "TC_LEGAL1",
   outFields:
-    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1",
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_BUILT,PROP_SQUARE_FT",
   sourceLabel: "Butte County SD District III parcels (TC_VALUE)",
 };
 
@@ -50379,11 +50398,12 @@ const HAAKON_SD: FirstDistrictSdCounty = {
   landField: "AG_SUB_TOTAL_VALUE",
   improvField: "NONAG_SUB_TOTAL_VALUE",
   yearBuiltField: "MAIN_YEAR_BUILT",
+  livingAreaField: "TOTAL_LIVING_AREA",
   acresField: "acres",
   idField: "PARCELID",
   legalField: "LEGAL",
   outFields:
-    "PARCELID,PARCEL_NUMBER,DEEDHOLDER,LEGAL,SITE_ADDRESS,CITY,SUB_TOTAL_VALUE,AG_SUB_TOTAL_VALUE,NONAG_SUB_TOTAL_VALUE,MAIN_YEAR_BUILT,acres",
+    "PARCELID,PARCEL_NUMBER,DEEDHOLDER,LEGAL,SITE_ADDRESS,CITY,SUB_TOTAL_VALUE,AG_SUB_TOTAL_VALUE,NONAG_SUB_TOTAL_VALUE,MAIN_YEAR_BUILT,TOTAL_LIVING_AREA,acres",
   sourceLabel: "Haakon County SD District III parcels (SUB_TOTAL_VALUE)",
   valueWhere: "SUB_TOTAL_VALUE>0",
 };
@@ -51920,8 +51940,9 @@ const COWLEY_KS: KsValueCounty = {
   pageField: "Page",
   acresField: "Acreage",
   yearBuiltField: "YearBuilt",
+  landUseField: "Class",
   outFields:
-    "PIN,SitusAddress,OwnerName,LegalDesc,Value,SitusCity,ValidSale,Book,Page,Acreage,YearBuilt",
+    "PIN,SitusAddress,OwnerName,LegalDesc,Value,SitusCity,ValidSale,Book,Page,Acreage,YearBuilt,Class",
   sourceLabel: "Cowley County KS Schneider parcels (Value)",
 };
 
@@ -51991,6 +52012,7 @@ const LEAVENWORTH_KS: KsValueCounty = {
   improvField: "F2026_Build",
   idField: "PID",
   acresField: "ACRES",
+  landUseField: "Prop_Class",
   outFields:
     "PID,FULL_PID,QuickRef,OwnerName,SiteAddr,SitusAddre,F2026_Value,F2026_Land,F2026_Build,RP_AprTot,ACRES,Prop_Class",
   sourceLabel: "Leavenworth County KS Master parcels (F2026_Value)",
@@ -52008,6 +52030,7 @@ const ATCHISON_KS: KsValueCounty = {
   improvField: "RP_AprBldg",
   idField: "PIN",
   acresField: "Acres",
+  landUseField: "fpropclass",
   outFields:
     "PIN,QuickRefID,PartyName,SitusAddre,City,ZIP,RP_AprLand,RP_AprBldg,RP_AprTot,LegalDescr,Acres,fpropclass",
   sourceLabel: "Atchison County KS AT24 parcels (RP_AprTot)",
@@ -52024,6 +52047,7 @@ const RENO_KS: KsValueCounty = {
   improvField: "CURAPRBLD",
   idField: "PIN",
   acresField: "ACRES",
+  landUseField: "CLASS",
   outFields:
     "PIN,KSPID,QuickRefNum,OWNER1,PROPADD,CURAPRTOT,CURAPRBLD,CURAPRLND,ACRES,MUNI,CLASS,SUBDIV",
   sourceLabel: "Reno County KS EagleView parcels (CURAPRTOT)",
@@ -52041,6 +52065,7 @@ const SALINE_KS: KsValueCounty = {
   improvField: "BUILDVAL",
   idField: "PID",
   acresField: "CLACRE",
+  landUseField: "PROPCL",
   outFields:
     "PID,QUICKREFID,SITUSADDRE,SITUSCITY,OWNERNAME,TRACT,SUBDIV,LANDVAL,BUILDVAL,TOTALVAL,CLACRE,PROPCL",
   sourceLabel: "Saline County KS Parcels_1 (TOTALVAL)",

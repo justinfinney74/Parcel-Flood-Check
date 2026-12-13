@@ -5165,3 +5165,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LXXXII: SD year built and living area, KS class fields
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Maps unused `CAMA_YEAR_BUILT` on Douglas, Sanborn, Jerauld, Gregory, Lyman, Potter, Stanley, Sully, and Mellette. Maps Brule/Day/Butte/Todd year built and living area, Bon Homme `RES_YEARBUILT_1`, Haakon `TOTAL_LIVING_AREA`, and Kansas class fields on Cowley, Leavenworth, Atchison, Reno, and Saline. |
+| `src/lib/data/geocode.ts` | Census-miss fallback that geocodes Haakon/Philip/Midland situs from the public Haakon parcel polygon. |
+
+### Data-sourcing methods
+- District III CAMA layers publish `CAMA_YEAR_BUILT`. Counts of rows after 1800: Sanborn 901, Gregory 2039, Lyman 1299, Potter 1183, Stanley 934, Sully 317, Mellette 30, Jerauld 12, Douglas 5.
+- Brule, Day, Butte, and Todd publish `PROP_BUILT` and `PROP_SQUARE_FT`. Tripp `PROP_BUILT` values such as 600 and 360 are not years, so Tripp maps living area only. Bon Homme publishes `RES_YEARBUILT_1` on 2,521 rows.
+- Haakon publishes `MAIN_YEAR_BUILT` and `TOTAL_LIVING_AREA`. Census missed Philip street addresses, so the geocode fallback queries the public parcel layer and uses the ring centroid.
+- Cowley `Class`, Leavenworth `Prop_Class`, Atchison `fpropclass`, Reno `CLASS`, and Saline `PROPCL` were already on the public extracts and are now mapped as land use.
+- Smoke: `213 W Main Ave, Fort Pierre, SD` Stanley 31574 yearBuilt 1930. `720 Main St, Philip, SD` Haakon 149108 yearBuilt 1978 living area 1680. `17175 Carver Rd, Belle Fourche, SD` Butte 123998 yearBuilt 1993 living area 1216. `239 N Santa Fe Ave, Salina, KS` class C. `4906 E Main St, Hutchinson, KS` resolved to Reno class R. Omaha protect remains 3091700. Winner protect remains Tripp 153061.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

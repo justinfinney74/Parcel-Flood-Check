@@ -153,6 +153,17 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     if (rural && inEnabledMarket(rural.lat, rural.lng, rural.state)) return rural;
   }
 
+  // Haakon SD town situs often miss Census. Fall back to the public parcel polygon.
+  if (
+    /\bSD\b|\bSOUTH DAKOTA\b/i.test(withState) &&
+    /\b(HAAKON|PHILIP|MIDLAND)\b/i.test(withState)
+  ) {
+    const haakon = await geocodeHaakonSdParcel(withState);
+    if (haakon && inEnabledMarket(haakon.lat, haakon.lng, haakon.state)) {
+      return haakon;
+    }
+  }
+
   // US territories: Census often has no address coverage; house#-gated Nominatim also
   // misses place-only queries. Allow place/locality fallback for AS/MP/GU/VI/PR.
   if (["AS", "MP", "GU", "VI", "PR"].includes(state.code)) {
@@ -370,6 +381,70 @@ async function geocodeDouglasNeParcel(address: string): Promise<GeocodeResult | 
     return null;
   }
   return null;
+}
+
+async function geocodeHaakonSdParcel(
+  address: string,
+): Promise<GeocodeResult | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  const m = street?.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const stem = m[2]
+    .replace(/\b(AVENUE|AVE|STREET|ST|ROAD|RD|DRIVE|DR)\b/g, "")
+    .trim()
+    .split(" ")[0]
+    ?.replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(
+    "https://gis.districtiii.org/server/rest/services/HAAKON_COUNTY_WEB_LAYERS/MapServer/15/query",
+  );
+  url.searchParams.set(
+    "where",
+    `SUB_TOTAL_VALUE>0 AND UPPER(SITE_ADDRESS) LIKE '${m[1]} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "SITE_ADDRESS,CITY");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes?: { SITE_ADDRESS?: string; CITY?: string };
+        geometry?: { rings?: number[][][] };
+      }>;
+    };
+    const feat = json.features?.[0];
+    const ring = feat?.geometry?.rings?.[0];
+    if (!ring?.length) return null;
+    let sx = 0;
+    let sy = 0;
+    for (const pt of ring) {
+      sx += pt[0];
+      sy += pt[1];
+    }
+    const lng = sx / ring.length;
+    const lat = sy / ring.length;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      address: feat?.attributes?.SITE_ADDRESS?.trim() || address,
+      lat,
+      lng,
+      zip: null,
+      city: feat?.attributes?.CITY?.trim() || "Philip",
+      state: "SD",
+      provider: "census",
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function geocodeTrippToddSdParcel(
