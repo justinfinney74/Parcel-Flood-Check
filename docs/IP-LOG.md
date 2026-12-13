@@ -4848,3 +4848,28 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Richmond and Hopkinton RI assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichmondRi` town CAMA TTL_ASSESS+OWN_NAME1 |
+| `src/lib/data/parcel-tax.ts` | `lookupHopkintonRi` public HopkintonParcels TTL_APR+OWNER_NAME |
+| `src/lib/data/parcel-tax.ts` | RI routing before the Providence catch-all; overlapping bboxes try the neighbor town on a miss |
+
+### Data-sourcing methods
+- Town of Richmond RI public `RichJD_11_26/FeatureServer/12` publishes TTL_ASSESS, ASSESS_LND, ASSESS_IMPR, OWN_NAME1, LOCN, LOCN_NUM, LOCN_STREET, Built, GLA, and PRC_ACRES. Count 3,920. TTL_ASSESS>0: 3,728. Sale price is not on this extract.
+- Public `HopkintonParcels/FeatureServer/0` publishes TTL_APR, OWNER_NAME, LOCATION, HOUSE_NO, STREET, SALE_DATE, YR_BLT, ACRES, and LAND_USE. Count 3,946. TTL_APR>0: 3,849. TTL_TAX often repeats TTL_APR and is not reported as a tax bill. SALE_DATE is epoch ms; sentinel dates before 1950 are dropped.
+- Address queries require exact house number and street stem. Point fallback is kept only when situs still matches. Named Hopkinton/Ashaway routes to Hopkinton first. Named Richmond routes to Richmond first. A miss in the overlapping bbox tries the neighbor town.
+- Narragansett `Parcels_CompPlan` has totalvalue but only 20 parcels, so it was not shipped as town coverage. Exeter parcel extract remains situs-only.
+
+### Samples
+- `550 Gardiner Rd, Richmond, RI 02812` → parcel 01E-003-000 / 779300 / DORSON DONALD L TRUST.
+- `47 Bell School Hse Rd, Richmond, RI 02812` → parcel 01E-002-013 / 542800.
+- `204 Woody Hill Rd, Hopkinton, RI 02833` → account 12-2630-00 / 321900.
+- `200 Woody Hill Rd, Hopkinton, RI 02833` → account 16-9183-50 / 222600.
+- Foster `189 Hartford Pike` still returns 585300. Providence `1 Kennedy Plaza` still returns 2013700.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

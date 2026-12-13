@@ -59912,6 +59912,314 @@ function fosterRiMatches(
   return true;
 }
 
+/** Richmond RI — town CAMA parcels TTL_ASSESS + owner. */
+const RICHMOND_RI_PARCELS_URL =
+  "https://services7.arcgis.com/k2ht0GivpKQiUDuM/arcgis/rest/services/RichJD_11_26/FeatureServer/12/query";
+const RICHMOND_RI_OUT_FIELDS =
+  "PRCL_ID,PID,LOCN,LOCN_NUM,LOCN_STREET,OWN_NAME1,ASSESS_LND,ASSESS_IMPR,TTL_ASSESS,Built,GLA,PRC_ACRES,ZONE_";
+
+function richmondRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "TTL_ASSESS")) ?? 0;
+}
+
+function richmondRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "LOCN_NUM") ?? "").trim();
+  const street = String(readAttr(attrs, "LOCN_STREET") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "LOCN") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  return true;
+}
+
+async function lookupRichmondRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Richmond RI CAMA parcels (TTL_ASSESS + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            RICHMOND_RI_PARCELS_URL,
+            `LOCN_NUM=${numStr} AND UPPER(LOCN_STREET) LIKE '%${stem}%'`,
+            RICHMOND_RI_OUT_FIELDS,
+            richmondRiScore,
+          )
+        : null;
+    if (attrs && !richmondRiMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        RICHMOND_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || richmondRiMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Richmond RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PRCL_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "TTL_ASSESS"));
+    const land = num(readAttr(attrs, "ASSESS_LND"));
+    const impr = num(readAttr(attrs, "ASSESS_IMPR"));
+    const situs =
+      [
+        readAttr(attrs, "LOCN"),
+        "Richmond",
+        "RI",
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWN_NAME1");
+    const yearBuilt = num(readAttr(attrs, "Built"));
+    const sqft = num(readAttr(attrs, "GLA"));
+    const acres = num(readAttr(attrs, "PRC_ACRES"));
+    const landUseRaw = readAttr(attrs, "ZONE_");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Richmond RI assessed).`
+                : "Richmond RI TTL_ASSESS — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.richmondri.gov/",
+        imapLabel: parcelId
+          ? `Richmond RI parcel ${parcelId}`
+          : "Richmond RI assessor",
+        method:
+          "Exact LOCN_NUM plus street stem, then point fallback only if situs matches. TTL_ASSESS + OWN_NAME1. Sale price is not on this extract. TTL_ASSESS>0 3,728 of 3,920.",
+        disclaimer:
+          "Richmond RI assessed values are public CAMA amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Richmond RI parcel request failed",
+    };
+  }
+}
+
+/** Hopkinton RI — public parcel layer TTL_APR + owner. */
+const HOPKINTON_RI_PARCELS_URL =
+  "https://services2.arcgis.com/ZViGD3ozRXWS3ZYX/arcgis/rest/services/HopkintonParcels/FeatureServer/0/query";
+const HOPKINTON_RI_OUT_FIELDS =
+  "ACCOUNT,LOCATION,HOUSE_NO,STREET,MUNI,OWNER_NAME,TTL_APR,SALE_DATE,YR_BLT,ACRES,LAND_USE";
+
+function hopkintonRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "TTL_APR")) ?? 0;
+}
+
+function hopkintonRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "HOUSE_NO") ?? "").trim();
+  const street = String(readAttr(attrs, "STREET") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "LOCATION") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  return true;
+}
+
+async function lookupHopkintonRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Hopkinton RI parcels (TTL_APR + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            HOPKINTON_RI_PARCELS_URL,
+            `HOUSE_NO='${numStr}' AND UPPER(STREET) LIKE '%${stem}%'`,
+            HOPKINTON_RI_OUT_FIELDS,
+            hopkintonRiScore,
+          )
+        : null;
+    if (attrs && !hopkintonRiMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        HOPKINTON_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || hopkintonRiMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hopkinton RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "ACCOUNT");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "TTL_APR"));
+    const situs =
+      [
+        readAttr(attrs, "LOCATION"),
+        readAttr(attrs, "MUNI"),
+        "RI",
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "LAND_USE");
+    const saleDate = hanfordCaDate(readAttr(attrs, "SALE_DATE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null && assessedUsd > 0
+                ? `Total appraisal $${assessedUsd.toLocaleString()} (Hopkinton RI). TTL_TAX on this extract often repeats the appraisal and is not used as a tax bill.`
+                : "Hopkinton RI TTL_APR — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.hopkintonri.gov/",
+        imapLabel: parcelId
+          ? `Hopkinton RI account ${parcelId}`
+          : "Hopkinton RI assessor",
+        method:
+          "Exact HOUSE_NO plus street stem, then point fallback only if situs matches. TTL_APR + OWNER_NAME. SALE_DATE is epoch ms when present. TTL_APR>0 3,849 of 3,946.",
+        disclaimer:
+          "Hopkinton RI TTL_APR values are public appraisal amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Hopkinton RI parcel request failed",
+    };
+  }
+}
+
 async function lookupFosterRi(
   lat: number,
   lng: number,
@@ -62980,6 +63288,40 @@ async function lookupParcelTaxAdapters(input: {
     // Kent is the live DE flagship; other DE counties fall through to Kent spatial only when hinted,
     // else still attempt Kent address match for Dover-area samples.
     return lookupKentDe(input.lat, input.lng, input.address);
+  }
+
+  // Hopkinton and Richmond RI before the Providence catch-all. Bboxes overlap, so a miss tries the neighbor town.
+  const hopkintonRiNamed =
+    addr.includes("HOPKINTON") || addr.includes("ASHAWAY");
+  const richmondRiNamed =
+    addr.includes("RICHMOND") && !addr.includes("RICHMOND CA");
+  const hopkintonRiBbox =
+    input.lng >= -71.81 &&
+    input.lng <= -71.68 &&
+    input.lat >= 41.38 &&
+    input.lat <= 41.56;
+  const richmondRiBbox =
+    input.lng >= -71.73 &&
+    input.lng <= -71.59 &&
+    input.lat >= 41.42 &&
+    input.lat <= 41.57;
+  if (input.regionCode === "RI" && (hopkintonRiNamed || (hopkintonRiBbox && !richmondRiNamed))) {
+    const hop = await lookupHopkintonRi(input.lat, input.lng, input.address);
+    if (hop.status === "ok" && (hop.data?.assessedUsd ?? 0) > 0) return hop;
+    if (richmondRiBbox || richmondRiNamed) {
+      const rich = await lookupRichmondRi(input.lat, input.lng, input.address);
+      if (rich.status === "ok") return rich;
+    }
+    return hop;
+  }
+  if (input.regionCode === "RI" && (richmondRiNamed || richmondRiBbox)) {
+    const rich = await lookupRichmondRi(input.lat, input.lng, input.address);
+    if (rich.status === "ok" && (rich.data?.assessedUsd ?? 0) > 0) return rich;
+    if (hopkintonRiBbox) {
+      const hop = await lookupHopkintonRi(input.lat, input.lng, input.address);
+      if (hop.status === "ok") return hop;
+    }
+    return rich;
   }
 
   // Foster RI before the Providence catch-all. This CAMA extract is Foster, Rhode Island.
