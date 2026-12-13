@@ -5286,3 +5286,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ValueTotal; disclose TaxNet when present.
+
+## 2026-12-13 — Macomb County MI parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMacombMi` mborsev_0 SEV + mbortax; Warren/Sterling Heights/Romeo routing before Kent/Oakland/Detroit |
+
+### Data-sourcing methods
+- Macomb County Parcel Data FeatureServer/10 — propstreetcombined then envelope/point; SEV headline, mbortax taxable, owner, legal. Sale $ N/A.
+- Smoke: 294 Ewell St, Romeo MI 48065 → TAX_ID 01-35-404-015, SEV $117,500, taxable $48,402, owner SMILES CHRISTOPHER J & DIANE. Kent Grand Rapids and Ottawa Grand Haven protects still green. Detroit 799 E Grand Blvd protect still green (assessed $208,900). Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline SEV disclosed as ~50% of true cash.
