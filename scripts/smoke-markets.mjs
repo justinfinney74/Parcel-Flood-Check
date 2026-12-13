@@ -70,11 +70,21 @@ async function post(path, body) {
   return { ok: res.ok, status: res.status, json };
 }
 
+async function postReport(address) {
+  try {
+    return await post("/api/report", { address });
+  } catch (err) {
+    const msg = err?.cause?.code || err?.name || err?.message || String(err);
+    console.error(`retry report fetch ${msg}`);
+    return await post("/api/report", { address });
+  }
+}
+
 let failed = 0;
 for (const c of cases) {
   let report;
   try {
-    report = await post("/api/report", { address: c.address });
+    report = await postReport(c.address);
   } catch (err) {
     const msg = err?.cause?.code || err?.name || err?.message || String(err);
     console.error(`FAIL ${c.label}: report fetch ${msg}`);
