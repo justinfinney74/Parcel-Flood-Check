@@ -619,6 +619,53 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   return { num: m[1], name };
 }
 
+function streetStem(name: string): string {
+  const tokens = name
+    .split(" ")
+    .filter((t) => t && !/^[NSEW]$/.test(t) && t.length >= 3);
+  return (tokens[0] || name.split(" ").find((t) => t.length >= 3) || name.split(" ")[0] || "").trim();
+}
+
+async function queryArcgisWhereBest(
+  queryUrl: string,
+  where: string,
+  outFields: string,
+  score: (attrs: Record<string, unknown>) => number,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(queryUrl);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    let best: Record<string, unknown> | null = null;
+    let bestScore = -1;
+    for (const feat of json.features ?? []) {
+      const attrs = feat.attributes;
+      if (!attrs) continue;
+      const value = score(attrs);
+      if (value > bestScore) {
+        best = attrs;
+        bestScore = value;
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
 async function queryHcadByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -44702,6 +44749,635 @@ async function lookupShastaLakeCa(
   }
 }
 
+/** Orange County CA — OC Public Works LegalLots LandVal+ImprovedVal. */
+const ORANGE_CA_PARCELS_URL =
+  "https://www.ocgis.com/arcpub/rest/services/LegalLotsAttributeOpenData/FeatureServer/0/query";
+const ORANGE_CA_OUT_FIELDS =
+  "AssessmentNo,SiteAddress,SiteCityState,SiteZip5,LandVal,ImprovedVal,AssdAmt,LegalDescr,MailAddress";
+
+function orangeCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LandVal")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovedVal")) ?? 0;
+  const assd = num(readAttr(attrs, "AssdAmt")) ?? 0;
+  return Math.max(assd, land + impr);
+}
+
+async function lookupOrangeCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Orange County CA LegalLotsAttributeOpenData (LandVal+ImprovedVal)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            ORANGE_CA_PARCELS_URL,
+            `UPPER(SiteAddress) LIKE '${numStr}%${stem}%'`,
+            ORANGE_CA_OUT_FIELDS,
+            orangeCaScore,
+          )
+        : null;
+    if (!attrs || orangeCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        ORANGE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && orangeCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "AssessmentNo");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImprovedVal"));
+    const assd = num(readAttr(attrs, "AssdAmt"));
+    const assessedUsd =
+      assd != null && assd > 0
+        ? assd
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const street = readAttr(attrs, "SiteAddress");
+    const cityState = readAttr(attrs, "SiteCityState");
+    const zip = readAttr(attrs, "SiteZip5");
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).replace(/\s+/g, " ").trim()
+          : null,
+        [
+          cityState != null && String(cityState).trim()
+            ? String(cityState).trim()
+            : null,
+          zip != null && String(zip).trim() ? String(zip).trim() : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const legalRaw = readAttr(attrs, "LegalDescr");
+    const legal =
+      pickLegalDescription(attrs) ||
+      (legalRaw != null && String(legalRaw).trim()
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Orange",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (Orange CA).`
+                : "Orange CA LandVal+ImprovedVal — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ocgov.com/gov/assessor",
+        imapLabel: parcelId
+          ? `Orange APN ${parcelId}`
+          : "Orange County Assessor",
+        method:
+          "SiteAddress then point on LegalLotsAttributeOpenData — LandVal+ImprovedVal (~847k). AssdAmt often empty. Owner name not on extract.",
+        disclaimer:
+          "Orange County LandVal/ImprovedVal are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: legal,
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Orange County CA parcel request failed",
+    };
+  }
+}
+
+/** Alameda County CA — AGOL Parcels Land+Imps+TotalNetValue. */
+const ALAMEDA_CA_PARCELS_URL =
+  "https://services5.arcgis.com/ROBnTHSNjoZ2Wm1P/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ALAMEDA_CA_OUT_FIELDS =
+  "APN,SitusStreetNumber,SitusStreetName,SitusCity,SitusZip,SitusAddress,Land,Imps,TotalNetValue,UseCode,LatestDocumentDate";
+
+function alamedaCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "TotalNetValue")) ?? 0;
+  const land = num(readAttr(attrs, "Land")) ?? 0;
+  const impr = num(readAttr(attrs, "Imps")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupAlamedaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Alameda County CA Parcels (AGOL Land+Imps+TotalNetValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            ALAMEDA_CA_PARCELS_URL,
+            `SitusStreetNumber='${numStr}' AND UPPER(SitusStreetName) LIKE '%${stem}%'`,
+            ALAMEDA_CA_OUT_FIELDS,
+            alamedaCaScore,
+          )
+        : null;
+    if (!attrs || alamedaCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        ALAMEDA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && alamedaCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alameda County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Imps"));
+    const net = num(readAttr(attrs, "TotalNetValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situsRaw = readAttr(attrs, "SitusAddress");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const landUseRaw = readAttr(attrs, "UseCode");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alameda",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Alameda assessed).`
+                : "Alameda TotalNetValue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.acassessor.org/",
+        imapLabel: parcelId
+          ? `Alameda APN ${parcelId}`
+          : "Alameda County Assessor",
+        method:
+          "SitusStreetNumber+Name then point on Alameda Parcels — Land+Imps+TotalNetValue (~460k). Owner name not on extract.",
+        disclaimer:
+          "Alameda Land/Imps/TotalNetValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alameda County CA parcel request failed",
+    };
+  }
+}
+
+/** San Joaquin County CA — AGOL Parcels LAND_VALUE+IMPROVEMENT_VALUE. */
+const SAN_JOAQUIN_CA_PARCELS_URL =
+  "https://services2.arcgis.com/GQhSReJEO6f7tsvy/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SAN_JOAQUIN_CA_OUT_FIELDS =
+  "APN,SITUSNUMBER,SITUSDIRECTION,SITUSTREET,SITUSTYPE,SITUSCITY,SITUSZIP,LAND_VALUE,STRUCTURE_VALUE,IMPROVEMENT_VALUE,VALUE_ROLL_YEAR,YEAR_BUILT,TOTALLIV_AREA,LANDSIZE_ACRES,USECODE,MAILING_ADDRESS";
+
+function sanJoaquinCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND_VALUE")) ?? 0;
+  const impr =
+    num(readAttr(attrs, "IMPROVEMENT_VALUE")) ??
+    num(readAttr(attrs, "STRUCTURE_VALUE")) ??
+    0;
+  return land + impr;
+}
+
+async function lookupSanJoaquinCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "San Joaquin County CA Parcels (AGOL LAND_VALUE+IMPROVEMENT_VALUE)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SAN_JOAQUIN_CA_PARCELS_URL,
+            `SITUSNUMBER='${numStr}' AND UPPER(SITUSTREET) LIKE '%${stem}%'`,
+            SAN_JOAQUIN_CA_OUT_FIELDS,
+            sanJoaquinCaScore,
+          )
+        : null;
+    if (!attrs || sanJoaquinCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SAN_JOAQUIN_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && sanJoaquinCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Joaquin County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr =
+      num(readAttr(attrs, "IMPROVEMENT_VALUE")) ??
+      num(readAttr(attrs, "STRUCTURE_VALUE"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs = [
+      readAttr(attrs, "SITUSNUMBER"),
+      readAttr(attrs, "SITUSDIRECTION"),
+      readAttr(attrs, "SITUSTREET"),
+      readAttr(attrs, "SITUSTYPE"),
+    ]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOTALLIV_AREA"));
+    const acres = num(readAttr(attrs, "LANDSIZE_ACRES"));
+    const rollYear = num(readAttr(attrs, "VALUE_ROLL_YEAR"));
+    const use = readAttr(attrs, "USECODE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Joaquin",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs || null,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 && rollYear < 2100
+            ? Math.round(rollYear)
+            : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900 && rollYear < 2100
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (San Joaquin assessed).`
+                : "San Joaquin LAND_VALUE+IMPROVEMENT_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1700 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sjgov.org/department/assessor",
+        imapLabel: parcelId
+          ? `San Joaquin APN ${parcelId}`
+          : "San Joaquin County Assessor",
+        method:
+          "SITUSNUMBER+STREET then valued point on San Joaquin Parcels — LAND_VALUE+IMPROVEMENT_VALUE (~243k). Owner name not on extract. Some civic parcels omit values.",
+        disclaimer:
+          "San Joaquin LAND_VALUE/IMPROVEMENT_VALUE are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "San Joaquin County CA parcel request failed",
+    };
+  }
+}
+
+/** Anderson County SC — Address_Viewer/4 MRKT_VALUE + SALE_PRICE. */
+const ANDERSON_SC_PARCELS_URL =
+  "https://propertyviewer.andersoncountysc.org/arcgis/rest/services/Address_Viewer/MapServer/4/query";
+const ANDERSON_SC_OUT_FIELDS =
+  "TMS,PHYS_ADDR,CITY,ZIPCODE,MRKT_VALUE,SALE_PRICE,SALE_YEAR,DESCRIPTIO,DBOOK,DPAGE,TAXOWNSTR";
+
+function andersonScScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "MRKT_VALUE")) ?? 0;
+}
+
+async function lookupAndersonSc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Anderson County SC Address_Viewer Parcels (MRKT_VALUE)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            ANDERSON_SC_PARCELS_URL,
+            `UPPER(PHYS_ADDR) LIKE '%${numStr} %${stem}%'`,
+            ANDERSON_SC_OUT_FIELDS,
+            andersonScScore,
+          )
+        : null;
+    if (!attrs || andersonScScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        ANDERSON_SC_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && andersonScScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Anderson County SC parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "TMS");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "MRKT_VALUE"));
+    const marketUsd = market != null && market > 0 ? market : null;
+    const sale = num(readAttr(attrs, "SALE_PRICE"));
+    const saleUsd = sale != null && sale > 100 ? sale : null;
+    const saleYear = num(readAttr(attrs, "SALE_YEAR"));
+    const ownerRaw = readAttr(attrs, "TAXOWNSTR");
+    const ownerName =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null);
+    const street = readAttr(attrs, "PHYS_ADDR");
+    const city = readAttr(attrs, "CITY");
+    const zipRaw = readAttr(attrs, "ZIPCODE");
+    const zip =
+      zipRaw != null ? String(zipRaw).replace(/\D/g, "").slice(0, 5) : null;
+    const situs =
+      [
+        street != null && String(street).trim()
+          ? String(street).replace(/\s+/g, " ").trim()
+          : null,
+        [
+          city != null && String(city).trim()
+            ? String(city).replace(/\s+/g, " ").trim()
+            : null,
+          zip && zip !== "0" ? zip : null,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/\s+/g, " ")
+        .trim() || null;
+    const legalRaw = readAttr(attrs, "DESCRIPTIO");
+    const deedBook = readAttr(attrs, "DBOOK");
+    const deedPage = readAttr(attrs, "DPAGE");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (ownerName || saleUsd != null) {
+      ownershipHistory.push({
+        id: "anderson-sc-sale",
+        dateLabel:
+          saleYear != null && saleYear > 1800 && saleYear < 2100
+            ? String(Math.round(saleYear))
+            : null,
+        amountUsd: saleUsd,
+        grantor: null,
+        grantee: ownerName,
+        deedRef:
+          deedBook != null && String(deedBook).trim()
+            ? `${String(deedBook).trim()}/${deedPage != null ? String(deedPage).trim() : ""}`
+            : null,
+        source: "Anderson SALE_PRICE / SALE_YEAR / deed book-page",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Anderson",
+        regionCode: "SC",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: marketUsd,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              marketUsd != null
+                ? `MRKT_VALUE $${marketUsd.toLocaleString()} (Anderson market; educational).`
+                : "Anderson MRKT_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: saleUsd,
+        lastSaleDate:
+          saleYear != null && saleYear > 1800 && saleYear < 2100
+            ? String(Math.round(saleYear))
+            : null,
+        deedBook:
+          deedBook != null && String(deedBook).trim()
+            ? String(deedBook).trim()
+            : null,
+        deedPage:
+          deedPage != null && String(deedPage).trim()
+            ? String(deedPage).trim()
+            : null,
+        imapUrl: "https://www.andersoncountysc.org/",
+        imapLabel: parcelId
+          ? `Anderson TMS ${parcelId}`
+          : "Anderson County Assessor",
+        method:
+          "PHYS_ADDR then valued point on Address_Viewer/4 — MRKT_VALUE + SALE_PRICE (~117k valued). Owner often empty on public extract.",
+        disclaimer:
+          "Anderson MRKT_VALUE is an educational market amount — not a listing price or insurance quote. SC assessed ratios may differ.",
+        ownerName,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).replace(/\s+/g, " ").trim()
+            : null),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Anderson SC parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -54055,6 +54731,47 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSfAssessor(input.lat, input.lng, input.address);
   }
 
+  // Orange before LA/Riverside: Santa Ana/Anaheim/Irvine 926–928 must not hit LA or Corona 92879.
+  const orangeCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("ORANGE") ||
+      addr.includes("SANTA ANA") ||
+      addr.includes("ANAHEIM") ||
+      addr.includes("IRVINE") ||
+      addr.includes("HUNTINGTON BEACH") ||
+      addr.includes("NEWPORT BEACH") ||
+      addr.includes("COSTA MESA") ||
+      addr.includes("FULLERTON") ||
+      addr.includes("GARDEN GROVE") ||
+      addr.includes("ORANGE") ||
+      addr.includes("MISSION VIEJO") ||
+      addr.includes("LAKE FOREST") ||
+      addr.includes("TUSTIN") ||
+      addr.includes("FOUNTAIN VALLEY") ||
+      addr.includes("WESTMINSTER") ||
+      addr.includes("BUENA PARK") ||
+      addr.includes("YORBA LINDA") ||
+      addr.includes("SAN CLEMENTE") ||
+      addr.includes("LAGUNA NIGUEL") ||
+      addr.includes("LAGUNA BEACH") ||
+      addr.includes("DANA POINT") ||
+      /\b926[0-9]{2}\b/.test(addr) ||
+      /\b927[0-9]{2}\b/.test(addr) ||
+      /\b9280[0-9]\b/.test(addr) ||
+      /\b9281[0-9]\b/.test(addr) ||
+      /\b9282[0-5]\b/.test(addr) ||
+      /\b9283[1-8]\b/.test(addr) ||
+      /\b9284[0-6]\b/.test(addr) ||
+      /\b9285[6-9]\b/.test(addr) ||
+      /\b9286[1-9]\b/.test(addr) ||
+      (input.lng >= -118.15 &&
+        input.lng <= -117.4 &&
+        input.lat >= 33.38 &&
+        input.lat <= 33.95));
+  if (orangeCaHint) {
+    return lookupOrangeCa(input.lat, input.lng, input.address);
+  }
+
   // San Bernardino before Riverside/LA: Inland Empire cities + 923/924 must not hit LA bbox.
   const sanBernardinoCaHint =
     input.regionCode === "CA" &&
@@ -54478,6 +55195,34 @@ async function lookupParcelTaxAdapters(input: {
     return lookupReddingCa(input.lat, input.lng, input.address);
   }
 
+  // San Joaquin before Turlock: Stockton/Lodi/Tracy/Manteca 952xx.
+  const sanJoaquinCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN JOAQUIN") ||
+      addr.includes("STOCKTON") ||
+      addr.includes("LODI") ||
+      addr.includes("MANTECA") ||
+      addr.includes("TRACY") ||
+      addr.includes("LATHROP") ||
+      addr.includes("RIPON") ||
+      addr.includes("ESCALON") ||
+      /\b952[0-9]{2}\b/.test(addr) ||
+      /\b9530[4]\b/.test(addr) ||
+      /\b9531[3]\b/.test(addr) ||
+      /\b9532[0]\b/.test(addr) ||
+      /\b9533[0]\b/.test(addr) ||
+      /\b9536[6]\b/.test(addr) ||
+      /\b9537[6-7]\b/.test(addr) ||
+      /\b9538[5]\b/.test(addr) ||
+      /\b9539[1]\b/.test(addr) ||
+      (input.lng >= -121.6 &&
+        input.lng <= -120.9 &&
+        input.lat >= 37.45 &&
+        input.lat <= 38.3));
+  if (sanJoaquinCaHint) {
+    return lookupSanJoaquinCa(input.lat, input.lng, input.address);
+  }
+
   // Turlock (Stanislaus city) — city roll extract.
   const turlockCaHint =
     input.regionCode === "CA" &&
@@ -54621,6 +55366,40 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -121.55 &&
         input.lat >= 37.7 &&
         input.lat <= 38.05));
+  // Alameda before Contra Costa: Oakland/Berkeley 946–947 sit on the shared bay bbox.
+  const alamedaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("ALAMEDA") ||
+      addr.includes("OAKLAND") ||
+      addr.includes("BERKELEY") ||
+      addr.includes("FREMONT") ||
+      addr.includes("HAYWARD") ||
+      addr.includes("SAN LEANDRO") ||
+      addr.includes("ALAMEDA") ||
+      addr.includes("LIVERMORE") ||
+      addr.includes("PLEASANTON") ||
+      addr.includes("UNION CITY") ||
+      addr.includes("NEWARK") ||
+      addr.includes("DUBLIN") ||
+      addr.includes("EMERYVILLE") ||
+      addr.includes("CASTRO VALLEY") ||
+      /\b9450[1-2]\b/.test(addr) ||
+      /\b9453[6-9]\b/.test(addr) ||
+      /\b9454[0-6]\b/.test(addr) ||
+      /\b9455[0-2]\b/.test(addr) ||
+      /\b9455[5]\b/.test(addr) ||
+      /\b9456[068]\b/.test(addr) ||
+      /\b9457[7-9]\b/.test(addr) ||
+      /\b9458[0]\b/.test(addr) ||
+      /\b946[0-9]{2}\b/.test(addr) ||
+      /\b947[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -122.35 &&
+        input.lng <= -121.5 &&
+        input.lat >= 37.45 &&
+        input.lat <= 37.91));
+  if (alamedaCaHint) {
+    return lookupAlamedaCa(input.lat, input.lng, input.address);
+  }
   if (contraCostaCaHint) {
     return lookupContraCostaCa(input.lat, input.lng, input.address);
   }
@@ -54857,6 +55636,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.15);
     if (greenvilleScHint) {
       return lookupGreenvilleSc(input.lat, input.lng, input.address);
+    }
+    const andersonScHint =
+      county.includes("ANDERSON") ||
+      addr.includes("ANDERSON SC") ||
+      addr.includes("ANDERSON, SC") ||
+      addr.includes("BELTON") ||
+      addr.includes("WILLIAMSTON") ||
+      addr.includes("HONEA PATH") ||
+      addr.includes("PENDLETON") ||
+      addr.includes("PELZER") ||
+      addr.includes("IVA") ||
+      /\b2962[1-7]\b/.test(addr) ||
+      /\b2965[45]\b/.test(addr) ||
+      /\b2967[0]\b/.test(addr) ||
+      /\b2968[49]\b/.test(addr) ||
+      /\b2969[7]\b/.test(addr) ||
+      (input.lng >= -82.95 &&
+        input.lng <= -82.35 &&
+        input.lat >= 34.3 &&
+        input.lat <= 34.75);
+    if (andersonScHint) {
+      return lookupAndersonSc(input.lat, input.lng, input.address);
     }
     const lexingtonScHint =
       county.includes("LEXINGTON") ||

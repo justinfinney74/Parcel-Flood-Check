@@ -4326,3 +4326,32 @@ Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500; Merced assessed $.
+
+## 2026-12-13 — Smoke timeout retry + Orange/Alameda/San Joaquin CA + Anderson SC
+
+### Original code
+| Path | Role |
+|------|------|
+| `scripts/smoke-markets.mjs` | 180s AbortSignal timeout, fetch catch, one retry (unlock hang also caught) |
+| `src/lib/data/parcel-tax.ts` | `lookupOrangeCa` LegalLots LandVal+ImprovedVal |
+| `src/lib/data/parcel-tax.ts` | `lookupAlamedaCa` AGOL Parcels Land+Imps+TotalNetValue |
+| `src/lib/data/parcel-tax.ts` | `lookupSanJoaquinCa` AGOL Parcels LAND_VALUE+IMPROVEMENT_VALUE |
+| `src/lib/data/parcel-tax.ts` | `lookupAndersonSc` Address_Viewer/4 MRKT_VALUE + SALE_PRICE |
+| `src/lib/data/parcel-tax.ts` | Routing: Orange before LA/Riverside; Alameda before Contra Costa; San Joaquin before Turlock; Anderson after Greenville |
+
+### Data-sourcing methods
+- **CI smoke:** `/api/report` and `/api/unlock` abort at 180s so undici `HeadersTimeoutError` cannot crash the Actions job; one retry then continue.
+- **Orange CA:** OC Public Works `LegalLotsAttributeOpenData` FeatureServer/0; SiteAddress then valued point; LandVal/ImprovedVal strings; AssdAmt often empty; ~847k LandVal rows; owner absent.
+- **Alameda CA:** `services5.arcgis.com/ROBnTHSNjoZ2Wm1P/.../Parcels/FeatureServer/0`; SitusStreetNumber+Name then valued point; TotalNetValue headline (~460k).
+- **San Joaquin CA:** `services2.arcgis.com/GQhSReJEO6f7tsvy/.../Parcels/FeatureServer/0`; SITUSNUMBER+STREET then valued point; some civic parcels omit values (~243k LAND_VALUE>0).
+- **Anderson SC:** `propertyviewer.andersoncountysc.org` Address_Viewer/MapServer/4 now reachable (prior 500); PHYS_ADDR then valued point; MRKT_VALUE ~117k; SALE_PRICE/YEAR + deed book/page.
+- Gap hunt: Camden OneMap PARVAL=0; Alleghany OneMap PARVAL null (webgis OWNER/deed only); Knox KGIS still 403; Sacramento PARCELS MapServer query unsupported and no assessed $; Merced Assessment_Parcels still APN-only; Merced FeeParcel valuation layer is APN/fee flags only. BOE roll-year services are TRA/change polygons, not parcel values.
+
+### Samples
+- Orange `20 Civic Center Plaza` Santa Ana → Land 3804696 + Imp 12821126.
+- Alameda `1600 Broadway` Oakland → TotalNetValue 1748564.
+- San Joaquin `17100 W Corral Hollow Rd` Tracy → Land 85300 + Imp 132881.
+- Anderson `401 E River St` → MRKT_VALUE 4180802 / SALE_PRICE 1300000.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced assessed $.

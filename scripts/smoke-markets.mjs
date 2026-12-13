@@ -139,12 +139,32 @@ for (const c of cases) {
       continue;
     }
   }
-  const unlock = await post("/api/unlock", {
-    searchId: report.json.searchId,
-    reportToken: report.json.reportToken,
-    name: "Smoke Lead",
-    email: "smoke@example.com",
-  });
+  let unlock;
+  try {
+    unlock = await post("/api/unlock", {
+      searchId: report.json.searchId,
+      reportToken: report.json.reportToken,
+      name: "Smoke Lead",
+      email: "smoke@example.com",
+    });
+  } catch (err) {
+    const first = err?.cause?.code || err?.name || err?.message || String(err);
+    console.error(`retry unlock fetch ${first}`);
+    try {
+      unlock = await post("/api/unlock", {
+        searchId: report.json.searchId,
+        reportToken: report.json.reportToken,
+        name: "Smoke Lead",
+        email: "smoke@example.com",
+      });
+    } catch (retryErr) {
+      const msg =
+        retryErr?.cause?.code || retryErr?.name || retryErr?.message || String(retryErr);
+      console.error(`FAIL ${c.label}: unlock fetch ${msg}`);
+      failed++;
+      continue;
+    }
+  }
   if (!unlock.ok || !unlock.json.unlocked) {
     console.error(`FAIL ${c.label}: unlock`, unlock.json.error || unlock.json);
     failed++;
