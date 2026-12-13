@@ -51984,6 +51984,172 @@ async function lookupJeffersonLa(
   }
 }
 
+/** Contra Costa County CA Assessment Parcels — LAND_VALUE + IMP_VAL. */
+const CONTRA_COSTA_CA_PARCELS_URL =
+  "https://gis.cccounty.us/ArcGIS/rest/services/CCMAP/Assessment_Parcels_ArcPro/MapServer/0/query";
+const CONTRA_COSTA_CA_OUT_FIELDS =
+  "APN,S_STR_NBR,S_STR_NM,S_STR_SUF,S_CTY_ABBR,S_ZIP,LAND_VALUE,IMP_VAL,USE_CODE,Description,ACREAGE,DESC_";
+
+async function queryContraCostaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CONTRA_COSTA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `S_STR_NBR='${parts.num.replace(/'/g, "''")}' AND UPPER(S_STR_NM) LIKE '${stem}%'`,
+  );
+  url.searchParams.set("outFields", CONTRA_COSTA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    for (const f of feats) {
+      const land = num(readAttr(f.attributes, "LAND_VALUE")) ?? 0;
+      const impr = num(readAttr(f.attributes, "IMP_VAL")) ?? 0;
+      if (land + impr > 0) return f.attributes;
+    }
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupContraCostaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Contra Costa County CA Assessment Parcels (LAND_VALUE + IMP_VAL)";
+  try {
+    const attrs =
+      (await queryContraCostaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CONTRA_COSTA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CONTRA_COSTA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CONTRA_COSTA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? num(readAttr(attrs, "LAND_VALUE")) : null;
+    const impr = attrs ? num(readAttr(attrs, "IMP_VAL")) : null;
+    const marketRaw = (land ?? 0) + (impr ?? 0);
+    if (!attrs || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Contra Costa County CA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "APN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const street = [
+      readAttr(attrs, "S_STR_NBR"),
+      readAttr(attrs, "S_STR_NM"),
+      readAttr(attrs, "S_STR_SUF"),
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const city = readAttr(attrs, "S_CTY_ABBR");
+    const zip = readAttr(attrs, "S_ZIP");
+    const situs = [
+      street || null,
+      city != null ? String(city).trim() : null,
+      zip != null ? `CA ${String(zip).trim()}` : "CA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(marketRaw);
+    const use = readAttr(attrs, "Description");
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Contra Costa",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Contra Costa LAND_VALUE+IMP_VAL). Prop 13 assessed, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.contracosta.ca.gov/191/Assessor",
+        imapLabel: idStr
+          ? `Contra Costa parcel ${idStr}`
+          : "Contra Costa County Assessor",
+        method:
+          "S_STR_NBR+S_STR_NM then envelope/point on CCMAP Assessment_Parcels_ArcPro MapServer/0 (LAND_VALUE + IMP_VAL). Owner names are not published.",
+        disclaimer:
+          "Contra Costa LAND_VALUE + IMP_VAL is Proposition 13 assessed value — not a listing price, appraisal, or insurance quote. Owner names are not published on this GIS extract. Confirm with the Contra Costa County Assessor.",
+        ownerName: null,
+        legalDescription:
+          readAttr(attrs, "DESC_") != null
+            ? String(readAttr(attrs, "DESC_")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Contra Costa County CA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63182,6 +63348,54 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("LOS ANGELES")));
   if (sanDiegoCaHint) {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
+  // Contra Costa (Concord / Walnut Creek / Richmond) before Alameda/SF.
+  const contraCostaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("CONTRA COSTA") ||
+      addr.includes("CONCORD") ||
+      addr.includes("WALNUT CREEK") ||
+      addr.includes("RICHMOND") ||
+      addr.includes("ANTIOCH") ||
+      addr.includes("PITTSBURG") ||
+      addr.includes("MARTINEZ") ||
+      addr.includes("PLEASANT HILL") ||
+      addr.includes("SAN RAMON") ||
+      addr.includes("DANVILLE") ||
+      addr.includes("LAFAYETTE") ||
+      addr.includes("ORINDA") ||
+      addr.includes("EL CERRITO") ||
+      addr.includes("SAN PABLO") ||
+      addr.includes("HERCULES") ||
+      addr.includes("PINOLE") ||
+      addr.includes("BRENTWOOD") ||
+      addr.includes("OAKLEY") ||
+      /\b945[12][0-9]\b/.test(addr) ||
+      /\b9452[0-9]\b/.test(addr) ||
+      /\b9453[01]\b/.test(addr) ||
+      /\b94547\b/.test(addr) ||
+      /\b9455[3]\b/.test(addr) ||
+      /\b9456[1459]\b/.test(addr) ||
+      /\b9457[02]\b/.test(addr) ||
+      /\b9458[39]\b/.test(addr) ||
+      /\b9459[15678]\b/.test(addr) ||
+      /\b9480[1-9]\b/.test(addr) ||
+      (input.lng >= -122.45 &&
+        input.lng <= -121.55 &&
+        input.lat >= 37.7 &&
+        input.lat <= 38.1 &&
+        !county.includes("ALAMEDA") &&
+        !county.includes("SOLANO") &&
+        !addr.includes("OAKLAND") &&
+        !addr.includes("BERKELEY") &&
+        !addr.includes("SAN FRANCISCO") &&
+        !addr.includes("BENICIA") &&
+        !addr.includes("FAIRFIELD") &&
+        !addr.includes("VALLEJO") &&
+        !addr.includes("VACAVILLE")));
+  if (contraCostaCaHint) {
+    return lookupContraCostaCa(input.lat, input.lng, input.address);
   }
 
   // Alameda (Oakland / Berkeley / Fremont) before SF/Solano.
