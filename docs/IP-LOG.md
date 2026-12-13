@@ -4960,6 +4960,27 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXXII: Geary/Cowley deed fields, Atchison RP_AprTot, Reno CURAPRTOT
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Geary `DBOOK`/`DPAGE`/`TOTACRES`; Cowley `Book`/`Page`/`Acreage`/`YearBuilt`; new Atchison `AT24_Parcel` and Reno `Eagleview_Features` adapters |
+
+### Data-sourcing methods
+- Geary County KS public AGOL `GeCo_Parcel_Ownership` already supplied `FINALVALUE`; this pass maps unused `DBOOK`/`DPAGE`/`TOTACRES`. Blank book/page strings stay null.
+- Cowley County KS Schneider WFS layer 2 already supplied `Value`; this pass maps unused `Book`/`Page`/`Acreage`/`YearBuilt`. `ValidSale` is a yes/no flag and is not treated as a sale price.
+- Atchison County KS public AGOL org `gP4crPvPyCTHFhOo` `AT24_Parcel` publishes `RP_AprTot` / `RP_AprLand` / `RP_AprBldg`, `PartyName`, `SitusAddre`, and `LegalDescr`. Lookup queries `RP_AprTot>0`. Routing covers Atchison, Effingham, Muscotah, Lancaster, and ZIPs 66002/66023/66041/66058/66016 before the Shawnee fallback.
+- Reno County KS public AGOL `Eagleview_Features` layer 3 publishes string `CURAPRTOT` / `CURAPRLND` / `CURAPRBLD` plus `OWNER1` and `PROPADD`. Lookup uses `CURAPRTOT IS NOT NULL AND CURAPRTOT <> '0'` because the money fields are strings. Routing covers Hutchinson, South Hutchinson, Nickerson, Haven, and Buhler before the Shawnee fallback.
+- Brown County SD `Parcels_2025` on AGOL org `H3Xuuu0h4PaTeWwU` has owner/situs/deed fields and no assessed total. Lawrence SD `parcels_yrbuilt` has owner/situs/year built and no assessed total. Harper KS open-records parcels have owner/situs/legal and no value fields. Coffey `CF_Parcels` remains PID/CAMA only. Wyandotte `Wyco_Parcels_Values` publishes 2014–2018 totals without situs or owner and is not used as a current assessed layer.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 

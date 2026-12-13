@@ -51331,7 +51331,12 @@ const COWLEY_KS: KsValueCounty = {
   ownerField: "OwnerName",
   legalField: "LegalDesc",
   idField: "PIN",
-  outFields: "PIN,SitusAddress,OwnerName,LegalDesc,Value,SitusCity",
+  bookField: "Book",
+  pageField: "Page",
+  acresField: "Acreage",
+  yearBuiltField: "YearBuilt",
+  outFields:
+    "PIN,SitusAddress,OwnerName,LegalDesc,Value,SitusCity,ValidSale,Book,Page,Acreage,YearBuilt",
   sourceLabel: "Cowley County KS Schneider parcels (Value)",
 };
 
@@ -51364,7 +51369,10 @@ const GEARY_KS: KsValueCounty = {
   ownerField: "OWNERNAME",
   legalField: "LEGALDESC",
   idField: "PIN",
-  outFields: "PIN,PROPADDR,OWNERNAME,LEGALDESC,FINALVALUE",
+  bookField: "DBOOK",
+  pageField: "DPAGE",
+  acresField: "TOTACRES",
+  outFields: "PIN,PROPADDR,OWNERNAME,LEGALDESC,FINALVALUE,DBOOK,DPAGE,TOTACRES",
   sourceLabel: "Geary County KS ownership parcels (FINALVALUE)",
 };
 
@@ -51399,6 +51407,39 @@ const LEAVENWORTH_KS: KsValueCounty = {
   outFields:
     "PID,FULL_PID,QuickRef,OwnerName,SiteAddr,SitusAddre,F2026_Value,F2026_Land,F2026_Build,RP_AprTot,ACRES,Prop_Class",
   sourceLabel: "Leavenworth County KS Master parcels (F2026_Value)",
+};
+
+const ATCHISON_KS: KsValueCounty = {
+  county: "Atchison",
+  url: "https://services3.arcgis.com/gP4crPvPyCTHFhOo/arcgis/rest/services/AT24_Parcel/FeatureServer/0/query",
+  situsField: "SitusAddre",
+  valueField: "RP_AprTot",
+  valueWhere: "RP_AprTot>0",
+  ownerField: "PartyName",
+  legalField: "LegalDescr",
+  landField: "RP_AprLand",
+  improvField: "RP_AprBldg",
+  idField: "PIN",
+  acresField: "Acres",
+  outFields:
+    "PIN,QuickRefID,PartyName,SitusAddre,City,ZIP,RP_AprLand,RP_AprBldg,RP_AprTot,LegalDescr,Acres,fpropclass",
+  sourceLabel: "Atchison County KS AT24 parcels (RP_AprTot)",
+};
+
+const RENO_KS: KsValueCounty = {
+  county: "Reno",
+  url: "https://services6.arcgis.com/Z4v2bMJenWjCbO4R/arcgis/rest/services/Eagleview_Features/FeatureServer/3/query",
+  situsField: "PROPADD",
+  valueField: "CURAPRTOT",
+  valueWhere: "CURAPRTOT IS NOT NULL AND CURAPRTOT <> '0' AND CURAPRTOT <> '0.000000'",
+  ownerField: "OWNER1",
+  landField: "CURAPRLND",
+  improvField: "CURAPRBLD",
+  idField: "PIN",
+  acresField: "ACRES",
+  outFields:
+    "PIN,KSPID,QuickRefNum,OWNER1,PROPADD,CURAPRTOT,CURAPRBLD,CURAPRLND,ACRES,MUNI,CLASS,SUBDIV",
+  sourceLabel: "Reno County KS EagleView parcels (CURAPRTOT)",
 };
 
 const SALINE_KS: KsValueCounty = {
@@ -57758,6 +57799,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lng,
         input.address,
       );
+    }
+    const atchisonKsHint =
+      county.includes("ATCHISON") ||
+      addr.includes("ATCHISON") ||
+      addr.includes("EFFINGHAM") ||
+      addr.includes("MUSCOTAH") ||
+      addr.includes("LANCASTER, KS") ||
+      /\b66002\b/.test(addr) ||
+      /\b66023\b/.test(addr) ||
+      /\b66041\b/.test(addr) ||
+      /\b66058\b/.test(addr) ||
+      /\b66016\b/.test(addr) ||
+      (input.lng >= -95.2 &&
+        input.lng <= -95.05 &&
+        input.lat >= 39.52 &&
+        input.lat <= 39.6);
+    if (atchisonKsHint) {
+      return lookupKsValueCounty(
+        ATCHISON_KS,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const renoKsHint =
+      county.includes("RENO") ||
+      addr.includes("HUTCHINSON") ||
+      addr.includes("SOUTH HUTCHINSON") ||
+      addr.includes("NICKERSON") ||
+      addr.includes("HAVEN, KS") ||
+      addr.includes("BUHLER") ||
+      /\b6750[1-5]\b/.test(addr) ||
+      /\b67561\b/.test(addr) ||
+      /\b67543\b/.test(addr) ||
+      /\b67515\b/.test(addr) ||
+      (input.lng >= -98.0 &&
+        input.lng <= -97.85 &&
+        input.lat >= 38.03 &&
+        input.lat <= 38.1);
+    if (renoKsHint) {
+      return lookupKsValueCounty(RENO_KS, input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
