@@ -58,13 +58,30 @@ const cases = [
 ];
 
 async function post(path, body) {
-  const res = await fetch(`${base}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const json = await res.json().catch(() => ({}));
-  return { ok: res.ok, status: res.status, json };
+  const attempt = async () => {
+    const res = await fetch(`${base}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(90_000),
+    });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, json };
+  };
+  try {
+    return await attempt();
+  } catch (err) {
+    // One retry covers a hung GIS round-trip that trips undici headers timeout.
+    try {
+      return await attempt();
+    } catch (retryErr) {
+      return {
+        ok: false,
+        status: 0,
+        json: { error: String(retryErr || err) },
+      };
+    }
+  }
 }
 
 let failed = 0;
