@@ -5184,3 +5184,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ASR_TOTAL disclosed as Prop 13 assessed, not a listing price.
+
+## 2026-12-13 — Kent County MI parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKentMi` SEVTRIBUNAL1 + TAXABLETRIBUNAL1; Grand Rapids routing before Ottawa/Detroit |
+
+### Data-sourcing methods
+- City of Grand Rapids public UE_Basemap MapServer/24 (Kent parcels) — PROPERTYADDRESS then envelope/point; SEV + taxable + owner. Sale $ N/A.
+- Smoke: 14830 Simmons Ave NE, Grand Rapids MI → PNUM 41-02-23-300-030, SEV $137,000, taxable $131,855, owner PAGE CHRISTOPHER K & PAGE AMY N. Ottawa Grand Haven protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline SEV disclosed as ~50% of true cash.

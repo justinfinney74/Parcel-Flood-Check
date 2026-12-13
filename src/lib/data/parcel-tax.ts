@@ -48717,6 +48717,177 @@ async function lookupSanDiegoCa(
   }
 }
 
+/** Kent County MI parcels via Grand Rapids public MapServer (SEV / taxable). */
+const KENT_MI_PARCELS_URL =
+  "https://maps.grcity.us/arcgis/rest/services/ArcGIS_Online/UE_Basemap/MapServer/24/query";
+const KENT_MI_OUT_FIELDS =
+  "PNUM,OWNERNAME1,OWNERNAME2,PROPERTYADDRESS,PROPADDRESSNUMBER,PROPADDSTREET,PROPADDRESSCITY,PROPADDRESSSTATE_ZIPCODE,PROPERTYCLASS,SEVTRIBUNAL1,TAXABLETRIBUNAL1,ACREAGE";
+
+async function queryKentMiByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(KENT_MI_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%' AND SEVTRIBUNAL1>0`,
+  );
+  url.searchParams.set("outFields", KENT_MI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupKentMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Kent County MI parcels (SEVTRIBUNAL1 + TAXABLETRIBUNAL1)";
+  try {
+    const attrs =
+      (await queryKentMiByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        KENT_MI_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: KENT_MI_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(KENT_MI_PARCELS_URL, lat, lng));
+    const sev = attrs ? num(readAttr(attrs, "SEVTRIBUNAL1")) : null;
+    if (!attrs || sev == null || sev <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Kent County MI parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PNUM");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPERTYADDRESS");
+    const city = readAttr(attrs, "PROPADDRESSCITY");
+    const zip = readAttr(attrs, "PROPADDRESSSTATE_ZIPCODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? String(zip).replace(/\s+/g, " ").trim() : "MI",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const taxable = num(readAttr(attrs, "TAXABLETRIBUNAL1"));
+    const sevUsd = Math.round(sev);
+    const taxableUsd = taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const owner1 = readAttr(attrs, "OWNERNAME1");
+    const owner2 = readAttr(attrs, "OWNERNAME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const propClass = readAttr(attrs, "PROPERTYCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "kent-mi-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Kent County OWNERNAME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kent",
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: sevUsd,
+        taxableUsd,
+        marketOrJustUsd: sevUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: sevUsd,
+            taxableUsd,
+            marketOrJustUsd: sevUsd,
+            taxAmountUsd: null,
+            note: "Kent SEV is typically ~50% of true cash value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          propClass != null && String(propClass).trim()
+            ? `Class ${String(propClass).trim()}`
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.kentcountymi.gov/",
+        imapLabel: idStr ? `Kent County parcel ${idStr}` : "Kent County MI",
+        method:
+          "PROPERTYADDRESS then envelope/point on Grand Rapids UE_Basemap MapServer/24 (SEVTRIBUNAL1 + TAXABLETRIBUNAL1).",
+        disclaimer:
+          "Kent County SEV/taxable values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Kent County Equalization / local assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Kent County MI parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63742,6 +63913,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.0));
   if (maricopaHint) {
     return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
+  // Kent MI (Grand Rapids) before Ottawa/Detroit.
+  const kentMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("KENT") ||
+      addr.includes("GRAND RAPIDS") ||
+      addr.includes("WYOMING, MI") ||
+      addr.includes("KENTWOOD") ||
+      addr.includes("WALKER, MI") ||
+      /\b4950[0-9]\b/.test(addr) ||
+      /\b4951[0-9]\b/.test(addr) ||
+      /\b4952[0-9]\b/.test(addr) ||
+      /\b4953[0-9]\b/.test(addr) ||
+      /\b4954[0-9]\b/.test(addr) ||
+      (input.lng >= -85.9 &&
+        input.lng <= -85.3 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.25 &&
+        !county.includes("OTTAWA") &&
+        !addr.includes("HOLLAND")));
+  if (kentMiHint) {
+    return lookupKentMi(input.lat, input.lng, input.address);
   }
 
   // Ottawa MI (Holland / Zeeland / Grand Haven) — west MI lakeshore; not Ottawa OH.
