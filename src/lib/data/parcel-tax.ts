@@ -50844,6 +50844,177 @@ async function lookupFairfaxVa(
   }
 }
 
+/** Alameda County CA Parcels — Land + Imps / TotalNetValue (Prop 13). */
+const ALAMEDA_CA_PARCELS_URL =
+  "https://services5.arcgis.com/ROBnTHSNjoZ2Wm1P/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const ALAMEDA_CA_OUT_FIELDS =
+  "APN,SitusAddress,SitusStreetNumber,SitusStreetName,SitusCity,SitusZip,Land,Imps,TotalNetValue,UseCode,LatestDocument_Prefix,LatestDocumentSeries,LatestDocumentDate,MailingAddress";
+
+async function queryAlamedaCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ALAMEDA_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SitusAddress) LIKE '${parts.num} %${stem}%' AND TotalNetValue>0`,
+  );
+  url.searchParams.set("outFields", ALAMEDA_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupAlamedaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Alameda County CA parcels (TotalNetValue)";
+  try {
+    const attrs =
+      (await queryAlamedaCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ALAMEDA_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ALAMEDA_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ALAMEDA_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const net = attrs ? num(readAttr(attrs, "TotalNetValue")) : null;
+    const land = attrs ? num(readAttr(attrs, "Land")) : null;
+    const impr = attrs ? num(readAttr(attrs, "Imps")) : null;
+    const sum = (land ?? 0) + (impr ?? 0);
+    const marketRaw = net != null && net > 0 ? net : sum > 0 ? sum : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Alameda County CA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "APN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SitusAddress");
+    const marketUsd = Math.round(marketRaw);
+    const use = readAttr(attrs, "UseCode");
+    const docDate = num(readAttr(attrs, "LatestDocumentDate"));
+    const docDateLabel =
+      docDate != null && docDate > Date.UTC(1950, 0, 1)
+        ? new Date(docDate).toISOString().slice(0, 10)
+        : null;
+    const prefix = readAttr(attrs, "LatestDocument_Prefix");
+    const series = readAttr(attrs, "LatestDocumentSeries");
+    const deedRef = [prefix, series]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).trim())
+      .join("-");
+    const sales: ParcelTransferRow[] =
+      docDateLabel || deedRef
+        ? [
+            {
+              id: "alameda-ca-doc",
+              dateLabel: docDateLabel,
+              amountUsd: null,
+              grantor: null,
+              grantee: null,
+              deedRef: deedRef || null,
+              source: "Alameda LatestDocument (sale $ not on extract)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Alameda",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Alameda TotalNetValue). Prop 13 assessed, not a listing price.`
+                : "Alameda TotalNetValue — Prop 13 assessed; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? `Use ${String(use).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: docDateLabel,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.acgov.org/auditor/clerk/treasurer/",
+        imapLabel: idStr
+          ? `Alameda County parcel ${idStr}`
+          : "Alameda County Assessor",
+        method:
+          "SitusAddress then envelope/point on Alameda Parcels FeatureServer/0 (Land + Imps / TotalNetValue). Owner names are not on this public extract.",
+        disclaimer:
+          "Alameda County TotalNetValue is Proposition 13 assessed value — not a listing price, appraisal, or insurance quote. Owner names are not published on this GIS extract. Confirm with the Alameda County Assessor.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales,
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Alameda County CA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62042,6 +62213,44 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("LOS ANGELES")));
   if (sanDiegoCaHint) {
     return lookupSanDiegoCa(input.lat, input.lng, input.address);
+  }
+
+  // Alameda (Oakland / Berkeley / Fremont) before SF/Solano.
+  const alamedaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("ALAMEDA") ||
+      addr.includes("OAKLAND") ||
+      addr.includes("BERKELEY") ||
+      addr.includes("FREMONT") ||
+      addr.includes("HAYWARD") ||
+      addr.includes("SAN LEANDRO") ||
+      addr.includes("ALAMEDA") ||
+      addr.includes("CASTRO VALLEY") ||
+      addr.includes("PLEASANTON") ||
+      addr.includes("LIVERMORE") ||
+      addr.includes("DUBLIN") ||
+      addr.includes("UNION CITY") ||
+      addr.includes("NEWARK") ||
+      addr.includes("EMERYVILLE") ||
+      addr.includes("ALBANY") ||
+      /\b946[0-9]{2}\b/.test(addr) ||
+      /\b9470[0-9]\b/.test(addr) ||
+      /\b9453[68]\b/.test(addr) ||
+      /\b9454[1-6]\b/.test(addr) ||
+      /\b9455[0-2]\b/.test(addr) ||
+      /\b9456[068]\b/.test(addr) ||
+      /\b9457[789]\b/.test(addr) ||
+      /\b9458[0-8]\b/.test(addr) ||
+      (input.lng >= -122.4 &&
+        input.lng <= -121.5 &&
+        input.lat >= 37.45 &&
+        input.lat <= 37.9 &&
+        !county.includes("SAN FRANCISCO") &&
+        !county.includes("CONTRA COSTA") &&
+        !county.includes("SANTA CLARA") &&
+        !addr.includes("SAN FRANCISCO")));
+  if (alamedaCaHint) {
+    return lookupAlamedaCa(input.lat, input.lng, input.address);
   }
 
   // CA: San Francisco before Los Angeles (SF city is not LA County)
