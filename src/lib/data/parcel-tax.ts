@@ -52339,6 +52339,118 @@ async function lookupHenricoVa(
   }
 }
 
+/** San Bernardino County CA parcels — LandValue + ImprovementValue (spatial; no situs). */
+const SAN_BERNARDINO_CA_PARCELS_URL =
+  "https://services.arcgis.com/aA3snZwJfFkVyDuP/arcgis/rest/services/Parcels_for_San_Bernardino_County/FeatureServer/0/query";
+const SAN_BERNARDINO_CA_OUT_FIELDS =
+  "ParcelNumber,OwnerName,LandValue,ImprovementValue,Acreage,AssessDescription,Jurisdiction,Zoning";
+
+function sbCaUsd(raw: unknown): number | null {
+  return num(raw);
+}
+
+async function lookupSanBernardinoCa(
+  lat: number,
+  lng: number,
+  _address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "San Bernardino County CA parcels (LandValue + ImprovementValue)";
+  try {
+    const attrs =
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SAN_BERNARDINO_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SAN_BERNARDINO_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAN_BERNARDINO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? sbCaUsd(readAttr(attrs, "LandValue")) : null;
+    const impr = attrs ? sbCaUsd(readAttr(attrs, "ImprovementValue")) : null;
+    const marketRaw = (land ?? 0) + (impr ?? 0);
+    if (!attrs || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Bernardino County CA parcel matched this point.",
+      };
+    }
+    const pin = readAttr(attrs, "ParcelNumber");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const marketUsd = Math.round(marketRaw);
+    const acres = num(readAttr(attrs, "Acreage"));
+    const use = readAttr(attrs, "AssessDescription");
+    const juris = readAttr(attrs, "Jurisdiction");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Bernardino",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (San Bernardino LandValue+ImprovementValue). Prop 13 assessed, not a listing price.`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          [use, juris]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" · ") || null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sbcounty.gov/assessor/",
+        imapLabel: idStr
+          ? `San Bernardino parcel ${idStr}`
+          : "San Bernardino County Assessor",
+        method:
+          "Envelope/point on Parcels_for_San_Bernardino_County FeatureServer/0 (LandValue + ImprovementValue). Public extract has no situs address; owner names are redacted.",
+        disclaimer:
+          "San Bernardino LandValue + ImprovementValue is Proposition 13 assessed value — not a listing price, appraisal, or insurance quote. Owner names are redacted on this public extract. Confirm with the San Bernardino County Assessor.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "San Bernardino County CA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63459,6 +63571,40 @@ async function lookupParcelTaxAdapters(input: {
       );
     }
     return lookupMarylandImap(input.lat, input.lng, input.address);
+  }
+
+  // San Bernardino (Fontana / Ontario / Rancho) after Orange/San Diego. Spatial lookup only.
+  const sanBernardinoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN BERNARDINO") ||
+      addr.includes("SAN BERNARDINO") ||
+      addr.includes("FONTANA") ||
+      addr.includes("ONTARIO") ||
+      addr.includes("RANCHO CUCAMONGA") ||
+      addr.includes("RIALTO") ||
+      addr.includes("COLTON") ||
+      addr.includes("REDLANDS") ||
+      addr.includes("HIGHLAND") ||
+      addr.includes("UPLAND") ||
+      addr.includes("CHINO") ||
+      addr.includes("VICTORVILLE") ||
+      addr.includes("HESPERIA") ||
+      addr.includes("APPLE VALLEY") ||
+      addr.includes("YUCAIPA") ||
+      /\b923[0-9]{2}\b/.test(addr) ||
+      /\b924[0-9]{2}\b/.test(addr) ||
+      /\b917[0-9]{2}\b/.test(addr) && (addr.includes("ONTARIO") || addr.includes("UPLAND") || addr.includes("CHINO") || addr.includes("MONTCLAIR")) ||
+      (input.lng >= -117.8 &&
+        input.lng <= -114.1 &&
+        input.lat >= 33.85 &&
+        input.lat <= 35.8 &&
+        !county.includes("RIVERSIDE") &&
+        !county.includes("ORANGE") &&
+        !county.includes("LOS ANGELES") &&
+        !addr.includes("RIVERSIDE") &&
+        !addr.includes("ANAHEIM")));
+  if (sanBernardinoCaHint) {
+    return lookupSanBernardinoCa(input.lat, input.lng, input.address);
   }
 
   // Orange County CA (Anaheim / Santa Ana / Irvine) before San Diego bbox overlap.

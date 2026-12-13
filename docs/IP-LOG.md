@@ -5524,3 +5524,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Henrico current assessed total; disclose last sale when present.
+
+## 2026-12-13 — San Bernardino County CA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSanBernardinoCa` LandValue + ImprovementValue spatial lookup; Fontana/Ontario routing before Orange |
+
+### Data-sourcing methods
+- San Bernardino Parcels_for_San_Bernardino_County FeatureServer/0 — envelope/point only; public extract has no situs address and owner names are redacted. LandValue + ImprovementValue as Prop 13 assessed.
+- Smoke: Fontana point 34.16400,-117.44007 → ParcelNumber 111841231, assessed **$808,599** (land $242,621 + improvement $565,978). Orange Anaheim and San Diego El Cajon protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing situs/owner.
