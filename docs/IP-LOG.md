@@ -5645,3 +5645,19 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Stafford TotVal1.
+
+## 2026-12-13 — Spotsylvania address query fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Spotsylvania PROPADDRESS LIKE uses `8400%CAROLINA%` because the county MapServer rejects a space wildcard and returns the neighbor parcel from the geocode point |
+
+### Data-sourcing methods
+- Same COMMOPSBaseMapping MapServer/5. Address query previously failed with HTTP 400 because the published schema has no GPIN field and the space wildcard was rejected, so `/api/report` for 8400 South Carolina Ct used the Census point and matched 10-A-57 ($106,000) instead of 10-A-59 ($452,400). Address query now uses `outFields=*` and `PROPADDRESS LIKE '8400%CAROLINA%'`.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Address match now wins over an offset geocode point.

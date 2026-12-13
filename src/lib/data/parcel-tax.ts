@@ -53003,7 +53003,7 @@ async function lookupWilliamsonTn(
 const SPOTSYLVANIA_VA_PARCELS_URL =
   "https://gis.spotsylvania.va.us/arcgis/rest/services/COMMOPSUtilities/COMMOPSBaseMapping/MapServer/5/query";
 const SPOTSYLVANIA_VA_OUT_FIELDS =
-  "MAP_Pin,GPIN,PROPADDRESS,PROPCITY,OwnerSearch,LANDASSESSMENT,BLDGASSESSMENT,SALEPRICE,TRANSFERDATE,YEARBUILT,SQFEET,LANDAREA,BOOKNUM,PAGE,LEGAL1,LEGAL2,SUBDIVISION_Name";
+  "MAP_Pin,PROPADDRESS,PROPCITY,OwnerSearch,LANDASSESSMENT,BLDGASSESSMENT,SALEPRICE,TRANSFERDATE,YEARBUILT,SQFEET,LANDAREA,BOOKNUM,PAGE,LEGAL1,LEGAL2,SUBDIVISION_Name";
 
 function spotsylvaniaMoney(v: unknown): number | null {
   if (v == null) return null;
@@ -53025,9 +53025,10 @@ async function querySpotsylvaniaVaByAddress(
   const url = new URL(SPOTSYLVANIA_VA_PARCELS_URL);
   url.searchParams.set(
     "where",
-    `UPPER(PROPADDRESS) LIKE '${parts.num} %${stem}%'`,
+    `PROPADDRESS LIKE '${parts.num}%${stem}%'`,
   );
-  url.searchParams.set("outFields", SPOTSYLVANIA_VA_OUT_FIELDS);
+  // This MapServer rejects unknown fields such as GPIN on attribute queries.
+  url.searchParams.set("outFields", "*");
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("f", "json");
