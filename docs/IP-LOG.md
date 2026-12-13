@@ -5849,3 +5849,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Isle of Wight TOT_VAL.
+
+## 2026-12-13 — Portsmouth VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPortsmouthVa` TOTAL_VAL + sale; Portsmouth routing before Norfolk |
+
+### Data-sourcing methods
+- Portsmouth ArcGIS Online Parcels_2026 FeatureServer/0 — SITE_ADDRE then envelope/point. TOTAL_VAL, land/building, owner, sale price/date, acres, building date, square feet, book/page. City hostserver ParcelsEPL still returned HTTP 500, so the public 2026 hub layer is the source.
+- Smoke: 4773 River Shore Rd → MPN 891-90, TOTAL_VAL **$721,290**, owner GARDNER ROBIE J. Norfolk and Suffolk protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Portsmouth TOTAL_VAL.
