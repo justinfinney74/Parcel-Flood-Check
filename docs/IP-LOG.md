@@ -4812,6 +4812,25 @@ No formula change.
 - Wyandotte values, Johnson AIMS token, Leawood/Merriam/Mission situs-only, Reno hostname, and Butler owner-only extracts remain blocked.
 - Additional District III counties with public assessed totals: Bon Homme/Charles Mix `TC_VALUE`, Douglas/Sanborn/Jerauld `VAL_TOTAL_VALUE_1`, plus sale book/page where the CAMA join publishes them. Hanson parcels still lack a public assessed-total field. Address match also accepts leading-space situs strings used on Charles Mix extracts.
 
+## 2026-12-13 — Plains/metro deepen LXIV: District III Day–Butte SD
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | District III adapters for Day/Butte/Tripp `TC_VALUE` and Gregory/Lyman/Potter/Stanley/Sully/Mellette `VAL_TOTAL_VALUE_1`; Hughes routing excludes Fort Pierre so Stanley keeps Fort Pierre |
+
+### Data-sourcing methods
+- District III public MapServers: Day/7, Butte `BUTTE_COUNTY_WEB_LAYERS2`/3, Gregory/5 (`PID`), Lyman/0, Potter/2, Stanley/2, Sully/2, Mellette/5, Tripp-Todd/6. Values, owner, legal, and sale/deed mapped where the CAMA join publishes them.
+- Butte city situs is often blank; Census point/envelope remains the fallback when `TC_SITE_ADDRESS` is empty.
+- Hughes `PIERRE` hint now excludes `FORT PIERRE` so Stanley County retains Fort Pierre lookups.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 ### Premium / scoring
 No formula change.
 

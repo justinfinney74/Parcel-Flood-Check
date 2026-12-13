@@ -50042,6 +50042,165 @@ const JERAULD_SD: FirstDistrictSdCounty = {
   valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
 };
 
+const DAY_SD: FirstDistrictSdCounty = {
+  county: "Day",
+  url: "https://gis.districtiii.org/server/rest/services/DAY_COUNTY_WEB_LAYERS/MapServer/7/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  idField: "PARCEL_ID",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,PROP_SALE_PRICE,PROP_SALE_DATE",
+  sourceLabel: "Day County SD District III parcels (TC_VALUE)",
+};
+
+const GREGORY_SD: FirstDistrictSdCounty = {
+  county: "Gregory",
+  url: "https://gis.districtiii.org/server/rest/services/GREGORY_COUNTY_WEB_LAYERS/MapServer/5/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Gregory County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const LYMAN_SD: FirstDistrictSdCounty = {
+  county: "Lyman",
+  url: "https://gis.districtiii.org/server/rest/services/LYMAN_COUNTY_WEB_LAYERS/MapServer/0/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "OBJECTID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "OBJECTID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Lyman County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const POTTER_SD: FirstDistrictSdCounty = {
+  county: "Potter",
+  url: "https://gis.districtiii.org/server/rest/services/POTTER_COUNTY_WEB_LAYERS/MapServer/2/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Potter County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const STANLEY_SD: FirstDistrictSdCounty = {
+  county: "Stanley",
+  url: "https://gis.districtiii.org/server/rest/services/STANLEY_COUNTY_WEB_LAYERS/MapServer/2/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Stanley County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const SULLY_SD: FirstDistrictSdCounty = {
+  county: "Sully",
+  url: "https://gis.districtiii.org/server/rest/services/SULLY_COUNTY_WEB_LAYERS/MapServer/2/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Sully County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const MELLETTE_SD: FirstDistrictSdCounty = {
+  county: "Mellette",
+  url: "https://gis.districtiii.org/server/rest/services/MELLETTE_COUNTY_WEB_LAYERS/MapServer/5/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "SALES_BOOK_1",
+  pageField: "SALES_PAGE_1",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,SALES_BOOK_1,SALES_PAGE_1",
+  sourceLabel: "Mellette County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0.0' AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const TRIPP_SD: FirstDistrictSdCounty = {
+  county: "Tripp",
+  url: "https://gis.districtiii.org/server/rest/services/TRIPP_TODD_WEB_LAYERS/MapServer/6/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  idField: "PARCEL",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1",
+  sourceLabel: "Tripp County SD District III parcels (TC_VALUE)",
+};
+
+const BUTTE_SD: FirstDistrictSdCounty = {
+  county: "Butte",
+  url: "https://gis.districtiii.org/server/rest/services/BUTTE_COUNTY_WEB_LAYERS2/MapServer/3/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  idField: "PARCEL",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "PARCEL,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1",
+  sourceLabel: "Butte County SD District III parcels (TC_VALUE)",
+};
+
 const HAMLIN_SD: FirstDistrictSdCounty = {
   county: "Hamlin",
   url: "https://www.1stdistrict.org/arcgis/rest/services/Hamlin/hamlinmapnetpro/MapServer/8/query",
@@ -58606,14 +58765,30 @@ async function lookupParcelTaxAdapters(input: {
         input.address,
       );
     }
+    const stanleySdHint =
+      county.includes("STANLEY") ||
+      addr.includes("FORT PIERRE") ||
+      /\b5753[2]\b/.test(addr) ||
+      (input.lng >= -100.45 &&
+        input.lng <= -100.36 &&
+        input.lat >= 44.34 &&
+        input.lat <= 44.37);
+    if (stanleySdHint) {
+      return lookupFirstDistrictSdCounty(
+        STANLEY_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
     const hughesSdHint =
       county.includes("HUGHES") ||
-      addr.includes("PIERRE") ||
+      (addr.includes("PIERRE") && !addr.includes("FORT PIERRE")) ||
       addr.includes("HARROLD") ||
       addr.includes("BLUNT") ||
       /\b5750[1]\b/.test(addr) ||
       /\b5753[6]\b/.test(addr) ||
-      (input.lng >= -100.5 &&
+      (input.lng >= -100.36 &&
         input.lng <= -100.2 &&
         input.lat >= 44.3 &&
         input.lat <= 44.45);
@@ -58759,6 +58934,147 @@ async function lookupParcelTaxAdapters(input: {
     if (jerauldSdHint) {
       return lookupFirstDistrictSdCounty(
         JERAULD_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const daySdHint =
+      county.includes("DAY") ||
+      addr.includes("WEBSTER") ||
+      addr.includes("WAUBAY") ||
+      addr.includes("BRISTOL") ||
+      /\b5727[4]\b/.test(addr) ||
+      (input.lng >= -97.7 &&
+        input.lng <= -97.3 &&
+        input.lat >= 45.25 &&
+        input.lat <= 45.45);
+    if (daySdHint) {
+      return lookupFirstDistrictSdCounty(
+        DAY_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const gregorySdHint =
+      county.includes("GREGORY") ||
+      (addr.includes("GREGORY") && addr.includes("SD")) ||
+      addr.includes("BURKE, SD") ||
+      /\b5753[3]\b/.test(addr) ||
+      (input.lng >= -99.2 &&
+        input.lng <= -98.9 &&
+        input.lat >= 43.15 &&
+        input.lat <= 43.3);
+    if (gregorySdHint) {
+      return lookupFirstDistrictSdCounty(
+        GREGORY_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const lymanSdHint =
+      county.includes("LYMAN") ||
+      addr.includes("PRESHO") ||
+      addr.includes("KENNEBEC") ||
+      addr.includes("RELIANCE") ||
+      addr.includes("VIVIAN") ||
+      /\b5756[8]\b/.test(addr) ||
+      /\b5754[4]\b/.test(addr) ||
+      /\b5756[9]\b/.test(addr) ||
+      (input.lng >= -99.9 &&
+        input.lng <= -99.4 &&
+        input.lat >= 43.85 &&
+        input.lat <= 44.05);
+    if (lymanSdHint) {
+      return lookupFirstDistrictSdCounty(
+        LYMAN_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const potterSdHint =
+      county.includes("POTTER") ||
+      addr.includes("GETTYSBURG") ||
+      addr.includes("HOVEN") ||
+      /\b5744[2]\b/.test(addr) ||
+      (input.lng >= -99.98 &&
+        input.lng <= -99.9 &&
+        input.lat >= 44.98 &&
+        input.lat <= 45.05);
+    if (potterSdHint) {
+      return lookupFirstDistrictSdCounty(
+        POTTER_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const sullySdHint =
+      county.includes("SULLY") ||
+      addr.includes("ONIDA") ||
+      addr.includes("AGAR") ||
+      /\b5756[4]\b/.test(addr) ||
+      (input.lng >= -100.1 &&
+        input.lng <= -100.0 &&
+        input.lat >= 44.68 &&
+        input.lat <= 44.75);
+    if (sullySdHint) {
+      return lookupFirstDistrictSdCounty(
+        SULLY_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const melletteSdHint =
+      county.includes("MELLETTE") ||
+      addr.includes("WHITE RIVER") ||
+      /\b5757[9]\b/.test(addr) ||
+      (input.lng >= -100.8 &&
+        input.lng <= -100.7 &&
+        input.lat >= 43.55 &&
+        input.lat <= 43.6);
+    if (melletteSdHint) {
+      return lookupFirstDistrictSdCounty(
+        MELLETTE_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const trippSdHint =
+      county.includes("TRIPP") ||
+      addr.includes("WINNER") ||
+      addr.includes("COLOME") ||
+      /\b5758[0]\b/.test(addr) ||
+      (input.lng >= -99.9 &&
+        input.lng <= -99.8 &&
+        input.lat >= 43.35 &&
+        input.lat <= 43.4);
+    if (trippSdHint) {
+      return lookupFirstDistrictSdCounty(
+        TRIPP_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const butteSdHint =
+      county.includes("BUTTE") ||
+      addr.includes("BELLE FOURCHE") ||
+      addr.includes("NISLAND") ||
+      addr.includes("NEWELL") ||
+      /\b5771[7]\b/.test(addr) ||
+      (input.lng >= -103.9 &&
+        input.lng <= -103.8 &&
+        input.lat >= 44.6 &&
+        input.lat <= 44.72);
+    if (butteSdHint) {
+      return lookupFirstDistrictSdCounty(
+        BUTTE_SD,
         input.lat,
         input.lng,
         input.address,
