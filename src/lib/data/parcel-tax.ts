@@ -51409,6 +51409,192 @@ async function lookupHamiltonTn(
   }
 }
 
+/** Story County IA parcels — FullTotalValue + AssessedTotalValue. */
+const STORY_IA_PARCELS_URL =
+  "https://apps.storycounty.com/arcgis/rest/services/parcels/FeatureServer/0/query";
+const STORY_IA_OUT_FIELDS =
+  "PARCELID,OwnerName,FullSitus,SitusCityName,SitusPostalCode,FullTotalValue,AssessedTotalValue,TaxableTotalValue,NetTaxes,TaxYear,Legal,DeededBook,DeededPage,DeededDate,DIGITAL_ACRES,PropertyClass";
+
+async function queryStoryIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(STORY_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FullSitus) LIKE '${parts.num} %${stem}%' AND AssessedTotalValue>0`,
+  );
+  url.searchParams.set("outFields", STORY_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStoryIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Story County IA parcels (FullTotalValue + AssessedTotalValue)";
+  try {
+    const attrs =
+      (await queryStoryIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STORY_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: STORY_IA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STORY_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const full = attrs ? num(readAttr(attrs, "FullTotalValue")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "AssessedTotalValue")) : null;
+    const marketRaw = full != null && full > 0 ? full : assessed;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Story County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FullSitus");
+    const city = readAttr(attrs, "SitusCityName");
+    const zip = readAttr(attrs, "SitusPostalCode");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).trim() : null,
+      zip != null ? `IA ${String(zip).trim().slice(0, 5)}` : "IA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(marketRaw);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const taxable = num(readAttr(attrs, "TaxableTotalValue"));
+    const taxNet = num(readAttr(attrs, "NetTaxes"));
+    const owner =
+      readAttr(attrs, "OwnerName") != null &&
+      String(readAttr(attrs, "OwnerName")).trim().length >= 2
+        ? String(readAttr(attrs, "OwnerName")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TaxYear"));
+    const acres = num(readAttr(attrs, "DIGITAL_ACRES"));
+    const cls = readAttr(attrs, "PropertyClass");
+    const deedMs = num(readAttr(attrs, "DeededDate"));
+    const deedDate =
+      deedMs != null && deedMs > Date.UTC(1950, 0, 1)
+        ? new Date(deedMs).toISOString().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "DeededBook");
+    const page = readAttr(attrs, "DeededPage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || deedDate || deedRef
+        ? [
+            {
+              id: "story-ia-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Story DeededDate / DeededBook-Page (sale $ not on extract)",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Story",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: taxNet != null && taxNet > 0 ? Math.round(taxNet) : null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxNet != null && taxNet > 0 ? Math.round(taxNet) : null,
+            note: "Story FullTotalValue headline; AssessedTotalValue and TaxableTotalValue disclosed. Educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: cls != null ? `Class ${String(cls).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.storycountyiowa.gov/149/Assessor",
+        imapLabel: idStr ? `Story County parcel ${idStr}` : "Story County Assessor",
+        method:
+          "FullSitus then envelope/point on Story parcels FeatureServer/0 (FullTotalValue + AssessedTotalValue + TaxableTotalValue).",
+        disclaimer:
+          "Story County assessed/full values and deed book/page are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Story County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "Legal") != null
+            ? String(readAttr(attrs, "Legal")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.deedRef != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Story County IA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63545,6 +63731,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("DES MOINES")));
   if (scottIaHint) {
     return lookupScottIa(input.lat, input.lng, input.address);
+  }
+
+  // Story / Ames before Polk IA default. Linn and Davenport already handled.
+  const storyIaHint =
+    input.regionCode === "IA" &&
+    (county.includes("STORY") ||
+      addr.includes("AMES") ||
+      addr.includes("NEVADA, IA") ||
+      addr.includes("NEVADA IA") ||
+      addr.includes("HUXLEY") ||
+      addr.includes("CAMBRIDGE, IA") ||
+      addr.includes("COLO") ||
+      /\b5001[0-4]\b/.test(addr) ||
+      /\b50201\b/.test(addr) ||
+      /\b50124\b/.test(addr) ||
+      (input.lng >= -93.85 &&
+        input.lng <= -93.25 &&
+        input.lat >= 41.85 &&
+        input.lat <= 42.2 &&
+        !county.includes("POLK") &&
+        !addr.includes("DES MOINES")));
+  if (storyIaHint) {
+    return lookupStoryIa(input.lat, input.lng, input.address);
   }
 
     return lookupPolkIa(input.lat, input.lng, input.address);
