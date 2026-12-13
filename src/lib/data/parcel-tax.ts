@@ -47334,6 +47334,316 @@ async function lookupSantaClaraCityCa(
   }
 }
 
+/** City of Eureka CA / Humboldt sphere — OpenGov parcels LAND+IMPR + owner. */
+const EUREKA_CA_PARCELS_URL =
+  "https://gis.eurekaca.gov/server/rest/services/OpenGov/OpenGov_Flag_MAT/MapServer/32/query";
+const EUREKA_CA_OUT_FIELDS =
+  "APN,APN_12,NAME,FULLADDR,SITHSNBR,SITSTNAME,SITCITY,SITZIP,LAND,IMPR,YEAR_BUILT,LEGAL,ACRES,USECODE,DESCRIPTIO";
+
+function eurekaCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPR")) ?? 0;
+  return land + impr;
+}
+
+async function lookupEurekaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Eureka CA OpenGov parcels (LAND+IMPR + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            EUREKA_CA_PARCELS_URL,
+            `SITHSNBR='${numStr}' AND UPPER(SITSTNAME) LIKE '%${stem}%'`,
+            EUREKA_CA_OUT_FIELDS,
+            eurekaCaScore,
+          )
+        : null;
+    if ((!attrs || eurekaCaScore(attrs) <= 0) && parts && stem) {
+      const fallback = await queryArcgisWhereBest(
+        EUREKA_CA_PARCELS_URL,
+        `UPPER(FULLADDR) LIKE '${numStr}%${stem}%'`,
+        EUREKA_CA_OUT_FIELDS,
+        eurekaCaScore,
+      );
+      if (fallback && eurekaCaScore(fallback) > eurekaCaScore(attrs ?? {})) {
+        attrs = fallback;
+      }
+    }
+    if (!attrs || eurekaCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        EUREKA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && eurekaCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Eureka CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_12") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPR"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [
+        readAttr(attrs, "FULLADDR"),
+        readAttr(attrs, "SITCITY"),
+        readAttr(attrs, "SITZIP"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "NAME");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw =
+      readAttr(attrs, "DESCRIPTIO") ?? readAttr(attrs, "USECODE");
+    const legalRaw = readAttr(attrs, "LEGAL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Humboldt",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Eureka assessed).`
+                : "Eureka LAND+IMPR — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://humboldtgov.org/1356/Assessor",
+        imapLabel: parcelId
+          ? `Eureka APN ${parcelId}`
+          : "Humboldt County Assessor (Eureka)",
+        method:
+          "SITHSNBR+SITSTNAME then FULLADDR / valued point on Eureka OpenGov/32 — LAND+IMPR (~17k LAND>0). County Parcels MapServer remains situs-only.",
+        disclaimer:
+          "Eureka LAND/IMPR are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Extract is Eureka city/sphere, not countywide Humboldt.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Eureka CA parcel request failed",
+    };
+  }
+}
+
+/** Inyo County CA — ParcelsPublic LandVal+ImproveVal+TotalVal. */
+const INYO_CA_PARCELS_URL =
+  "https://gis.inyo.gov/server/rest/services/ParcelsPublic/FeatureServer/0/query";
+const INYO_CA_OUT_FIELDS =
+  "APN,PIN,LandVal,ImproveVal,TotalVal,AssessYear,LegalDescr,ParcAdd1,ParcCity,ParcZIP,LotAcres,Acres_gis,PropClass,UseCode";
+
+function inyoCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TotalVal")) ?? 0;
+  const land = num(readAttr(attrs, "LandVal")) ?? 0;
+  const impr = num(readAttr(attrs, "ImproveVal")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function lookupInyoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Inyo County CA ParcelsPublic (LandVal+ImproveVal+TotalVal)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            INYO_CA_PARCELS_URL,
+            `UPPER(ParcAdd1) LIKE '${numStr}%${stem}%'`,
+            INYO_CA_OUT_FIELDS,
+            inyoCaScore,
+          )
+        : null;
+    if (!attrs || inyoCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        INYO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && inyoCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Inyo County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImproveVal"));
+    const tot = num(readAttr(attrs, "TotalVal"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [
+        readAttr(attrs, "ParcAdd1"),
+        readAttr(attrs, "ParcCity"),
+        readAttr(attrs, "ParcZIP"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const acres =
+      num(readAttr(attrs, "LotAcres")) ?? num(readAttr(attrs, "Acres_gis"));
+    const landUseRaw =
+      readAttr(attrs, "PropClass") ?? readAttr(attrs, "UseCode");
+    const legalRaw = readAttr(attrs, "LegalDescr");
+    const year = num(readAttr(attrs, "AssessYear"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Inyo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year,
+        history: [
+          {
+            year,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Inyo assessed).`
+                : "Inyo TotalVal — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.inyocounty.us/services/assessor",
+        imapLabel: parcelId
+          ? `Inyo APN ${parcelId}`
+          : "Inyo County Assessor",
+        method:
+          "ParcAdd1 then valued point on ParcelsPublic/FeatureServer/0 — LandVal+ImproveVal+TotalVal (~12k). Owner name not on extract.",
+        disclaimer:
+          "Inyo LandVal/ImproveVal/TotalVal are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Inyo County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -57550,6 +57860,37 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.32));
   if (sloCityCaHint) {
     return lookupSloCityCa(input.lat, input.lng, input.address);
+  }
+
+  // Eureka / Humboldt sphere — county parcels remain situs-only.
+  const eurekaCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("EUREKA") ||
+      /\b9550[1-3]\b/.test(addr) ||
+      (input.lng >= -124.22 &&
+        input.lng <= -124.12 &&
+        input.lat >= 40.74 &&
+        input.lat <= 40.84));
+  if (eurekaCaHint) {
+    return lookupEurekaCa(input.lat, input.lng, input.address);
+  }
+
+  const inyoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("INYO") ||
+      addr.includes("BISHOP") ||
+      addr.includes("LONE PINE") ||
+      addr.includes("INDEPENDENCE") ||
+      addr.includes("BIG PINE") ||
+      /\b9351[34]\b/.test(addr) ||
+      /\b9352[26]\b/.test(addr) ||
+      /\b9354[59]\b/.test(addr) ||
+      (input.lng >= -118.6 &&
+        input.lng <= -117.6 &&
+        input.lat >= 36.2 &&
+        input.lat <= 37.5));
+  if (inyoCaHint) {
+    return lookupInyoCa(input.lat, input.lng, input.address);
   }
 
   const contraCostaCaHint =

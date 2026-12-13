@@ -4449,3 +4449,25 @@ Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed R
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt assessed $; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved.
+
+## 2026-12-13 — Eureka Humboldt sphere + Inyo County assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupEurekaCa` Eureka OpenGov/32 LAND+IMPR + NAME/FULLADDR |
+| `src/lib/data/parcel-tax.ts` | `lookupInyoCa` ParcelsPublic LandVal+ImproveVal+TotalVal |
+| `src/lib/data/parcel-tax.ts` | Routing: Eureka city/sphere and Inyo before bay/county catch-alls |
+
+### Data-sourcing methods
+- **Eureka / Humboldt retry:** county `Parcels/MapServer/0` still situs-only. Alternate public city layer `gis.eurekaca.gov/.../OpenGov/OpenGov_Flag_MAT/MapServer/32` publishes LAND+IMPR+NAME+FULLADDR (~17,013 LAND>0 / 17,735 parcels). SITHSNBR+SITSTNAME then FULLADDR / valued point. Coverage is Eureka city/sphere, not Arcata or countywide Humboldt.
+- **Inyo:** `gis.inyo.gov/server/rest/services/ParcelsPublic/FeatureServer/0` LandVal+ImproveVal+TotalVal (~12,044 TotalVal>0) + ParcAdd1/ParcCity. Owner name not on extract.
+- Gap hunt: Ventura county queries still 500; Ventura AGOL Parcels_Quarterly is APN/lat/lon only. Amador ParcelData_Public situs/APN only. Colusa/Mariposa/Siskiyou/Trinity/Yuba/Sutter/Stanislaus public layers still lack assessed $. San Benito Open_Data_Parcels situs-only.
+
+### Samples
+- Eureka `531 Buhne St` → APN 009-032-001-000 LAND 11494 + IMPR 52743 / owner Pera Steven R Tr.
+- Inyo `751 Home St` Bishop → TotalVal 490342.
+- Marin Tiburon and Merced samples still route to prior adapters.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved.
