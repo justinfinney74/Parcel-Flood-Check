@@ -5696,3 +5696,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline James City CurTot. Independent Williamsburg City is not routed to this county layer.
+
+## 2026-12-13 — York County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupYorkVa` currTotalVal; Yorktown/Grafton/Tabb routing before James City |
+
+### Data-sourcing methods
+- York Landrecords_Service FeatureServer/7 — ADDRESS then envelope/point. currTotalVal, owner, consideration, year built, GIS acres. Current 2026 assessment fields are populated on the same layer.
+- Smoke: 100 Olivers Way → GPIN C21d-4902-2054, currTotalVal **$477,800**, owner MURO HENRY T & WENDY TENHAGEN-MURO. James City Lanexa and Virginia Beach protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline York currTotalVal. Newport News and Hampton are not routed to this county layer.
