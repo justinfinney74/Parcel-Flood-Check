@@ -4120,3 +4120,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave25: Lafayette·Sauk·Door·Pierce·Polk·Monroe WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Sauk before Columbia; Lafayette before Grant/Iowa; Door before Brown; Pierce/Polk before St. Croix; Monroe County before Wood. St. Croix no longer claims ZIP 54022 (River Falls). |
+
+### Data-sourcing methods
+- **Lafayette / Sauk / Door / Pierce / Polk / Monroe WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Monroe County routing uses Sparta/Tomah and excludes Green County Monroe (`53566`). Pierce is routed before St. Croix because River Falls shares the St. Croix bbox.
+- Smokes: Darlington Keep → $161k / $169k; Baraboo 3rd Ave → $208k / $307k; Sturgeon Bay Ithaca → $300k / $302k; River Falls Lewis → $205k / $214k; Amery Broadway → $255k / $313k; Sparta Blake → $188k / $188k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

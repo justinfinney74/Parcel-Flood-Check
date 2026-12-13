@@ -50531,6 +50531,104 @@ async function lookupIowaWi(
   });
 }
 
+/** ---- Wave25: Lafayette·Sauk·Door·Pierce·Polk·Monroe WI ---- */
+
+async function lookupLafayetteWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Lafayette",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Lafayette County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.lafayettecountywi.org/",
+    coname: "LAFAYETTE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupSaukWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Sauk",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Sauk County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.sauk.wi.us/",
+    coname: "SAUK",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupDoorWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Door",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Door County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.door.wi.gov/",
+    coname: "DOOR",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupPierceWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Pierce",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Pierce County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.pierce.wi.us/",
+    coname: "PIERCE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupPolkWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Polk",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Polk County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.polk.wi.us/",
+    coname: "POLK",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupMonroeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Monroe",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Monroe County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.monroe.wi.us/",
+    coname: "MONROE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57464,6 +57562,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupClarkWi(input.lat, input.lng, input.address);
   }
 
+  // Monroe County (Sparta / Tomah) before Wood/La Crosse — west-central WI.
+  const monroeWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("SPARTA") ||
+      addr.includes("TOMAH") ||
+      /\b54656\b/.test(addr) ||
+      /\b54660\b/.test(addr) ||
+      (input.lng >= -90.9 &&
+        input.lng <= -90.3 &&
+        input.lat >= 43.8 &&
+        input.lat <= 44.15 &&
+        !county.includes("LA CROSSE") &&
+        !county.includes("JUNEAU") &&
+        !/\b53566\b/.test(addr)));
+  if (monroeWiHint) {
+    return lookupMonroeWi(input.lat, input.lng, input.address);
+  }
+
   // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.
   const woodWiHint =
     input.regionCode === "WI" &&
@@ -57497,6 +57613,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.9));
   if (fondDuLacWiHint) {
     return lookupFondDuLacWi(input.lat, input.lng, input.address);
+  }
+
+  // Sauk (Baraboo / Reedsburg) before Columbia — south-central WI.
+  const saukWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("BARABOO") ||
+      addr.includes("REEDSBURG") ||
+      addr.includes("SAUK CITY") ||
+      addr.includes("PRAIRIE DU SAC") ||
+      /\b53913\b/.test(addr) ||
+      /\b53959\b/.test(addr) ||
+      /\b53578\b/.test(addr) ||
+      /\b53583\b/.test(addr) ||
+      (input.lng >= -90.15 &&
+        input.lng <= -89.7 &&
+        input.lat >= 43.3 &&
+        input.lat <= 43.65 &&
+        !county.includes("COLUMBIA") &&
+        !county.includes("DANE") &&
+        !county.includes("IOWA")));
+  if (saukWiHint) {
+    return lookupSaukWi(input.lat, input.lng, input.address);
   }
 
   // Columbia WI (Portage city / Wisconsin Dells / Columbus) before Dodge/Dane.
@@ -57591,6 +57729,24 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("ROCK")));
   if (walworthWiHint) {
     return lookupWalworthWi(input.lat, input.lng, input.address);
+  }
+
+  // Lafayette (Darlington / Shullsburg) before Grant/Iowa/Green — southwest WI.
+  const lafayetteWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("DARLINGTON") ||
+      addr.includes("SHULLSBURG") ||
+      /\b53530\b/.test(addr) ||
+      /\b53586\b/.test(addr) ||
+      (input.lng >= -90.4 &&
+        input.lng <= -89.95 &&
+        input.lat >= 42.5 &&
+        input.lat <= 42.8 &&
+        !county.includes("GRANT") &&
+        !county.includes("GREEN") &&
+        !county.includes("IOWA")));
+  if (lafayetteWiHint) {
+    return lookupLafayetteWi(input.lat, input.lng, input.address);
   }
 
   // Grant (Platteville / Lancaster) before Iowa/Green — southwest WI.
@@ -57697,6 +57853,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.25));
   if (daneWiHint) {
     return lookupDaneWi(input.lat, input.lng, input.address);
+  }
+
+  // Door (Sturgeon Bay) before Brown — Door Peninsula.
+  const doorWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("STURGEON BAY") ||
+      addr.includes("SISTER BAY") ||
+      addr.includes("FISH CREEK") ||
+      /\b54235\b/.test(addr) ||
+      /\b54234\b/.test(addr) ||
+      /\b54202\b/.test(addr) ||
+      (input.lng >= -87.55 &&
+        input.lng <= -86.8 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.4 &&
+        !county.includes("BROWN") &&
+        !county.includes("KEWAUNEE")));
+  if (doorWiHint) {
+    return lookupDoorWi(input.lat, input.lng, input.address);
   }
 
   // Brown (Green Bay / De Pere) before Fond/Wood — Fox/Bay.
@@ -57814,6 +57989,45 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSheboyganWi(input.lat, input.lng, input.address);
   }
 
+  // Pierce (River Falls) before St. Croix — 54022 is River Falls, not Hudson.
+  const pierceWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("RIVER FALLS") ||
+      addr.includes("PRESCOTT") ||
+      addr.includes("ELLSWORTH") ||
+      /\b54022\b/.test(addr) ||
+      /\b54021\b/.test(addr) ||
+      /\b54011\b/.test(addr) ||
+      (input.lng >= -92.75 &&
+        input.lng <= -92.2 &&
+        input.lat >= 44.6 &&
+        input.lat <= 44.85 &&
+        !county.includes("ST. CROIX") &&
+        !county.includes("ST CROIX")));
+  if (pierceWiHint) {
+    return lookupPierceWi(input.lat, input.lng, input.address);
+  }
+
+  // Polk (Amery / St. Croix Falls) before St. Croix/Barron — northwest WI.
+  const polkWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("AMERY") ||
+      addr.includes("ST CROIX FALLS") ||
+      addr.includes("ST. CROIX FALLS") ||
+      addr.includes("OSCEOLA") ||
+      /\b54001\b/.test(addr) ||
+      /\b54024\b/.test(addr) ||
+      /\b54020\b/.test(addr) ||
+      (input.lng >= -92.8 &&
+        input.lng <= -92.2 &&
+        input.lat >= 45.25 &&
+        input.lat <= 45.55 &&
+        !county.includes("BARRON") &&
+        !county.includes("BURNETT")));
+  if (polkWiHint) {
+    return lookupPolkWi(input.lat, input.lng, input.address);
+  }
+
   // St. Croix (Hudson / New Richmond) before Eau Claire — far-west Twin Cities spillover.
   const stCroixWiHint =
     input.regionCode === "WI" &&
@@ -57825,14 +58039,14 @@ async function lookupParcelTaxAdapters(input: {
       (addr.includes("SOMERSET") && (/\b54025\b/.test(addr) || county.includes("CROIX"))) ||
       /\b54016\b/.test(addr) ||
       /\b54017\b/.test(addr) ||
-      /\b54022\b/.test(addr) ||
       /\b54082\b/.test(addr) ||
       (input.lng >= -92.85 &&
         input.lng <= -92.15 &&
-        input.lat >= 44.8 &&
+        input.lat >= 44.9 &&
         input.lat <= 45.2 &&
         !county.includes("PIERCE") &&
-        !county.includes("POLK")));
+        !county.includes("POLK") &&
+        !addr.includes("RIVER FALLS")));
   if (stCroixWiHint) {
     return lookupStCroixWi(input.lat, input.lng, input.address);
   }
