@@ -5106,3 +5106,25 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LXXIX: Wyandotte County KS 2018 appraised and assessed totals
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wyandotte `Parcels_2018` adapter (`AppraisedTotal`, `AssessedTotal`, `OWNER_NAME`, split situs) routed before the Johnson bbox |
+
+### Data-sourcing methods
+- Unified Government AGOL `Parcels_2018` FeatureServer layer 0 publishes 64,304 Wyandotte parcels with `OWNER_NAME`, split situs (`NUMB`/`DIR`/`ST_NAME`/`SUFX`), `AppraisedLand`, `AppraisedImprv`, `AppraisedTotal`, `AssessedTotal`, `ACRE`, and `Year` 2018. About 63,301 rows have `AppraisedTotal>0`.
+- Current `gisweb.wycokck.org` GISPUB and UGMAPS parcel layers still publish owner and situs without appraised or assessed totals. The report therefore uses the 2018 public roll, sets valuation year 2018, maps `AppraisedTotal` as the educational total, and maps `AssessedTotal` as taxable when it is greater than zero.
+- Address lookup matches `NUMB` plus street stem, and keeps a direction token when the input address has one. Envelope/point fallback uses `AppraisedTotal>0`.
+- Routing covers Wyandotte County, Kansas City KS, Bonner Springs, Edwardsville, ZIPs 66101-66119 and 66012, and the Wyandotte bbox before Johnson. Johnson protect `100 E Santa Fe St, Olathe, KS` remains Johnson 10262400 CITY OF OLATHE.
+- Smoke: `440 Stanley Rd, Kansas City, KS` appraised 44300 assessed 11076 KOSTELAC; `634 Sandusky Ave, Kansas City, KS` appraised 48000 assessed 5520 LAND TRUST. Harper and Omaha protect lookups stayed on the prior parcels.
+- Rechecked this pass: Butler `Parcels_Data_BldgLL_Condos_v2` still has owner/situs and no assessed total. Merriam stripped parcels are geometry and situs only. First District Moody parcels still have no assessed total. Aurora District III parcels publish owner, situs, and sale amount without an assessed total.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+- Wyandotte reports disclose that the public values are the 2018 roll.

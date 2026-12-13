@@ -51550,6 +51550,203 @@ async function lookupHarperKs(
   }
 }
 
+const WYANDOTTE_KS_PARCELS_URL =
+  "https://services1.arcgis.com/Qo2HHQp8vgPs2wg3/arcgis/rest/services/Parcels_2018/FeatureServer/0/query";
+const WYANDOTTE_KS_OUT_FIELDS =
+  "PARCEL,OWNER_NAME,NUMB,DIR,ST_NAME,SUFX,CITY,ZIP,AppraisedLand,AppraisedImprv,AppraisedTotal,AssessedTotal,ACRE,LAND_USE,Year,STATE_ID";
+
+function wyandotteSitus(attrs: Record<string, unknown>): string | null {
+  const parts = ["NUMB", "DIR", "ST_NAME", "SUFX"]
+    .map((field) => {
+      const raw = readAttr(attrs, field);
+      return raw == null ? "" : String(raw).replace(/\s+/g, " ").trim();
+    })
+    .filter(Boolean);
+  if (!parts.length) return null;
+  const city = readAttr(attrs, "CITY");
+  const zip = readAttr(attrs, "ZIP");
+  const tail = [city, "KS", zip]
+    .map((v) => (v == null ? "" : String(v).trim()))
+    .filter(Boolean)
+    .join(" ");
+  return `${parts.join(" ")}${tail ? `, ${tail}` : ""}`;
+}
+
+async function queryWyandotteKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const dir = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const dirClause = dir ? ` AND UPPER(DIR)='${dir}'` : "";
+  const url = new URL(WYANDOTTE_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `AppraisedTotal>0 AND NUMB='${parts.num}' AND UPPER(ST_NAME) LIKE '${stem}%'${dirClause}`,
+  );
+  url.searchParams.set("outFields", WYANDOTTE_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWyandotteKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Wyandotte County KS Parcels_2018 (AppraisedTotal + AssessedTotal)";
+  try {
+    const attrs =
+      (await queryWyandotteKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WYANDOTTE_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WYANDOTTE_KS_OUT_FIELDS,
+          where: "AppraisedTotal>0",
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WYANDOTTE_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Wyandotte County KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "AppraisedTotal"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const assessed = num(readAttr(attrs, "AssessedTotal"));
+    const taxableUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const land = num(readAttr(attrs, "AppraisedLand"));
+    const bldg = num(readAttr(attrs, "AppraisedImprv"));
+    const pin = readAttr(attrs, "PARCEL");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "ACRE"));
+    const landUseRaw = readAttr(attrs, "LAND_USE");
+    const yearRaw = num(readAttr(attrs, "Year"));
+    const valuationYear =
+      yearRaw != null && yearRaw > 1990 ? Math.round(yearRaw) : 2018;
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? "Wyandotte public parcel values on this extract are the 2018 roll. Current GISPUB parcels publish owner and situs only."
+        : "Wyandotte County KS parcel matched; AppraisedTotal unavailable.",
+      data: marketUsd
+        ? {
+            county: "Wyandotte",
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress: wyandotteSitus(attrs),
+            assessedUsd: marketUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear,
+            history: [
+              {
+                year: valuationYear,
+                assessedUsd: marketUsd,
+                taxableUsd,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Wyandotte 2018 AppraisedTotal).`
+                    : "Wyandotte County KS 2018 AppraisedTotal — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl:
+              "https://services1.arcgis.com/Qo2HHQp8vgPs2wg3/arcgis/rest/services/Parcels_2018/FeatureServer/0",
+            imapLabel: idStr ? `Wyandotte KS ${idStr}` : "Wyandotte County KS GIS",
+            method:
+              "NUMB+ST_NAME then envelope/point on Unified Government Parcels_2018 (AppraisedTotal + AssessedTotal + OWNER_NAME).",
+            disclaimer:
+              "Wyandotte County KS 2018 appraised and assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Wyandotte County Appraiser.",
+            ownerName: owner,
+            legalDescription: null,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "wyandotte-ks-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Wyandotte OWNER_NAME",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Wyandotte County KS parcel request failed",
+    };
+  }
+}
+
 const MIAMI_KS: KsValueCounty = {
   county: "Miami",
   url: "https://services5.arcgis.com/1LNf6OXwtRXKrgaG/arcgis/rest/services/Housing_Analysis/FeatureServer/3/query",
@@ -57886,6 +58083,21 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.745);
     if (miamiKsHint) {
       return lookupKsValueCounty(MIAMI_KS, input.lat, input.lng, input.address);
+    }
+    const wyandotteKsHint =
+      county.includes("WYANDOTTE") ||
+      addr.includes("BONNER SPRINGS") ||
+      addr.includes("EDWARDSVILLE") ||
+      (addr.includes("KANSAS CITY") && addr.includes("KS")) ||
+      /\b6610[1-9]\b/.test(addr) ||
+      /\b6611[0-9]\b/.test(addr) ||
+      /\b66012\b/.test(addr) ||
+      (input.lng >= -94.92 &&
+        input.lng <= -94.59 &&
+        input.lat >= 39.02 &&
+        input.lat <= 39.21);
+    if (wyandotteKsHint) {
+      return lookupWyandotteKs(input.lat, input.lng, input.address);
     }
     const johnsonKsHint =
       county.includes("JOHNSON") ||
