@@ -131,6 +131,39 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     if (gal && inEnabledMarket(gal.lat, gal.lng, gal.state)) return gal;
   }
 
+  // Douglas County NE: Census often misses west-Omaha situs such as West Dodge Rd.
+  if (
+    /\bNE\b|\bNEBRASKA\b/i.test(withState) &&
+    /\b(OMAHA|DOUGLAS|BENNINGTON|WATERLOO|VALLEY|BOYS TOWN)\b/i.test(withState)
+  ) {
+    const doug = await geocodeDouglasNeParcel(withState);
+    if (doug && inEnabledMarket(doug.lat, doug.lng, doug.state)) return doug;
+  }
+
+  // Todd / Tripp SD rural grid situs often miss Census. Fall back to the
+  // public District III parcel polygon when the address names those counties
+  // or their towns.
+  if (
+    /\bSD\b|\bSOUTH DAKOTA\b/i.test(withState) &&
+    /\b(TODD|TRIPP|MISSION|WINNER|SAINT FRANCIS|ST\.? FRANCIS|ROSEBUD|PARMELEE|COLOME)\b/i.test(
+      withState,
+    )
+  ) {
+    const rural = await geocodeTrippToddSdParcel(withState);
+    if (rural && inEnabledMarket(rural.lat, rural.lng, rural.state)) return rural;
+  }
+
+  // Haakon SD town situs often miss Census. Fall back to the public parcel polygon.
+  if (
+    /\bSD\b|\bSOUTH DAKOTA\b/i.test(withState) &&
+    /\b(HAAKON|PHILIP|MIDLAND)\b/i.test(withState)
+  ) {
+    const haakon = await geocodeHaakonSdParcel(withState);
+    if (haakon && inEnabledMarket(haakon.lat, haakon.lng, haakon.state)) {
+      return haakon;
+    }
+  }
+
   // US territories: Census often has no address coverage; house#-gated Nominatim also
   // misses place-only queries. Allow place/locality fallback for AS/MP/GU/VI/PR.
   if (["AS", "MP", "GU", "VI", "PR"].includes(state.code)) {
@@ -272,6 +305,208 @@ async function geocodeGalvestonParcel(address: string): Promise<GeocodeResult | 
       zip: null,
       city: "Galveston",
       state: "TX",
+      provider: "census",
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Douglas County NE CCSM PLL parcel centroid when Census/Nominatim miss Omaha situs. */
+async function geocodeDouglasNeParcel(address: string): Promise<GeocodeResult | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  const m = street?.match(/^(\d+)\s+(\S+)/);
+  if (!m) return null;
+  const stem = m[2].replace(/'/g, "''");
+  const variants = [
+    `UPPER(PROPERTY_A) LIKE '${m[1]} %${stem}%'`,
+    `UPPER(PROPERTY_A) LIKE '${m[1]} %${stem.replace(/AVE$/, "AV")}%'`,
+  ];
+  try {
+    for (const where of variants) {
+      const url = new URL(
+        "https://dcgis.org/server/rest/services/vector/Cityworks_Parcels_CCSM/MapServer/3/query",
+      );
+      url.searchParams.set("where", `${where} AND TOTAL_VALU>0`);
+      url.searchParams.set("outFields", "PROPERTY_A,PROP_CITY,PROP_ZIP");
+      url.searchParams.set("returnGeometry", "true");
+      url.searchParams.set("outSR", "4326");
+      url.searchParams.set("resultRecordCount", "1");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{
+          attributes?: { PROPERTY_A?: string; PROP_CITY?: string; PROP_ZIP?: string };
+          geometry?: { rings?: number[][][]; x?: number; y?: number };
+        }>;
+      };
+      const feat = json.features?.[0];
+      if (!feat?.geometry) continue;
+      let lng: number | null = null;
+      let lat: number | null = null;
+      if (typeof feat.geometry.x === "number" && typeof feat.geometry.y === "number") {
+        lng = feat.geometry.x;
+        lat = feat.geometry.y;
+      } else if (feat.geometry.rings?.[0]?.length) {
+        const ring = feat.geometry.rings[0];
+        let sx = 0;
+        let sy = 0;
+        for (const pt of ring) {
+          sx += pt[0];
+          sy += pt[1];
+        }
+        lng = sx / ring.length;
+        lat = sy / ring.length;
+      }
+      if (lng == null || lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        continue;
+      }
+      return {
+        address: feat.attributes?.PROPERTY_A?.trim() || address,
+        lat,
+        lng,
+        zip: feat.attributes?.PROP_ZIP?.trim() || null,
+        city: feat.attributes?.PROP_CITY?.trim() || "Omaha",
+        state: "NE",
+        provider: "census",
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function geocodeHaakonSdParcel(
+  address: string,
+): Promise<GeocodeResult | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  const m = street?.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const stem = m[2]
+    .replace(/\b(AVENUE|AVE|STREET|ST|ROAD|RD|DRIVE|DR)\b/g, "")
+    .trim()
+    .split(" ")[0]
+    ?.replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(
+    "https://gis.districtiii.org/server/rest/services/HAAKON_COUNTY_WEB_LAYERS/MapServer/15/query",
+  );
+  url.searchParams.set(
+    "where",
+    `SUB_TOTAL_VALUE>0 AND UPPER(SITE_ADDRESS) LIKE '${m[1]} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "SITE_ADDRESS,CITY");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes?: { SITE_ADDRESS?: string; CITY?: string };
+        geometry?: { rings?: number[][][] };
+      }>;
+    };
+    const feat = json.features?.[0];
+    const ring = feat?.geometry?.rings?.[0];
+    if (!ring?.length) return null;
+    let sx = 0;
+    let sy = 0;
+    for (const pt of ring) {
+      sx += pt[0];
+      sy += pt[1];
+    }
+    const lng = sx / ring.length;
+    const lat = sy / ring.length;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      address: feat?.attributes?.SITE_ADDRESS?.trim() || address,
+      lat,
+      lng,
+      zip: null,
+      city: feat?.attributes?.CITY?.trim() || "Philip",
+      state: "SD",
+      provider: "census",
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function geocodeTrippToddSdParcel(
+  address: string,
+): Promise<GeocodeResult | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  const m = street?.match(/^(\d+)\s+(.+)$/);
+  if (!m) return null;
+  const stem = m[2]
+    .replace(/\b(AVENUE|AVE|STREET|ST|ROAD|RD|DRIVE|DR)\b/g, "")
+    .trim()
+    .split(" ")[0]
+    ?.replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const county = /\bTRIPP\b|\bWINNER\b|\bCOLOME\b/i.test(address)
+    ? "TRIPP COUNTY"
+    : "TODD COUNTY";
+  const url = new URL(
+    "https://gis.districtiii.org/server/rest/services/TRIPP_TODD_WEB_LAYERS/MapServer/6/query",
+  );
+  url.searchParams.set(
+    "where",
+    `TRIPP_TODD_COUNTY='${county}' AND TC_VALUE>0 AND UPPER(TC_SITE_ADDRESS) LIKE '${m[1]} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", "TC_SITE_ADDRESS,TRIPP_TODD_COUNTY");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes?: { TC_SITE_ADDRESS?: string };
+        geometry?: { rings?: number[][][] };
+      }>;
+    };
+    const feat = json.features?.[0];
+    const ring = feat?.geometry?.rings?.[0];
+    if (!ring?.length) return null;
+    let sx = 0;
+    let sy = 0;
+    for (const pt of ring) {
+      sx += pt[0];
+      sy += pt[1];
+    }
+    const lng = sx / ring.length;
+    const lat = sy / ring.length;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      address: feat?.attributes?.TC_SITE_ADDRESS?.trim() || address,
+      lat,
+      lng,
+      zip: null,
+      city: county === "TRIPP COUNTY" ? "Winner" : "Mission",
+      state: "SD",
       provider: "census",
     };
   } catch {
