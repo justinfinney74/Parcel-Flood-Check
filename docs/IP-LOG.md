@@ -4776,3 +4776,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — Price County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPriceWi` statewide WI parcels CONAME=PRICE; ESTFMKVALUE + CNTASSDVALUE; routing before Iron/Shawano |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='PRICE' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 844 9th Ave S, Park Falls WI 54552 → PARCELID 271112004000, ESTFMKVALUE $130,200, CNTASSDVALUE $81,800, owner DANIEL P,HERBST. Iron Hurley protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
