@@ -51789,6 +51789,201 @@ async function lookupGwinnettGa(
   }
 }
 
+/** Jefferson Parish LA Parcel Ownership — market from LANDMARKET + improvement market. */
+const JEFFERSON_LA_PARCELS_URL =
+  "https://jpgis.jeffparish.net/server/rest/services/PAO_MAP_2025/FeatureServer/72/query";
+const JEFFERSON_LA_OUT_FIELDS =
+  "PARCELNUMB,OWNERNAME,PARCELADDR,ASSESSED_V,LANDVALUE,IMPROVEMEN,LANDMARKET,IMPROVEM_2,SALESPRICE,HOMESTEADV,ADDRESSNUM,ADDRESSSTR,LEGAL_DESC,BOOK,PAGE,CITYSTATE,ZIP";
+
+function jeffersonLaMarket(attrs: Record<string, unknown>): number | null {
+  const landMkt = num(readAttr(attrs, "LANDMARKET"));
+  const imprMkt = num(readAttr(attrs, "IMPROVEM_2"));
+  if ((landMkt ?? 0) + (imprMkt ?? 0) > 0) {
+    return (landMkt ?? 0) + (imprMkt ?? 0);
+  }
+  const assessed = num(readAttr(attrs, "ASSESSED_V"));
+  if (assessed != null && assessed > 0) return assessed * 10;
+  return null;
+}
+
+async function queryJeffersonLaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JEFFERSON_LA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDRESSNUM='${parts.num.replace(/'/g, "''")}' AND UPPER(ADDRESSSTR) LIKE '${stem}%' AND ASSESSED_V>0`,
+  );
+  url.searchParams.set("outFields", JEFFERSON_LA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJeffersonLa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Jefferson Parish LA Parcel Ownership (LANDMARKET + improvement market)";
+  try {
+    const attrs =
+      (await queryJeffersonLaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JEFFERSON_LA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JEFFERSON_LA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JEFFERSON_LA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const marketRaw = attrs ? jeffersonLaMarket(attrs) : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Jefferson Parish LA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELNUMB");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PARCELADDR");
+    const cityst = readAttr(attrs, "CITYSTATE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      cityst != null ? String(cityst).replace(/\s+/g, " ").trim() : "LA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(marketRaw);
+    const assessed = num(readAttr(attrs, "ASSESSED_V"));
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : marketUsd;
+    const landMkt = num(readAttr(attrs, "LANDMARKET"));
+    const imprMkt = num(readAttr(attrs, "IMPROVEM_2"));
+    const owner =
+      readAttr(attrs, "OWNERNAME") != null &&
+      String(readAttr(attrs, "OWNERNAME")).trim().length >= 2
+        ? String(readAttr(attrs, "OWNERNAME")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SALESPRICE"));
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const deedRef =
+      book != null && Number(book) > 0
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || deedRef
+        ? [
+            {
+              id: "jefferson-la-sale",
+              dateLabel: null,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Jefferson OWNERNAME / SALESPRICE / BOOK-PAGE",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Jefferson",
+        regionCode: "LA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              landMkt != null || imprMkt != null
+                ? `Market land $${landMkt?.toLocaleString() ?? "—"} · improvement $${imprMkt?.toLocaleString() ?? "—"} (Jefferson LANDMARKET + IMPROVEM_2). ASSESSED_V is the assessed roll value.`
+                : "Jefferson Parish assessed/market values — educational; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: null,
+        deedBook: book != null && Number(book) > 0 ? String(book).trim() : null,
+        deedPage: page != null && String(page).trim() ? String(page).trim() : null,
+        imapUrl: "https://www.jpassessor.com/",
+        imapLabel: idStr
+          ? `Jefferson Parish parcel ${idStr}`
+          : "Jefferson Parish Assessor",
+        method:
+          "ADDRESSNUM+ADDRESSSTR then envelope/point on PAO_MAP_2025 FeatureServer/72 (LANDMARKET + IMPROVEM_2 market; ASSESSED_V assessed).",
+        disclaimer:
+          "Jefferson Parish market/assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Jefferson Parish Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "LEGAL_DESC") != null
+            ? String(readAttr(attrs, "LEGAL_DESC")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.deedRef != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Jefferson Parish LA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63348,6 +63543,36 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("CHESAPEAKE")));
   if (virginiaBeachVaHint) {
     return lookupVirginiaBeachVa(input.lat, input.lng, input.address);
+  }
+
+  // Jefferson Parish (Metairie / Kenner / Gretna) before Orleans bbox.
+  const jeffersonLaHint =
+    input.regionCode === "LA" &&
+    (county.includes("JEFFERSON") ||
+      addr.includes("METAIRIE") ||
+      addr.includes("KENNER") ||
+      addr.includes("GRETNA") ||
+      addr.includes("HARAHAN") ||
+      addr.includes("RIVER RIDGE") ||
+      addr.includes("MARRERO") ||
+      addr.includes("HARVEY") ||
+      addr.includes("WESTWEGO") ||
+      addr.includes("TERRYTOWN") ||
+      addr.includes("JEFFERSON, LA") ||
+      /\b7000[1-6]\b/.test(addr) ||
+      /\b7005[3-6]\b/.test(addr) ||
+      /\b7006[2-5]\b/.test(addr) ||
+      /\b70072\b/.test(addr) ||
+      /\b70094\b/.test(addr) ||
+      /\b70121\b/.test(addr) ||
+      (input.lng >= -90.3 &&
+        input.lng <= -90.05 &&
+        input.lat >= 29.75 &&
+        input.lat <= 30.08 &&
+        !county.includes("ORLEANS") &&
+        !addr.includes("NEW ORLEANS")));
+  if (jeffersonLaHint) {
+    return lookupJeffersonLa(input.lat, input.lng, input.address);
   }
 
   const orleansLaHint =
