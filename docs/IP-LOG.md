@@ -4870,6 +4870,24 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXVII: Harvey County KS FTV
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Harvey County KS `HV_Parcels_CRS2_view` adapter using `FTV`/`FLV`/`FBV`, owner, legal |
+
+### Data-sourcing methods
+- Harvey public FeatureServer previously looked situs/owner-only because value fields are named `FLV`/`FBV`/`FTV` rather than `FinalTotal`. Lookup queries `FTV>0` on `SitusAddre`, then envelope/point.
+- Clark and Moody First District parcel layers remain owner/situs/legal only on this pass.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 

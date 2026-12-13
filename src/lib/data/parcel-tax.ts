@@ -51280,6 +51280,23 @@ const GEARY_KS: KsValueCounty = {
   sourceLabel: "Geary County KS ownership parcels (FINALVALUE)",
 };
 
+const HARVEY_KS: KsValueCounty = {
+  county: "Harvey",
+  url: "https://services2.arcgis.com/NYSVwQ7Ci1T1U8La/arcgis/rest/services/HV_Parcels_CRS2_view/FeatureServer/0/query",
+  situsField: "SitusAddre",
+  valueField: "FTV",
+  valueWhere: "FTV>0",
+  ownerField: "PriOwnerNa",
+  legalField: "LegalDescr",
+  landField: "FLV",
+  improvField: "FBV",
+  idField: "PIDNO",
+  acresField: "TotalAcres",
+  outFields:
+    "PIDNO,PropertyNu,SitusAddre,PriOwnerNa,LegalDescr,FLV,FBV,FTV,PRIOR_FV,TotalAcres,ThisExtrac",
+  sourceLabel: "Harvey County KS CRS parcels (FTV)",
+};
+
 async function lookupLincolnSd(
   lat: number,
   lng: number,
@@ -57564,6 +57581,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 39.05);
     if (gearyKsHint) {
       return lookupKsValueCounty(GEARY_KS, input.lat, input.lng, input.address);
+    }
+    const harveyKsHint =
+      county.includes("HARVEY") ||
+      addr.includes("NEWTON") ||
+      addr.includes("NORTH NEWTON") ||
+      addr.includes("HESSTON") ||
+      addr.includes("HALSTEAD") ||
+      addr.includes("SEDGWICK, KS") ||
+      /\b67114\b/.test(addr) ||
+      /\b67117\b/.test(addr) ||
+      /\b67062\b/.test(addr) ||
+      /\b67035\b/.test(addr) ||
+      (input.lng >= -97.4 &&
+        input.lng <= -97.3 &&
+        input.lat >= 38.03 &&
+        input.lat <= 38.07);
+    if (harveyKsHint) {
+      return lookupKsValueCounty(HARVEY_KS, input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
