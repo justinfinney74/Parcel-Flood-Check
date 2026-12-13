@@ -54458,6 +54458,195 @@ async function lookupRobertsonTn(
 }
 
 
+/** Norfolk VA assessor SODA FY27 — current_total_value. */
+const NORFOLK_VA_SODA_URL = "https://data.norfolk.gov/resource/qva7-tzrf.json";
+const NORFOLK_VA_PARCELS_URL =
+  "https://gisshare.norfolk.gov/pubserver/rest/services/OpenData/Parcels/FeatureServer/1/query";
+
+function norfolkMoney(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(String(v).replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+async function queryNorfolkVaSoda(
+  where: string,
+): Promise<Record<string, unknown> | null> {
+  const url = new URL(NORFOLK_VA_SODA_URL);
+  url.searchParams.set("$where", where);
+  url.searchParams.set("$limit", "8");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<Record<string, unknown>>;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const valued = rows.find((r) => {
+      const total = norfolkMoney(r.current_total_value);
+      return total != null && total > 0;
+    });
+    return valued ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryNorfolkVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  return queryNorfolkVaSoda(
+    `property_street_number='${parts.num}' AND upper(property_street_name) like '%${stem}%'`,
+  );
+}
+
+async function lookupNorfolkVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Norfolk VA Property Assessment and Sales FY27 (current_total_value)";
+  try {
+    let attrs = await queryNorfolkVaByAddress(address);
+    if (!attrs) {
+      const parcel =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          NORFOLK_VA_PARCELS_URL,
+          lat,
+          lng,
+          { outFields: "GPIN,TAX_ACCT", resultRecordCount: 3, timeoutMs: 15000 },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          NORFOLK_VA_PARCELS_URL,
+          lat,
+          lng,
+        ));
+      const gpin = parcel ? readAttr(parcel, "GPIN") : null;
+      if (gpin != null && String(gpin).trim()) {
+        attrs = await queryNorfolkVaSoda(
+          `gpin='${String(gpin).replace(/'/g, "''")}'`,
+        );
+      }
+    }
+    const total = attrs ? norfolkMoney(attrs.current_total_value) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Norfolk VA assessment row matched this address/point.",
+      };
+    }
+    const gpin = attrs.gpin != null ? String(attrs.gpin).trim() : null;
+    const parcelId =
+      attrs.parcel_id != null ? String(attrs.parcel_id).trim() : gpin;
+    const numPart = attrs.property_street_number != null ? String(attrs.property_street_number).trim() : "";
+    const street = [attrs.property_street_direction, attrs.property_street_name, attrs.property_street_type, attrs.property_street_suffix]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const zip = attrs.property_zip != null ? String(attrs.property_zip).trim() : "";
+    const marketUsd = Math.round(total);
+    const owner =
+      attrs.owner != null && String(attrs.owner).trim().length >= 2
+        ? String(attrs.owner).replace(/\s+/g, " ").trim()
+        : null;
+    const salePrice = norfolkMoney(attrs.consideration);
+    const saleDate =
+      attrs.transfer_date != null && String(attrs.transfer_date).trim()
+        ? String(attrs.transfer_date).trim().slice(0, 10)
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "norfolk-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: attrs.grantor != null ? String(attrs.grantor).trim() : null,
+              grantee:
+                attrs.grantee != null ? String(attrs.grantee).trim() : owner,
+              deedRef:
+                attrs.document_number != null
+                  ? String(attrs.document_number).trim()
+                  : null,
+              source: "Norfolk transfer_date / consideration",
+            },
+          ]
+        : [];
+    const acres = norfolkMoney(attrs.acreage);
+    const yb = norfolkMoney(attrs.improvement_year_built);
+    const sqft = norfolkMoney(attrs.residential_finished_living_area);
+    const yearRaw = attrs.effective_year != null ? String(attrs.effective_year).slice(0, 4) : "";
+    const year = Number(yearRaw);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Norfolk",
+        regionCode: "VA",
+        parcelId,
+        situsAddress: [numPart, street, "NORFOLK, VA", zip].filter(Boolean).join(" ").replace(/\s+/g, " "),
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: Number.isFinite(year) && year > 1900 ? year : null,
+        history: [
+          {
+            year: Number.isFinite(year) && year > 1900 ? year : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Norfolk current_total_value — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          attrs.property_use != null ? String(attrs.property_use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.norfolk.gov/291/Real-Estate-Assessor",
+        imapLabel: parcelId ? `Norfolk parcel ${parcelId}` : "Norfolk Real Estate Assessor",
+        method:
+          "Address query on Norfolk FY27 assessment SODA, then parcel GPIN point join when the street query misses.",
+        disclaimer:
+          "Norfolk assessed values and transfers are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Norfolk Real Estate Assessor.",
+        ownerName: owner,
+        legalDescription:
+          attrs.legal_description != null
+            ? String(attrs.legal_description).trim()
+            : null,
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Norfolk VA assessment request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -66269,6 +66458,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("WILLIAMSBURG CITY")));
   if (jamesCityVaHint) {
     return lookupJamesCityVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Norfolk VA before Chesapeake / Virginia Beach. Independent city.
+  const norfolkVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("NORFOLK") ||
+      addr.includes("NORFOLK") ||
+      /\b2350[0-9]\b/.test(addr) ||
+      /\b2351[0-9]\b/.test(addr) ||
+      /\b2352[0-9]\b/.test(addr) ||
+      (input.lng >= -76.35 &&
+        input.lng <= -76.2 &&
+        input.lat >= 36.82 &&
+        input.lat <= 36.97 &&
+        !county.includes("PORTSMOUTH") &&
+        !county.includes("CHESAPEAKE") &&
+        !county.includes("VIRGINIA BEACH") &&
+        !addr.includes("PORTSMOUTH") &&
+        !addr.includes("CHESAPEAKE") &&
+        !addr.includes("VIRGINIA BEACH")));
+  if (norfolkVaHint) {
+    return lookupNorfolkVa(input.lat, input.lng, input.address);
   }
 
 
