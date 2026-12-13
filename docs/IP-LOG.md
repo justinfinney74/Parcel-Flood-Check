@@ -4174,3 +4174,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave28: Ashland·Buffalo·Burnett·Crawford·Iron·Marquette WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Ashland/Iron before Bayfield; Buffalo before Trempealeau; Burnett before Polk; Crawford before Grant; Marquette before Green Lake |
+
+### Data-sourcing methods
+- **Ashland / Buffalo / Burnett / Crawford / Iron / Marquette WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Remaining after this wave: Menominee, Pepin, Price, Richland, Rusk, Sawyer, Taylor, Vilas, Washburn.
+- Smokes: Ashland Maple → $133k / $236k; Mondovi Prairie → $166k / $203k; Grantsburg Nelson → $164k / $162k; Prairie du Chien Main → $223k / $249k; Hurley Division → $136k / $188k; Montello Water → $137k / $220k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
