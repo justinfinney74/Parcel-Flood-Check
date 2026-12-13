@@ -51330,6 +51330,226 @@ async function lookupKsValueCounty(
   }
 }
 
+const HARPER_KS_OPEN_URL =
+  "https://services9.arcgis.com/yGerJCngvNpaN2km/arcgis/rest/services/KScoHP_ParcelsOpenRecords/FeatureServer/0/query";
+const HARPER_KS_VALUE_URL =
+  "https://services1.arcgis.com/q2CglofYX6ACNEeu/arcgis/rest/services/HarperValue/FeatureServer/0/query";
+const HARPER_KS_OPEN_FIELDS =
+  "PID,PropertyNu,QuickRefID,PrimaryOwn,PartyNames,SitusAddre,LegalDescr,Acres,AdHocTaxYe,PropTypeDe";
+
+async function queryHarperKsValue(
+  pid: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pid.replace(/'/g, "''");
+  const url = new URL(HARPER_KS_VALUE_URL);
+  url.searchParams.set("where", `KSPID='039${safe}' AND FinalTotal>0`);
+  url.searchParams.set(
+    "outFields",
+    "KSPID,FinalTotal,FinalLand,FinalBuild,DATEPARCEL,LBCSDesc",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryHarperKsOpenByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HARPER_KS_OPEN_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SitusAddre) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", HARPER_KS_OPEN_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const house = new RegExp(`(?:^|\\b)${parts.num}\\b`);
+    for (const feat of json.features ?? []) {
+      const situs = String(readAttr(feat.attributes, "SitusAddre") ?? "");
+      if (!house.test(situs)) continue;
+      if (!situs.toUpperCase().includes(stem)) continue;
+      return feat.attributes;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHarperKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Harper County KS open-records parcels joined to KansasGIS HarperValue (FinalTotal)";
+  try {
+    const open =
+      (await queryHarperKsOpenByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HARPER_KS_OPEN_URL,
+        lat,
+        lng,
+        {
+          outFields: HARPER_KS_OPEN_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HARPER_KS_OPEN_URL,
+        lat,
+        lng,
+      ));
+    if (!open) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Harper County KS parcel matched this address/point.",
+      };
+    }
+    const pidRaw = readAttr(open, "PID");
+    const pid = pidRaw != null ? String(pidRaw).trim() : "";
+    const value = pid ? await queryHarperKsValue(pid) : null;
+    const market = value ? num(readAttr(value, "FinalTotal")) : null;
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const land = value ? num(readAttr(value, "FinalLand")) : null;
+    const bldg = value ? num(readAttr(value, "FinalBuild")) : null;
+    const site = readAttr(open, "SitusAddre");
+    const ownerRaw = readAttr(open, "PrimaryOwn") ?? readAttr(open, "PartyNames");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(open, "LegalDescr");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(open, "Acres"));
+    const landUseRaw = readAttr(open, "PropTypeDe") ?? readAttr(value ?? {}, "LBCSDesc");
+    const dateRaw = value ? num(readAttr(value, "DATEPARCEL")) : null;
+    const valuationYear =
+      dateRaw != null && dateRaw > 10_000_000_000
+        ? new Date(dateRaw).getUTCFullYear()
+        : null;
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? valuationYear
+          ? `HarperValue FinalTotal dated ${valuationYear}; owner/situs from the ${readAttr(open, "AdHocTaxYe") ?? "current"} open-records roll.`
+          : undefined
+        : "Harper County KS parcel matched; HarperValue FinalTotal unavailable.",
+      data: marketUsd
+        ? {
+            county: "Harper",
+            regionCode: "KS",
+            parcelId: pid || null,
+            situsAddress:
+              site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear,
+            history: [
+              {
+                year: valuationYear,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Harper FinalTotal).`
+                    : "Harper County KS FinalTotal — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl:
+              "https://services1.arcgis.com/q2CglofYX6ACNEeu/arcgis/rest/services/HarperValue/FeatureServer/0",
+            imapLabel: pid ? `Harper KS ${pid}` : "Harper County KS GIS",
+            method:
+              "SitusAddre then envelope/point on Harper open-records parcels; FinalTotal joined from KansasGIS HarperValue by KSPID 039+PID.",
+            disclaimer:
+              "Harper County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Harper County Appraiser.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "harper-ks-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Harper PrimaryOwn",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Harper County KS parcel request failed",
+    };
+  }
+}
+
 const MIAMI_KS: KsValueCounty = {
   county: "Miami",
   url: "https://services5.arcgis.com/1LNf6OXwtRXKrgaG/arcgis/rest/services/Housing_Analysis/FeatureServer/3/query",
@@ -58009,6 +58229,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.19);
     if (clarkKsHint) {
       return lookupKsValueCounty(CLARK_KS, input.lat, input.lng, input.address);
+    }
+    const harperKsHint =
+      county.includes("HARPER") ||
+      addr.includes("ANTHONY") ||
+      addr.includes("ATTICA") ||
+      addr.includes("HARPER, KS") ||
+      addr.includes("BLUFF CITY") ||
+      addr.includes("DANVILLE, KS") ||
+      /\b67003\b/.test(addr) ||
+      /\b67009\b/.test(addr) ||
+      /\b67058\b/.test(addr) ||
+      /\b67018\b/.test(addr) ||
+      (input.lng >= -98.36 &&
+        input.lng <= -97.79 &&
+        input.lat >= 36.99 &&
+        input.lat <= 37.4);
+    if (harperKsHint) {
+      return lookupHarperKs(input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }

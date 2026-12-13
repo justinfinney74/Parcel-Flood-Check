@@ -5085,3 +5085,24 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LXXVIII: Harper County KS FinalTotal join
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Harper County KS lookup that joins 2027 open-records owner/situs/legal to KansasGIS `HarperValue` `FinalTotal` by `KSPID = 039 + PID` |
+
+### Data-sourcing methods
+- KansasGIS AGOL `HarperValue` publishes `FinalTotal`, `FinalLand`, and `FinalBuild` for 7,133 Harper parcels. The value layer has no situs or owner. `DATEPARCEL` on the sampled valued rows is 2023-04-03, so the report sets valuation year 2023.
+- lkmap `KScoHP_ParcelsOpenRecords` publishes 7,257 Harper parcels with `PID`, `PrimaryOwn`, `SitusAddre`, `LegalDescr`, `Acres`, and `AdHocTaxYe` 2027, and no assessed total. Lookup matches situs, then joins `HarperValue` where `KSPID` equals `039` plus the open-records `PID`.
+- The similarly named `PublicParcelTest` Harper ownership layer has `FinalTotal` and sale fields in the schema, but the public query returns zero rows, so it is unused.
+- Routing covers Harper County, Anthony, Attica, Harper KS, Bluff City, Danville KS, ZIPs 67003/67009/67058/67018, and the Harper County extent before the Shawnee fallback.
+- Smoke: `801 E Main St, Anthony, KS` 29750 FOWLER, DAMIEN; `115 N Jennings Ave, Anthony, KS` 27500 HALL, MARY JULIANA. Brookings, Miami, and Omaha protect lookups stayed on the prior parcels.
+- Rechecked this pass: Logan and Cloud open-records layers still have no assessed total. Lyon County KS parcel boundaries remain PID/acres only. Nemaha `NM_Parcels` remains PID/tax unit only. Dickinson `DK_Parcels` is no longer published on the DASC forka folder.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
