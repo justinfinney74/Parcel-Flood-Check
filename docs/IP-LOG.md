@@ -4986,6 +4986,19 @@ No formula change.
 - Routing covers Sedan, Cedar Vale, Peru, Niotaze, and ZIPs 67361/67024 before the Elk hint. Moline stays on Elk because that city is in Elk County; some CQ situs strings still use Moline as a mailing city.
 - Rechecked remaining public extracts this pass: McPherson `Ownership_EV` still owner/situs/`BookPage` only; Cloud/Osage/Logan/Harper open-records layers have owner/situs/legal without values; Sumner `SU_Parcels` remains PID/CAMA; Emporia KS Civic Gov parcels have owner/situs only; Franklin KS Appraiser Parcel Search remains situs/legal; Lyon `Lyon_County_Parcels` remains PID only; Dewey SD parcels have owner/situs/legal without assessed totals.
 
+## 2026-12-13 — Plains/metro deepen LXXIV: Clark County KS FinalTotal
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | New Clark County KS `Parcels_3_3_25_` adapter (`FinalTotal` strings) and shared KS situs query that also matches zero-padded house numbers |
+
+### Data-sourcing methods
+- Clark County KS public AGOL org `SNKdKyZwMZ9biVZU` `Parcels_3_3_25_` publishes string `FinalTotal` / `FinalLandV` / `FinalBldgV`, `PrimaryOwn`, `SitusAddre`, `LegalDescr`, `TotalAcres`, and `Res_fyrblt`. Lookup uses `FinalTotal IS NOT NULL AND FinalTotal <> '0'` because the money fields are strings. About 3,799 valued parcels.
+- Ashland situs strings are zero-padded (`00204 E 4TH AVE`). The shared Kansas address query now also matches `houseNumber.padStart(5, "0")` so Census `204` still hits the padded situs.
+- Routing covers Ashland, Minneola, Englewood, ZIPs 67831/67865/67840, and the Clark County interior bbox before the Shawnee fallback. Comanche's bbox stays north of 37.20 so Ashland is not stolen.
+- Rechecked this pass: Deadwood / Lawrence SD `TaxParcels_20260805` and `LaCoData/TaxParcels20250707` still publish owner/situs/legal/acres and no assessed total. Kansas DASC EagleView `FINALTOTAL` remains limited to `CQ`/`EK`/`GY`.
+
 ### Premium / scoring
 No formula change.
 

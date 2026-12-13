@@ -51104,7 +51104,7 @@ async function queryKsValueCountyByAddress(
   const url = new URL(cfg.url);
   url.searchParams.set(
     "where",
-    `${cfg.valueWhere}${extra} AND UPPER(${cfg.situsField}) LIKE '${parts.num} %${stem}%'`,
+    `${cfg.valueWhere}${extra} AND (UPPER(${cfg.situsField}) LIKE '${parts.num} %${stem}%' OR UPPER(${cfg.situsField}) LIKE '${parts.num.padStart(5, "0")} %${stem}%')`,
   );
   url.searchParams.set("outFields", cfg.outFields);
   url.searchParams.set("returnGeometry", "false");
@@ -51268,6 +51268,24 @@ async function lookupKsValueCounty(
     };
   }
 }
+
+const CLARK_KS: KsValueCounty = {
+  county: "Clark",
+  url: "https://services9.arcgis.com/SNKdKyZwMZ9biVZU/arcgis/rest/services/Parcels_3_3_25_/FeatureServer/0/query",
+  situsField: "SitusAddre",
+  valueField: "FinalTotal",
+  valueWhere: "FinalTotal IS NOT NULL AND FinalTotal <> '0' AND FinalTotal <> ''",
+  ownerField: "PrimaryOwn",
+  legalField: "LegalDescr",
+  landField: "FinalLandV",
+  improvField: "FinalBldgV",
+  idField: "PID",
+  acresField: "TotalAcres",
+  yearBuiltField: "Res_fyrblt",
+  outFields:
+    "PID,QuickRefID,PrimaryOwn,PartyNames,SitusAddre,LegalDescr,FinalTotal,FinalLandV,FinalBldgV,TotalAcres,Res_fyrblt,Com_fyrblt,County",
+  sourceLabel: "Clark County KS Parcels_3_3_25 (FinalTotal)",
+};
 
 const CHAUTAUQUA_KS: KsValueCounty = {
   county: "Chautauqua",
@@ -57878,6 +57896,21 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.1);
     if (renoKsHint) {
       return lookupKsValueCounty(RENO_KS, input.lat, input.lng, input.address);
+    }
+    const clarkKsHint =
+      county.includes("CLARK") ||
+      addr.includes("ASHLAND") ||
+      addr.includes("MINNEOLA") ||
+      addr.includes("ENGLEWOOD, KS") ||
+      /\b67831\b/.test(addr) ||
+      /\b67865\b/.test(addr) ||
+      /\b67840\b/.test(addr) ||
+      (input.lng >= -100.12 &&
+        input.lng <= -99.54 &&
+        input.lat >= 36.99 &&
+        input.lat <= 37.19);
+    if (clarkKsHint) {
+      return lookupKsValueCounty(CLARK_KS, input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
