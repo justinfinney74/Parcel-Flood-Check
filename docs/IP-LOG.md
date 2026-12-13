@@ -5627,3 +5627,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Rutherford appraisal; disclose Tennessee assessed fraction.
+
+## 2026-12-13 — Stafford County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStaffordVa` TotVal1 + sale; Stafford routing before Spotsylvania |
+
+### Data-sourcing methods
+- Stafford WebApp_Parcels MapServer/0 — FULLADD then envelope/point. TotVal1 assessed total, owner, last sale date/amount, acres, living area.
+- Montgomery TN retry: county PublicParcels host returned Cloudflare 403. APSU MontViewer FeatureServer/2 still returns appraised values, but the extract last_update is 2017, so it was not shipped.
+- Smoke: 2 September Ln → PARCEL_ID_NSP 29D861, TotVal1 **$539,100**, owner FELDMAN ABIGAIL S. Spotsylvania and Hanover protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Stafford TotVal1.
