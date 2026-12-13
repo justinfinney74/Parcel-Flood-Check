@@ -50629,6 +50629,104 @@ async function lookupMonroeWi(
   });
 }
 
+/** ---- Wave26: Juneau·Vernon·Trempealeau·Shawano·Green Lake·Waushara WI ---- */
+
+async function lookupJuneauWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Juneau",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Juneau County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.juneau.wi.gov/",
+    coname: "JUNEAU",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupVernonWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Vernon",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Vernon County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.vernoncounty.org/",
+    coname: "VERNON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupTrempealeauWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Trempealeau",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Trempealeau County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.tremplocounty.com/",
+    coname: "TREMPEALEAU",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupShawanoWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Shawano",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Shawano County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.shawano.wi.us/",
+    coname: "SHAWANO",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupGreenLakeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Green Lake",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Green Lake County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.green-lake.wi.us/",
+    coname: "GREEN LAKE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupWausharaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Waushara",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Waushara County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.waushara.wi.us/",
+    coname: "WAUSHARA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57499,6 +57597,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarathonWi(input.lat, input.lng, input.address);
   }
 
+  // Waushara (Wautoma) before Waupaca/Portage — central WI.
+  const wausharaWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("WAUTOMA") ||
+      addr.includes("WILD ROSE") ||
+      addr.includes("PLAINFIELD") ||
+      /\b54982\b/.test(addr) ||
+      /\b54984\b/.test(addr) ||
+      /\b54966\b/.test(addr) ||
+      (input.lng >= -89.45 &&
+        input.lng <= -88.95 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.25 &&
+        !county.includes("WAUPACA") &&
+        !county.includes("PORTAGE") &&
+        !county.includes("MARQUETTE")));
+  if (wausharaWiHint) {
+    return lookupWausharaWi(input.lat, input.lng, input.address);
+  }
+
   // Waupaca / Clintonville before Portage — east-central WI.
   const waupacaWiHint =
     input.regionCode === "WI" &&
@@ -57562,6 +57680,46 @@ async function lookupParcelTaxAdapters(input: {
     return lookupClarkWi(input.lat, input.lng, input.address);
   }
 
+  // Juneau (Mauston) before Monroe/Sauk — central WI.
+  const juneauWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("MAUSTON") ||
+      addr.includes("NEW LISBON") ||
+      addr.includes("ELROY") ||
+      /\b53948\b/.test(addr) ||
+      /\b53950\b/.test(addr) ||
+      /\b53929\b/.test(addr) ||
+      (input.lng >= -90.3 &&
+        input.lng <= -89.85 &&
+        input.lat >= 43.7 &&
+        input.lat <= 44.05 &&
+        !county.includes("MONROE") &&
+        !county.includes("SAUK") &&
+        !county.includes("WOOD")));
+  if (juneauWiHint) {
+    return lookupJuneauWi(input.lat, input.lng, input.address);
+  }
+
+  // Vernon (Viroqua) before La Crosse/Monroe — southwest WI.
+  const vernonWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("VIROQUA") ||
+      addr.includes("WESTBY") ||
+      addr.includes("HILLSBORO") ||
+      /\b54665\b/.test(addr) ||
+      /\b54667\b/.test(addr) ||
+      /\b54634\b/.test(addr) ||
+      (input.lng >= -91.15 &&
+        input.lng <= -90.6 &&
+        input.lat >= 43.45 &&
+        input.lat <= 43.75 &&
+        !county.includes("LA CROSSE") &&
+        !county.includes("MONROE") &&
+        !county.includes("CRAWFORD")));
+  if (vernonWiHint) {
+    return lookupVernonWi(input.lat, input.lng, input.address);
+  }
+
   // Monroe County (Sparta / Tomah) before Wood/La Crosse — west-central WI.
   const monroeWiHint =
     input.regionCode === "WI" &&
@@ -57597,6 +57755,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.75));
   if (woodWiHint) {
     return lookupWoodWi(input.lat, input.lng, input.address);
+  }
+
+  // Green Lake (Green Lake / Princeton / Berlin) before Fond du Lac.
+  const greenLakeWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("GREEN LAKE") ||
+      addr.includes("PRINCETON") ||
+      (addr.includes("BERLIN") && (/\b54923\b/.test(addr) || county.includes("GREEN LAKE"))) ||
+      /\b54941\b/.test(addr) ||
+      /\b54968\b/.test(addr) ||
+      /\b54923\b/.test(addr) ||
+      (input.lng >= -89.15 &&
+        input.lng <= -88.85 &&
+        input.lat >= 43.75 &&
+        input.lat <= 43.95 &&
+        !county.includes("FOND DU LAC") &&
+        !county.includes("MARQUETTE") &&
+        !county.includes("WAUSHARA")));
+  if (greenLakeWiHint) {
+    return lookupGreenLakeWi(input.lat, input.lng, input.address);
   }
 
   // Fond du Lac before Wood/central WI — Fox Valley south.
@@ -57874,6 +58052,23 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDoorWi(input.lat, input.lng, input.address);
   }
 
+  // Shawano before Brown — north of Green Bay.
+  const shawanoWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("SHAWANO") ||
+      addr.includes("SHAWANO") ||
+      /\b54166\b/.test(addr) ||
+      (input.lng >= -88.85 &&
+        input.lng <= -88.4 &&
+        input.lat >= 44.7 &&
+        input.lat <= 44.95 &&
+        !county.includes("BROWN") &&
+        !county.includes("OCONTO") &&
+        !county.includes("WAUPACA")));
+  if (shawanoWiHint) {
+    return lookupShawanoWi(input.lat, input.lng, input.address);
+  }
+
   // Brown (Green Bay / De Pere) before Fond/Wood — Fox/Bay.
   const brownWiHint =
     input.regionCode === "WI" &&
@@ -58106,6 +58301,27 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("CHIPPEWA")));
   if (dunnWiHint) {
     return lookupDunnWi(input.lat, input.lng, input.address);
+  }
+
+  // Trempealeau (Arcadia / Whitehall) before Eau Claire/La Crosse.
+  const trempealeauWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("ARCADIA") ||
+      addr.includes("WHITEHALL") ||
+      addr.includes("TREMPEALEAU") ||
+      addr.includes("GALESVILLE") ||
+      /\b54612\b/.test(addr) ||
+      /\b54773\b/.test(addr) ||
+      /\b54630\b/.test(addr) ||
+      (input.lng >= -91.6 &&
+        input.lng <= -91.2 &&
+        input.lat >= 44.15 &&
+        input.lat <= 44.5 &&
+        !county.includes("EAU CLAIRE") &&
+        !county.includes("LA CROSSE") &&
+        !county.includes("BUFFALO")));
+  if (trempealeauWiHint) {
+    return lookupTrempealeauWi(input.lat, input.lng, input.address);
   }
 
   // Eau Claire / Altoona before Wood — west-central Chippewa Valley.
