@@ -53383,6 +53383,182 @@ async function lookupRutherfordTn(
 }
 
 
+/** Stafford County VA WebApp parcels — TotVal1 assessed total. */
+const STAFFORD_VA_PARCELS_URL =
+  "https://portal-gis.stafford.va.us/arcgis/rest/services/WebApp/WebApp_Parcels/MapServer/0/query";
+const STAFFORD_VA_OUT_FIELDS =
+  "PARCEL_ID_NSP,PRCLID,FULLADD,CITY,ZIP,Owner1,LandVal1,DwlgVal1,TotVal1,Sale1D,Sale1Amt,Acres,SqFt";
+
+async function queryStaffordVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(STAFFORD_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FULLADD) LIKE '${parts.num} %${stem}%' AND TotVal1>0`,
+  );
+  url.searchParams.set("outFields", STAFFORD_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStaffordVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Stafford County VA parcels (TotVal1)";
+  try {
+    const attrs =
+      (await queryStaffordVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STAFFORD_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: STAFFORD_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STAFFORD_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "TotVal1")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Stafford County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL_ID_NSP") ?? readAttr(attrs, "PRCLID");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "FULLADD");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "Owner1") != null &&
+      String(readAttr(attrs, "Owner1")).trim().length >= 2
+        ? String(readAttr(attrs, "Owner1")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const saleDateRaw = readAttr(attrs, "Sale1D");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const salePrice = num(readAttr(attrs, "Sale1Amt"));
+    const sales: ParcelTransferRow[] =
+      owner || saleDate || salePrice
+        ? [
+            {
+              id: "stafford-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Stafford Sale1D / Sale1Amt",
+            },
+          ]
+        : [];
+    const acresRaw = readAttr(attrs, "Acres");
+    const acres =
+      acresRaw != null && String(acresRaw).trim()
+        ? Number(String(acresRaw).replace(/,/g, ""))
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Stafford",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, VA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Stafford TotVal1 — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && Number.isFinite(acres) && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: (() => {
+          const sq = num(readAttr(attrs, "SqFt"));
+          return sq != null && sq > 0 ? Math.round(sq) : null;
+        })(),
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://staffordcountyva.gov/government/departments_p-z/commissioner_of_the_revenue/real_estate_assessment/index.php",
+        imapLabel: idStr
+          ? `Stafford County parcel ${idStr}`
+          : "Stafford Real Estate Assessment",
+        method:
+          "Address then envelope/point on WebApp_Parcels MapServer/0 (TotVal1 + Sale1D).",
+        disclaimer:
+          "Stafford County assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Stafford Commissioner of the Revenue.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Stafford County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64975,6 +65151,28 @@ async function lookupParcelTaxAdapters(input: {
 
   // Fairfax County VA before remaining VA skip. Alexandria already handled.
   // Henrico before Fairfax/Virginia Beach remaining VA routing.
+  // Stafford County VA before Spotsylvania / Hanover. Do not take Fredericksburg City.
+  const staffordVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("STAFFORD") ||
+      addr.includes("STAFFORD") ||
+      addr.includes("AQUIA") ||
+      (/\b22554\b/.test(addr) && !county.includes("FREDERICKSBURG")) ||
+      /\b22556\b/.test(addr) ||
+      (input.lng >= -77.6 &&
+        input.lng <= -77.25 &&
+        input.lat >= 38.3 &&
+        input.lat <= 38.55 &&
+        !county.includes("FREDERICKSBURG") &&
+        !county.includes("SPOTSYLVANIA") &&
+        !county.includes("PRINCE WILLIAM") &&
+        !addr.includes("FREDERICKSBURG") &&
+        !addr.includes("SPOTSYLVANIA")));
+  if (staffordVaHint) {
+    return lookupStaffordVa(input.lat, input.lng, input.address);
+  }
+
+
   // Spotsylvania County VA before Hanover / remaining VA. Skip independent Fredericksburg City.
   const spotsylvaniaVaHint =
     input.regionCode === "VA" &&
