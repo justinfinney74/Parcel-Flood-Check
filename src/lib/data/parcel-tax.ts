@@ -48690,6 +48690,183 @@ async function lookupSantaClaraCityCa(
   }
 }
 
+/** City of Thousand Oaks CA — Tyler parcel roll LandValue+ImprovementValue. */
+const THOUSAND_OAKS_CA_PARCELS_URL =
+  "https://gis.toaks.gov/server/rest/services/CDD/TylerCSSDisplayMap/MapServer/3/query";
+const THOUSAND_OAKS_CA_OUT_FIELDS =
+  "apn,apn10,Add_Num,NavilineSitusAddress,SitusAddressCounty,SitusZipCode,LandValue,ImprovementValue,yr_blt,sq_ft_i,ParcelAcreage,site_use,doc_dt,IN_OUT_CITY,zone";
+
+function thousandOaksCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovementValue")) ?? 0;
+  return land + impr;
+}
+
+function thousandOaksCaSitus(attrs: Record<string, unknown>): string {
+  const raw =
+    readAttr(attrs, "NavilineSitusAddress") ??
+    readAttr(attrs, "SitusAddressCounty");
+  return raw != null ? String(raw).replace(/\s+/g, " ").trim() : "";
+}
+
+function thousandOaksCaMatchesStreet(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situs = thousandOaksCaSitus(attrs).toUpperCase();
+  if (!situs) return false;
+  if (numStr && !situs.startsWith(`${numStr} `) && situs !== numStr) return false;
+  if (stem && !situs.includes(stem.toUpperCase())) return false;
+  return true;
+}
+
+async function lookupThousandOaksCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Thousand Oaks CA Tyler parcel roll (LandValue+ImprovementValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            THOUSAND_OAKS_CA_PARCELS_URL,
+            `IN_OUT_CITY='IN' AND Add_Num='${numStr}' AND (UPPER(NavilineSitusAddress) LIKE '%${stem}%' OR UPPER(SitusAddressCounty) LIKE '%${stem}%')`,
+            THOUSAND_OAKS_CA_OUT_FIELDS,
+            thousandOaksCaScore,
+          )
+        : null;
+    if (attrs && !thousandOaksCaMatchesStreet(attrs, numStr, stem)) {
+      attrs = null;
+    }
+    if (!attrs || thousandOaksCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        THOUSAND_OAKS_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      const pointInCity =
+        pointAttrs &&
+        String(readAttr(pointAttrs, "IN_OUT_CITY") ?? "")
+          .trim()
+          .toUpperCase() === "IN";
+      const pointMatches =
+        pointInCity &&
+        (!parts || thousandOaksCaMatchesStreet(pointAttrs, numStr, stem));
+      if (pointMatches && thousandOaksCaScore(pointAttrs) > 0) {
+        attrs = pointAttrs;
+      } else if (!attrs && pointMatches) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Thousand Oaks city parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "apn") ?? readAttr(attrs, "apn10");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situsStreet = thousandOaksCaSitus(attrs);
+    const zipRaw = readAttr(attrs, "SitusZipCode");
+    const situs =
+      [
+        situsStreet || null,
+        "Thousand Oaks",
+        zipRaw != null && String(zipRaw).trim()
+          ? String(zipRaw).trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "yr_blt"));
+    const sqft = num(readAttr(attrs, "sq_ft_i"));
+    const acres = num(readAttr(attrs, "ParcelAcreage"));
+    const landUseRaw = readAttr(attrs, "site_use") ?? readAttr(attrs, "zone");
+    const saleDate = sanJoseCaDate(readAttr(attrs, "doc_dt"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ventura",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Thousand Oaks assessed).`
+                : "Thousand Oaks LandValue+ImprovementValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.toaks.gov/",
+        imapLabel: parcelId
+          ? `Thousand Oaks APN ${parcelId}`
+          : "Thousand Oaks parcels",
+        method:
+          "Add_Num+street stem on Thousand Oaks TylerCSSDisplayMap/3; valued point fallback requires in-city situs match. String LandValue+ImprovementValue (~41.8k in-city valued). County SDs/Parcels queries still fail.",
+        disclaimer:
+          "Thousand Oaks LandValue/ImprovementValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Owner name is not on the city extract.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Thousand Oaks parcel request failed",
+    };
+  }
+}
+
 /** City of Eureka CA / Humboldt sphere — OpenGov parcels LAND+IMPR + owner. */
 const EUREKA_CA_PARCELS_URL =
   "https://gis.eurekaca.gov/server/rest/services/OpenGov/OpenGov_Flag_MAT/MapServer/32/query";
@@ -59631,6 +59808,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.05));
   if (riversideCaHint) {
     return lookupRiversideCa(input.lat, input.lng, input.address);
+  }
+
+  // Thousand Oaks before LA: 91320/91360/91361/91362 and the west-valley bbox sit inside the LA zip/bbox net.
+  const thousandOaksNeighbor =
+    addr.includes("WESTLAKE VILLAGE") ||
+    addr.includes("AGOURA") ||
+    addr.includes("SIMI VALLEY") ||
+    addr.includes("CAMARILLO") ||
+    addr.includes("MOORPARK") ||
+    addr.includes("OXNARD") ||
+    addr.includes("VENTURA") ||
+    addr.includes("SANTA BARBARA");
+  const thousandOaksNamed =
+    addr.includes("THOUSAND OAKS") || addr.includes("NEWBURY PARK");
+  const thousandOaksZip =
+    /\b91320\b/.test(addr) || /\b91360\b/.test(addr);
+  const thousandOaksBbox =
+    input.lng >= -119.01 &&
+    input.lng <= -118.77 &&
+    input.lat >= 34.12 &&
+    input.lat <= 34.26;
+  const thousandOaksCaHint =
+    input.regionCode === "CA" &&
+    !thousandOaksNeighbor &&
+    (thousandOaksNamed || thousandOaksZip || thousandOaksBbox);
+  if (thousandOaksCaHint) {
+    const thousandOaks = await lookupThousandOaksCa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (
+      thousandOaks.status === "ok" ||
+      thousandOaksNamed ||
+      thousandOaksZip
+    ) {
+      return thousandOaks;
+    }
   }
 
   const laCountyHint =

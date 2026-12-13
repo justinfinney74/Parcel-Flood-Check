@@ -4678,3 +4678,27 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville downtown assessed REST missing; Mendocino host unreachable from this VM; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — Thousand Oaks Tyler parcel roll assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupThousandOaksCa` public Tyler parcel roll LandValue+ImprovementValue |
+| `src/lib/data/parcel-tax.ts` | Routing before LA County: Thousand Oaks / Newbury Park, zips 91320/91360, and a Ventura bbox that falls through when the city layer misses |
+
+### Data-sourcing methods
+- Thousand Oaks public `gis.toaks.gov/.../CDD/TylerCSSDisplayMap/MapServer/3` publishes string LandValue+ImprovementValue plus Add_Num, NavilineSitusAddress, SitusAddressCounty, yr_blt, sq_ft_i, ParcelAcreage, site_use, and doc_dt. In-city rows: 42,900. In-city LandValue nonempty: 41,804. The layer also holds 8,470 OUT parcels, including Camarillo Springs; lookups keep `IN_OUT_CITY='IN'`.
+- Address query is `Add_Num` plus street stem on either situs field. Point fallback is accepted only when the in-city situs starts with the house number and contains the stem. `doc_dt` is YYYYMMDD. `dts` is not a sale price. Owner name is not on the extract.
+- Ventura County `SDs/Parcels` and `MyZoning` queries still fail from this VM (HTTP 500/400). Thousand Oaks is the city extract that unblocks one Ventura market. Routing runs before the LA County 913xx zip net. Westlake Village and unnamed 91362 points fall through to LA when the Thousand Oaks layer does not match.
+- Retry this pass: Camden `107 N Broad St` returns DOI PARVAL 377254; Alleghany `12 S Main St` returns 1789100; Merced `678 W 18th St` still returns 31719345. Knoxville, Sacramento, Fortuna, Ventura city, and downtown Watsonville still skip. Watsonville `TaxParcel_view_v2` is owner/situs only. Amador `RestrictedLandValue` covers 841 Williamson Act parcels, not the roll. Santa Clara city BaseMap values remain Santa Clara-scoped.
+
+### Samples
+- `140 E Thousand Oaks Blvd, Thousand Oaks, CA 91360` → APN 525001101 land 2380517 + improvements 3888697 = 6269214.
+- `618 Cayo Grande Ct, Newbury Park, CA 91320` → APN 235002110 sum 835616 / transfer date 2018-02-14.
+- `399 Westlake Vista Ln, Thousand Oaks, CA 91362` → APN 671034018 sum 654443.
+- `31200 Via Colinas, Westlake Village, CA 91362` stays on LA County APN 2054031028 / 4261666, including the unnamed `91362` form.
+- Camarillo `601 Carmen Dr` still skips. LA `200 N Spring St` still routes to LA County.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500 and Ventura/Oxnard/Camarillo/Simi still skipped; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville downtown assessed REST missing; Mendocino host unreachable from this VM; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
