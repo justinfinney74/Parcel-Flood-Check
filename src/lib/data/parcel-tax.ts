@@ -51691,7 +51691,6 @@ async function lookupGwinnettGa(
     const assessedUsd = Math.round(marketUsd * 0.4);
     const land = num(readAttr(attrs, "LANDVAL1"));
     const dwell = num(readAttr(attrs, "DWLGVAL1"));
-    const tax = num(readAttr(attrs, "TAXTOT1"));
     const owner1 = readAttr(attrs, "OWNER1");
     const owner2 = readAttr(attrs, "OWNER2");
     const owner =
