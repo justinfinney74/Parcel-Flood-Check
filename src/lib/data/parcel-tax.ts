@@ -50244,6 +50244,48 @@ const BUTTE_SD: FirstDistrictSdCounty = {
   sourceLabel: "Butte County SD District III parcels (TC_VALUE)",
 };
 
+const MADISON_SD: FirstDistrictSdCounty = {
+  county: "Lake",
+  url: "https://wfs.schneidercorp.com/arcgis/rest/services/CityofMadisonSD_REST/MapServer/0/query",
+  situsField: "Location",
+  valueField: "NaBldgValue",
+  ownerField: "Name",
+  saleDateField: "SalesYear",
+  acresField: "GrossAcres",
+  idField: "ParcelID",
+  legalField: "LegalDesc",
+  outFields:
+    "ParcelID,Location,LocCity,Name,LegalDesc,AgLandValue,AgBldgValue,NaLandValue,NaBldgValue,OtherBldgValue,SalesYear,GrossAcres",
+  sourceLabel: "City of Madison SD parcels (ag + non-ag land/building totals)",
+  valueWhere:
+    "NaLandValue>0 OR NaBldgValue>0 OR AgLandValue>0 OR AgBldgValue>0 OR OtherBldgValue>0",
+  combineValueFields: [
+    "AgLandValue",
+    "AgBldgValue",
+    "NaLandValue",
+    "NaBldgValue",
+    "OtherBldgValue",
+  ],
+};
+
+const MEADE_SD: FirstDistrictSdCounty = {
+  county: "Meade",
+  url: "https://wfs.schneidercorp.com/arcgis/rest/services/MeadeCountySD_WFS/MapServer/1/query",
+  situsField: "ADDRESS",
+  valueField: "AssdValue",
+  ownerField: "DEEDHOLD",
+  saleDateField: "DEL_DEED_DATE",
+  bookField: "DEL_DEED_BOOK",
+  pageField: "DEL_DEED_PAGE",
+  acresField: "GrossAcres",
+  idField: "PARCELID",
+  legalField: "LegalDesc",
+  outFields:
+    "PARCELID,ADDRESS,DEEDHOLD,LegalDesc,AssdValue,Final_Equal_Value,DEL_DEED_DATE,DEL_DEED_BOOK,DEL_DEED_PAGE,GrossAcres,Class1",
+  sourceLabel: "Meade County SD Schneider parcels (AssdValue)",
+  valueWhere: "AssdValue>0",
+};
+
 const HAAKON_SD: FirstDistrictSdCounty = {
   county: "Haakon",
   url: "https://gis.districtiii.org/server/rest/services/HAAKON_COUNTY_WEB_LAYERS/MapServer/15/query",
@@ -59622,6 +59664,41 @@ async function lookupParcelTaxAdapters(input: {
     if (butteSdHint) {
       return lookupFirstDistrictSdCounty(
         BUTTE_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const madisonSdHint =
+      addr.includes("MADISON") ||
+      /\b57042\b/.test(addr) ||
+      (input.lng >= -97.13 &&
+        input.lng <= -97.09 &&
+        input.lat >= 43.99 &&
+        input.lat <= 44.02);
+    if (madisonSdHint) {
+      return lookupFirstDistrictSdCounty(
+        MADISON_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const meadeSdHint =
+      county.includes("MEADE") ||
+      addr.includes("STURGIS") ||
+      addr.includes("FAITH, SD") ||
+      addr.includes("PIEDMONT") ||
+      addr.includes("SUMMERSET") ||
+      /\b57785\b/.test(addr) ||
+      /\b57741\b/.test(addr) ||
+      (input.lng >= -103.55 &&
+        input.lng <= -103.45 &&
+        input.lat >= 44.4 &&
+        input.lat <= 44.43);
+    if (meadeSdHint) {
+      return lookupFirstDistrictSdCounty(
+        MEADE_SD,
         input.lat,
         input.lng,
         input.address,

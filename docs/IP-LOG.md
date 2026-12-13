@@ -4905,6 +4905,27 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXIX: Meade County SD AssdValue
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Meade County SD Schneider WFS adapter using `AssdValue`, `DEEDHOLD`, situs, legal, and deed date/book/page |
+
+### Data-sourcing methods
+- Meade public `MeadeCountySD_WFS` Parcels 2025 layer publishes `AssdValue` plus owner, address, legal, and last deed date/book/page. Lookup queries `AssdValue>0` then envelope/point.
+- `Final_Equal_Value` is unpublished/zero on sampled rows, so current assessed total uses `AssdValue`.
+- Lawrence County public Deadwood parcels remain owner/situs/legal only.
+- City of Madison SD Schneider REST parcels publish separate ag/non-ag land and building values; lookup sums those public fields and maps `SalesYear` as last sale year.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
+
 
 
 
