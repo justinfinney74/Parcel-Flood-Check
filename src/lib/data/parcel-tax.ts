@@ -15664,6 +15664,11 @@ async function lookupSurryNc(
 /** NC OneMap / AGOL parcel extracts — PARVAL when county hosts are down. */
 const NC_ONEMAP_PARCELS_URL =
   "https://services.nconemap.gov/secure/rest/services/NC1Map_Parcels/MapServer/1/query";
+/** NC DOI statewide parcels — Camden/Alleghany PARVAL lives here while OneMap stays 0. */
+const NC_DOI_PARCELS_URL =
+  "https://arcgis.ncdoi.com/server/rest/services/NC_Parcels_Web/MapServer/0/query";
+const NC_DOI_OUT_FIELDS =
+  "parno,altparno,ownname,ownname2,parval,landval,improvval,siteadd,mailadd,legdecfull,gisacres,cntyname,structyear,scity,szip";
 const NC_ONEMAP_OUT_FIELDS =
   "parno,altparno,ownname,ownname2,parval,landval,improvval,siteadd,mailadd,saledate,saledatetx,legdecfull,gisacres,cntyname,parusedesc,structyear";
 /** Yancey AGOL publish (OneMap empty for this county). */
@@ -16120,6 +16125,34 @@ async function lookupCurrituckNc(
   return lookupNcOneMapCounty(lat, lng, address, {
     county: "Currituck",
     imapUrl: "https://www.currituckcountync.gov/",
+  });
+}
+
+async function lookupCamdenNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Camden",
+    imapUrl: "https://www.camdencountync.gov/",
+    queryUrl: NC_DOI_PARCELS_URL,
+    outFields: NC_DOI_OUT_FIELDS,
+    sourceLabel: "Camden County NC Parcels (NC DOI NC_Parcels_Web PARVAL)",
+  });
+}
+
+async function lookupAlleghanyNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNcOneMapCounty(lat, lng, address, {
+    county: "Alleghany",
+    imapUrl: "https://alleghanycounty-nc.gov/",
+    queryUrl: NC_DOI_PARCELS_URL,
+    outFields: NC_DOI_OUT_FIELDS,
+    sourceLabel: "Alleghany County NC Parcels (NC DOI NC_Parcels_Web PARVAL)",
   });
 }
 
@@ -58247,21 +58280,44 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
-  // City of Santa Cruz before Monterey: 95060–95065 / city bbox sit on the 36.9x coast.
+  // Santa Cruz city extract also covers Capitola/Soquel bleed; county layer stays value-less.
   const santaCruzCityCaHint =
     input.regionCode === "CA" &&
     (addr.includes("SANTA CRUZ") ||
+      addr.includes("CAPITOLA") ||
+      addr.includes("SOQUEL") ||
       /\b9506[0-5]\b/.test(addr) ||
+      /\b95010\b/.test(addr) ||
+      /\b95073\b/.test(addr) ||
       (input.lng >= -122.09 &&
-        input.lng <= -121.96 &&
+        input.lng <= -121.93 &&
         input.lat >= 36.93 &&
         input.lat <= 37.03));
   if (santaCruzCityCaHint) {
     return lookupSantaCruzCityCa(input.lat, input.lng, input.address);
   }
 
+  const montereyNeighborSteal =
+    county.includes("SANTA CRUZ") ||
+    county.includes("SAN BENITO") ||
+    addr.includes("WATSONVILLE") ||
+    addr.includes("CAPITOLA") ||
+    addr.includes("SOQUEL") ||
+    addr.includes("APTOS") ||
+    addr.includes("SCOTTS VALLEY") ||
+    addr.includes("FREEDOM") ||
+    addr.includes("HOLLISTER") ||
+    addr.includes("SAN JUAN BAUTISTA") ||
+    /\b95010\b/.test(addr) ||
+    /\b95019\b/.test(addr) ||
+    /\b95023\b/.test(addr) ||
+    /\b95045\b/.test(addr) ||
+    /\b9506[0-7]\b/.test(addr) ||
+    /\b95073\b/.test(addr) ||
+    /\b95076\b/.test(addr);
   const montereyCaHint =
     input.regionCode === "CA" &&
+    !montereyNeighborSteal &&
     (county.includes("MONTEREY") ||
       addr.includes("MONTEREY") ||
       addr.includes("SALINAS") ||
@@ -58275,11 +58331,13 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("GREENFIELD") ||
       addr.includes("GONZALES") ||
       addr.includes("CASTROVILLE") ||
+      addr.includes("AROMAS") ||
+      addr.includes("PAJARO") ||
       /\b939[0-9]{2}\b/.test(addr) ||
       (input.lng >= -122.0 &&
         input.lng <= -120.2 &&
         input.lat >= 35.75 &&
-        input.lat <= 36.95));
+        input.lat <= 36.86));
   if (montereyCaHint) {
     return lookupMontereyCa(input.lat, input.lng, input.address);
   }
@@ -65876,6 +65934,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWataugaNc(input.lat, input.lng, input.address);
   }
 
+  const alleghanyNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("ALLEGHANY") ||
+      addr.includes("ALLEGHANY") ||
+      addr.includes("SPARTA") ||
+      addr.includes("LAUREL SPRINGS") ||
+      addr.includes("ENNICE") ||
+      addr.includes("PINEY CREEK") ||
+      /\b28675\b/.test(addr) ||
+      /\b28627\b/.test(addr) ||
+      (input.lng >= -81.25 &&
+        input.lng <= -80.95 &&
+        input.lat >= 36.4 &&
+        input.lat <= 36.6));
+  if (alleghanyNcHint) {
+    return lookupAlleghanyNc(input.lat, input.lng, input.address);
+  }
+
   const asheNcHint =
     input.regionCode === "NC" &&
     (county.includes("ASHE") ||
@@ -66121,6 +66197,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.25));
   if (bertieNcHint) {
     return lookupBertieNc(input.lat, input.lng, input.address);
+  }
+
+  const camdenNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("CAMDEN") ||
+      addr.includes("CAMDEN") ||
+      addr.includes("SOUTH MILLS") ||
+      addr.includes("SHILOH") ||
+      /\b27921\b/.test(addr) ||
+      /\b27974\b/.test(addr) ||
+      /\b27976\b/.test(addr) ||
+      (!addr.includes("CURRITUCK") &&
+        !addr.includes("MOYOCK") &&
+        !addr.includes("COROLLA") &&
+        !addr.includes("KNOTTS ISLAND") &&
+        !addr.includes("ELIZABETH CITY") &&
+        input.lng >= -76.35 &&
+        input.lng <= -76.0 &&
+        input.lat >= 36.2 &&
+        input.lat <= 36.46));
+  if (camdenNcHint) {
+    return lookupCamdenNc(input.lat, input.lng, input.address);
   }
 
   const pasquotankNcHint =

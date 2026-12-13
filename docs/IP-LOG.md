@@ -4557,3 +4557,27 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt ou
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; Mendocino unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
+
+## 2026-12-13 — Camden / Alleghany DOI assessed unlock; Capitola / Soquel city bleed
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCamdenNc` / `lookupAlleghanyNc` via NC DOI `NC_Parcels_Web` PARVAL |
+| `src/lib/data/parcel-tax.ts` | Routing: Camden before Pasquotank/Currituck; Alleghany before Ashe; Santa Cruz city hint includes Capitola/Soquel; Monterey bbox no longer steals Watsonville/Hollister |
+
+### Data-sourcing methods
+- NC OneMap `NC1Map_Parcels` still returns `parval>0` count 0 for Camden and Alleghany. NC DOI `https://arcgis.ncdoi.com/server/rest/services/NC_Parcels_Web/MapServer/0` publishes the same core fields with live values: Camden `parval>0` 7,527; Alleghany 14,886. Address `SITEADD` then point; DOI extract has no sale date fields.
+- City of Santa Cruz Basemap/MapServer/9 is city-centric (28,200) but includes Capitola 221 / Soquel 183 valued SiteCity rows. Routing now accepts CAPITOLA/SOQUEL and zips 95010/95073.
+- Monterey County address query is street-only, so Watsonville `250 Main St` previously matched Salinas `250 MAIN ST` APN 002-242-027-000. Neighbor names/zips are excluded and the broad Monterey bbox lat max is 36.86; AROMAS/PAJARO stay named hints.
+- Gap hunt retries: San Benito `gisweb.cosb.us` Parcels_Tyler has 24,455 LandValue>0 but TLS handshake times out from this environment; Open_Data_Parcels remains situs-only. Ventura SDs/Parcels metadata is live but every query/identify still HTTP 500; CommonData parcels are APN/lat/lon only. Knox KGIS REST 401. Sacramento county parcels still no assessed REST. Humboldt county parcels situs-only; gis14 Humboldt thematic sample is Nevada mining (lng -118.7, lat 41.96), not Humboldt CA. Santa Cruz county Assessor_Parcels / cache layer 61 still owner/situs without assessed $.
+
+### Samples
+- Camden `776 Sandy Hook Rd, Shiloh` → PARVAL 113904 / owner FORBES WINFRED DEVANNIE / JOYCE TURNER FORBES.
+- Alleghany `116 Lucky Pines Rd, Sparta` → PARVAL 174500 / owner DOVE, PEDRO JR. & DOVE, MERCY V.
+- Capitola `1649 41st Ave` → AdjustedNetValue 9713317 / owner HASCO HOLDINGS LLC.
+- Soquel `2909 Kristie Ct` → AdjustedNetValue 508663 / owner WAT DIANE U/W.
+- Watsonville `250 Main St` and Hollister `375 Fifth St` skip instead of matching Monterey. Salinas `250 Main St` still Monterey 635329. Currituck Knotts Island and Pasquotank Elizabeth City still route to their adapters. Benton TN Camden still Benton.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Scotts Valley/Aptos assessed REST missing; Mendocino unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
