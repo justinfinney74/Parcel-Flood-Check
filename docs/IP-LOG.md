@@ -5797,3 +5797,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Newport News current assessed sum. Yorktown ZIPs stay on the York layer.
+
+## 2026-12-13 — Hampton VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHamptonVa` TotVal1_Int; Hampton routing before Newport News |
+
+### Data-sourcing methods
+- Hampton HRPDC_2026 MapServer/0 — LocAddr then envelope/point. TotVal1_Int current assessed total, owner, situs ZIP. Empty GPIN falls back to LRSNTXT.
+- Smoke: 1281 Old Buckroe Rd → LRSN 12003743, TotVal1 **$258,800**, owner POWELL REALTY CORPORATION. Newport News and Norfolk protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hampton TotVal1.
