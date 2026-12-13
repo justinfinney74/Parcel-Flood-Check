@@ -3314,3 +3314,97 @@ No formula change.
 
 ### Design note
 - Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.
+
+## 2026-12-13 — Remaining FL metro Health deepen (post Baker/Seminole; skip PR #10 counties)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Remaining-county Health map + `deepenRemainingFlHealth` merge (owner/legal/SALE when county PA thin); Pinellas before Hillsborough + Charlotte before Lee routing; timed FL_Parcels point sale lookup |
+| `scripts/smoke-fl-remaining-owner-sale.ts` | Remaining 20-county owner/legal/sale smoke (PR #10 counties skipped) |
+
+### Data-sourcing methods
+- Florida Health EHWATER Parcels MapServer county extracts for the 20 counties **not** claimed by PR #10: Alachua/0, Bay/2, Broward/5, Charlotte/7, Collier/10, Duval/14, Escambia/15, Hillsborough/27, Lake/33, Lee/34, Manatee/39, Marion/40, Miami-Dade/42, Monroe/43, Orange/47, Palm Beach/49, Pinellas/51, Polk/52, Sarasota/57, Volusia/63.
+- Query: `PHY_ADDR1 LIKE` house# + street stem (cardinals skipped; zero-pad retry), else 4326 envelope; `CO_NO` guard; situs score prefers house# + stem + SALE_PRC.
+- Merge fills missing owner / S_LEGAL / priced SALE_PRC1/2 without replacing a county PA priced sale. Palm Beach PAO fetch-fail and Duval cadastral miss fall back to the Health extract.
+- Routing: exact remaining-county hint first; Pinellas `337xx`/Clearwater before Hillsborough bbox; Charlotte `3394x/3395x/3398x` + Port Charlotte before Lee `339xx`; Polk before Lake so city hint `LAKE WALES` no longer matches Lake `county.includes("LAKE")`; Lake excludes `LAKE CITY`; Orange excludes `ORANGE PARK`; Bay excludes `BAY HARBOR`; Volusia `321xx` excludes Flagler Palm Coast ZIPs; Martin before St. Lucie for Jensen Beach `34957`; Duval bbox excludes Orange Park `32073`.
+- Skipped PR #10 claimed counties (Sumter/Highlands/Putnam/Levy/Franklin/Gadsden/Hardee/Hendry + earlier FDOR/CAMA/Health batches).
+
+### Smoke
+- `npx tsx scripts/smoke-fl-remaining-owner-sale.ts` → **20/20 counties** each returned owner+legal+priced sale on at least one public sample (civic/gov parcels may still show SALE_PRC 0).
+- Examples: Collier 850 5th Ave S **$80k**; Duval 6061 Gate Pkwy **$47.56M**; Pinellas 1924 Hastings Dr **$173k**; Polk 23535 US 27 **$47.96M**; Orange 55 W Church **$144.2M**; Palm Beach Health fallback CityPlace **$126.5M**.
+- `npm run build` green.
+
+## 2026-12-13 — Remaining FL city-hint Health fallback + neighbor routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Production `geocode.city` aliases for remaining-metro Health recovery; Orange City → Volusia; Santa Rosa Beach not Santa Rosa; Milton not Escambia bbox; Lake Worth/Park not Lake |
+| `scripts/smoke-fl-remaining-owner-sale.ts` | Adds Orange City / Lake Worth / Diamante samples |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. City aliases (Lake Worth, Orange City, Holmes Beach, Bay Pines, Pembroke Pines, …) map to remaining counties so Palm Beach PAO fetch-fail still queries Health MapServer/49.
+- Routing only for PR #10 neighbors: Santa Rosa Beach stays Walton; Milton / Gulf Breeze / Navarre stay off Escambia bbox. No new PR #10 adapter work.
+
+### Smoke
+- City-hint Orange City now resolves Volusia `205 E GRAVES AV` / CITY OF ORANGE CITY (was Orange OCPA).
+- Lake Worth city hint now Health-falls-back to `414 LAKE AVE` / LAKE WORTH CITY OF LESSOR after Palm Beach PAO `fetch failed`.
+- Santa Rosa Beach now routes Walton; Milton now routes Santa Rosa (PR #10 adapters unchanged).
+- `npx tsx scripts/smoke-fl-remaining-owner-sale.ts` → **21/21 counties** (20 remaining + Seminole) owner+legal+priced sale. Examples: Broward Pembroke **$193.5M**; Duval Gate Pkwy **$47.56M**; Lee Diamante **$162.48M**; Miami-Dade Bay Harbor **$800k**; Palm Beach CityPlace **$126.5M**; Volusia Daytona **$26.4M**; Seminole Fairfield **$99,900**.
+- `npm run build` green.
+- Whole-token house#+stem filter keeps `850 5TH` off `850 105TH` and `1219 3RD` off Palmetto `1219 E 3RD ST`. Collier residential Health sale `645 Rudder Rd` **$425k**; earlier `$80k` on 850 5th was the 105th Ave parcel.
+- Monroe Current_Parcels `ADD1` is often owner mail. Key West hits whose legal does not start with `KW` are dropped so Health MapServer/43 can supply courthouse situs `500 WHITEHEAD ST` legal `KW PT JACKSON SQ`. Residential Monroe samples: `1009 Whitehead St` **$456k**, `1704 Bahama Dr` **$400k**.
+- Additional remaining-metro residential Health sales: Hillsborough `2102 W Cypress St` **$73k**; Lake `214 Banning Beach Rd` **$435k**; Manatee `1317 E 32nd Ave` **$33.5k**; Bay Harbor `10101 E Broadview Dr` **$800k**.
+
+## 2026-12-13 — Key Largo / Largo city-hint split + remaining beach aliases
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas `LARGO` no longer matches `KEY LARGO`; Monroe/Duval/Lee/Pinellas city aliases; address-based remaining Health spec when geocode city is blank |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. Key Largo city hint previously hit Pinellas because `addr.includes("LARGO")` ran before Monroe. Health MapServer/43 now supplies Key Largo owner/legal; residential `8 Golf Village Dr` sale **$195k**.
+- Atlantic Beach Duval Health fallback `825 Sailfish Dr` **$70k** after cadastral miss.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- City-hint remaining metros on `0c91f7e`: 21/21 counties, 0 route fails.
+- After this patch: Key Largo routes Monroe (`8 Golf Village Dr` **$195k**); Atlantic Beach Duval Health `825 Sailfish Dr` **$70k**; Largo Pinellas `11420 Cimarron Cir` **$225k**; Key West `1009 Whitehead St` **$456k**.
+- `npm run build` green.
+
+## 2026-12-13 — North Port / Mount Dora remaining-metro routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Sarasota routing for North Port / Venice ZIPs and bbox; Lake `32756/32757` Mount Dora ahead of Orange `32757`; situs city/direction mismatch flags for Health merge |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. North Port previously skipped when geocode city was blank because Sarasota matching only used `3423x` and a tight bbox. Health MapServer/57 plus Sarasota ParcelHosted now return North Port owner/legal/sale.
+- Mount Dora `32757` previously matched Orange’s `32757` ZIP band when geocode city was blank. Lake now owns that ZIP.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- North Port `1667 Justica St` Sarasota owner JONES SEAN R sale **$248k**.
+- Mount Dora now Lake: `1487 East First Ave` legal MOUNT DORA LAKE FRANKLIN PARK; `1515 Summit Ave` **$205k**.
+- Winter Park `1371 Lyndale Blvd` Orange **$1.3M**; Palmetto `2705 E 6th Ave` **$95k**; Dunedin `1462 Fairway Dr` **$175k**.
+- `npm run build` green.
+
+## 2026-12-13 — Remaining FL county situs ranking
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Street-stem ranking that skips leading direction tokens; Pinellas/Orange/Charlotte hit ranking; reject mismatched county/Health situs so a neighbor parcel is not shown as the searched address |
+
+### Data-sourcing methods
+- Same remaining-county GIS + Health EHWATER extracts. Pinellas/Charlotte/Orange first-token stems (`W`, `S`) previously matched unrelated high-value parcels. Health envelope fallbacks no longer fill a different house/street/city.
+- Unpublished civic samples now disclose a miss instead of a neighbor owner. County coverage still uses exact residential samples.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- Exact remaining samples still green: Dunedin Fairway **$175k**; Indian Rocks `528 20th Ave` **$900k**; Port Charlotte Tamiami **$750k**; Winter Park Lyndale **$1.3M**; Palmetto E 6th **$95k**; North Port Justica **$248k**; Mount Dora Summit **$205k**.
+- Mismatched civic hits now unavailable: Dunedin `401 Main`, Punta Gorda `326 W Marion`, Winter Park `101 S Park`, Palmetto `401 8th Ave W`.
+- `npm run build` green.

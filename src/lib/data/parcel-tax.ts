@@ -619,6 +619,74 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   return { num: m[1], name };
 }
 
+function remainingFlStreetStem(name: string): string {
+  const tokens = name.split(/\s+/).filter(Boolean);
+  return (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? name
+  );
+}
+
+function remainingFlCityFromAddress(address: string): string | null {
+  const city = (address.split(",")[1] || "")
+    .toUpperCase()
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return city || null;
+}
+
+function scoreRemainingFlCountySitus(
+  situs: string,
+  address: string,
+): number {
+  const parts = parseStreetParts(address);
+  const text = situs.toUpperCase().replace(/\s+/g, " ").trim();
+  if (!parts || !text) return 0;
+  let score = 0;
+  const tokens = text.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (tokens[0] === parts.num || tokens[0] === parts.num.padStart(5, "0")) {
+    score += 8;
+  }
+  const stem = remainingFlStreetStem(parts.name);
+  if (stem && tokens.includes(stem)) score += 6;
+  for (const t of parts.name.split(/\s+/).filter(Boolean)) {
+    if (t.length > 1 && tokens.includes(t)) score += 2;
+  }
+  const city = remainingFlCityFromAddress(address);
+  if (city && text.includes(city)) score += 8;
+  return score;
+}
+
+function pickBestRemainingFlCountyHit(
+  rows: Array<Record<string, unknown>>,
+  address: string,
+  situsOf: (row: Record<string, unknown>) => string,
+): Record<string, unknown> | null {
+  if (!rows.length) return null;
+  const ranked = [...rows].sort(
+    (a, b) =>
+      scoreRemainingFlCountySitus(situsOf(b), address) -
+      scoreRemainingFlCountySitus(situsOf(a), address),
+  );
+  const best = ranked[0];
+  if (!best) return null;
+  if (scoreRemainingFlCountySitus(situsOf(best), address) < 14) return null;
+  return best;
+}
+
+function remainingFlCountyHitLooksOff(
+  situs: string | null | undefined,
+  address: string,
+): boolean {
+  if (!situs) return true;
+  return remainingFlSitusLooksOff(
+    { situsAddress: situs } as ParcelTaxRecord,
+    address,
+    remainingFlCityFromAddress(address),
+  );
+}
+
 async function queryHcadByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -12049,13 +12117,17 @@ async function queryPinellasByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'`;
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
+  const city = remainingFlCityFromAddress(address);
+  const cityClause = city
+    ? ` AND UPPER(FULLADDRESS) LIKE '%${city.replace(/'/g, "''")}%'`
+    : "";
+  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '% ${stem}%'${cityClause}`;
   const url = new URL(PINELLAS_PARCEL_JOIN_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", PINELLAS_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("orderByFields", "JUST_MARKET_VALUE DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -12063,7 +12135,25 @@ async function queryPinellasByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  const rows = (json.features ?? []).map((f) => f.attributes);
+  const best = pickBestRemainingFlCountyHit(rows, address, (row) =>
+    String(readAttr(row, "FULLADDRESS") ?? ""),
+  );
+  if (best || !city) return best;
+  url.searchParams.set(
+    "where",
+    `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '% ${stem}%'`,
+  );
+  const retry = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!retry.ok) return null;
+  const retryJson = (await retry.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return pickBestRemainingFlCountyHit(
+    (retryJson.features ?? []).map((f) => f.attributes),
+    address,
+    (row) => String(readAttr(row, "FULLADDRESS") ?? ""),
+  );
 }
 
 async function lookupPinellas(
@@ -12082,6 +12172,17 @@ async function lookupPinellas(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pinellas County parcel matched this address/point.",
+      };
+    }
+    const pinellasSitus =
+      readAttr(attrs, "FULLADDRESS") != null
+        ? String(readAttr(attrs, "FULLADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(pinellasSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -12376,13 +12477,17 @@ async function queryOrangeFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
+  const city = remainingFlCityFromAddress(address);
+  const cityClause = city
+    ? ` AND UPPER(SITUS) LIKE '%${city.replace(/'/g, "''")}%'`
+    : "";
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'${cityClause}`;
   const url = new URL(ORANGE_FL_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", ORANGE_FL_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("orderByFields", "LAND_MKT DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -12390,19 +12495,22 @@ async function queryOrangeFlByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  const feats = json.features ?? [];
-  if (!feats.length) return null;
-  const want = `${parts.num} ${stem}`.toUpperCase();
-  const ranked = [...feats].sort((a, b) => {
-    const sa = String(a.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    const sb = String(b.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
-  });
-  return ranked[0]?.attributes ?? null;
+  const rows = (json.features ?? []).map((f) => f.attributes);
+  const best = pickBestRemainingFlCountyHit(rows, address, (row) =>
+    String(readAttr(row, "SITUS") ?? ""),
+  );
+  if (best || !city) return best;
+  url.searchParams.set("where", `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`);
+  const retry = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!retry.ok) return null;
+  const retryJson = (await retry.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return pickBestRemainingFlCountyHit(
+    (retryJson.features ?? []).map((f) => f.attributes),
+    address,
+    (row) => String(readAttr(row, "SITUS") ?? ""),
+  );
 }
 
 async function lookupOrangeFl(
@@ -12420,6 +12528,17 @@ async function lookupOrangeFl(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County FL parcel matched this address/point.",
+      };
+    }
+    const orangeSitus =
+      readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(orangeSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -12891,6 +13010,828 @@ async function lookupFdorCadastralCounty(input: {
           : `${input.county} cadastral request failed`,
     };
   }
+}
+
+/**
+ * Remaining FL counties not claimed by PR #10 prior-sale deepen.
+ * Health EHWATER extracts fill owner / legal / SALE slots when county PA
+ * rows are thin, ownerless, or sale-blank. Public non-MLS only.
+ */
+type RemainingFlHealthSpec = {
+  county: string;
+  layerId: number;
+  coNo: number;
+  imapUrl: string;
+  imapLabel: string;
+};
+
+const REMAINING_FL_HEALTH: Record<string, RemainingFlHealthSpec> = {
+  ALACHUA: {
+    county: "Alachua",
+    layerId: 0,
+    coNo: 11,
+    imapUrl: "https://www.acpafl.org/",
+    imapLabel: "Alachua County Property Appraiser",
+  },
+  BAY: {
+    county: "Bay",
+    layerId: 2,
+    coNo: 13,
+    imapUrl: "https://www.baypa.net/",
+    imapLabel: "Bay County Property Appraiser",
+  },
+  BROWARD: {
+    county: "Broward",
+    layerId: 5,
+    coNo: 16,
+    imapUrl: "https://web.bcpa.net/BcpaClient/#/Record-Search",
+    imapLabel: "Broward County Property Appraiser",
+  },
+  CHARLOTTE: {
+    county: "Charlotte",
+    layerId: 7,
+    coNo: 18,
+    imapUrl: "https://www.ccappraiser.com/",
+    imapLabel: "Charlotte County Property Appraiser",
+  },
+  COLLIER: {
+    county: "Collier",
+    layerId: 10,
+    coNo: 21,
+    imapUrl: "https://www.collierappraiser.com/",
+    imapLabel: "Collier County Property Appraiser",
+  },
+  DUVAL: {
+    county: "Duval",
+    layerId: 14,
+    coNo: 26,
+    imapUrl: "https://www.coj.net/departments/property-appraiser.aspx",
+    imapLabel: "Duval / Jacksonville Property Appraiser",
+  },
+  ESCAMBIA: {
+    county: "Escambia",
+    layerId: 15,
+    coNo: 27,
+    imapUrl: "https://www.escpa.org/",
+    imapLabel: "Escambia County Property Appraiser",
+  },
+  HILLSBOROUGH: {
+    county: "Hillsborough",
+    layerId: 27,
+    coNo: 39,
+    imapUrl: "https://www.hcpafl.org/",
+    imapLabel: "Hillsborough County Property Appraiser",
+  },
+  LAKE: {
+    county: "Lake",
+    layerId: 33,
+    coNo: 45,
+    imapUrl: "https://www.lakecopropappr.com/",
+    imapLabel: "Lake County Property Appraiser",
+  },
+  LEE: {
+    county: "Lee",
+    layerId: 34,
+    coNo: 46,
+    imapUrl: "https://www.leepa.org/",
+    imapLabel: "Lee County Property Appraiser",
+  },
+  MANATEE: {
+    county: "Manatee",
+    layerId: 39,
+    coNo: 51,
+    imapUrl: "https://www.manateepao.gov/",
+    imapLabel: "Manatee County Property Appraiser",
+  },
+  MARION: {
+    county: "Marion",
+    layerId: 40,
+    coNo: 52,
+    imapUrl: "https://www.pa.marion.fl.us/",
+    imapLabel: "Marion County Property Appraiser",
+  },
+  "MIAMI-DADE": {
+    county: "Miami-Dade",
+    layerId: 42,
+    coNo: 23,
+    imapUrl: "https://www.miamidade.gov/propertysearch/",
+    imapLabel: "Miami-Dade Property Appraiser search",
+  },
+  MONROE: {
+    county: "Monroe",
+    layerId: 43,
+    coNo: 54,
+    imapUrl: "https://www.mcpafl.org/",
+    imapLabel: "Monroe County Property Appraiser",
+  },
+  ORANGE: {
+    county: "Orange",
+    layerId: 47,
+    coNo: 58,
+    imapUrl: "https://www.ocpafl.org/",
+    imapLabel: "Orange County Property Appraiser",
+  },
+  "PALM BEACH": {
+    county: "Palm Beach",
+    layerId: 49,
+    coNo: 60,
+    imapUrl: "https://www.pbcgov.org/papa/",
+    imapLabel: "Palm Beach County Property Appraiser",
+  },
+  PINELLAS: {
+    county: "Pinellas",
+    layerId: 51,
+    coNo: 62,
+    imapUrl: "https://www.pcpao.gov/",
+    imapLabel: "Pinellas County Property Appraiser",
+  },
+  POLK: {
+    county: "Polk",
+    layerId: 52,
+    coNo: 63,
+    imapUrl: "https://www.polkpa.org/",
+    imapLabel: "Polk County Property Appraiser",
+  },
+  SARASOTA: {
+    county: "Sarasota",
+    layerId: 57,
+    coNo: 68,
+    imapUrl: "https://www.sc-pa.com/",
+    imapLabel: "Sarasota County Property Appraiser",
+  },
+  VOLUSIA: {
+    county: "Volusia",
+    layerId: 63,
+    coNo: 74,
+    imapUrl: "https://vcpa.vcgov.org/",
+    imapLabel: "Volusia County Property Appraiser",
+  },
+};
+
+function remainingFlHealthKey(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const n = raw
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+COUNTY$/i, "")
+    .replace(/^SAINT /, "ST ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    n === "DADE" ||
+    n === "MIAMI DADE" ||
+    n === "MIAMI-DADE" ||
+    n === "MIAMI" ||
+    n === "MIAMI BEACH" ||
+    n === "HIALEAH" ||
+    n === "CORAL GABLES" ||
+    n === "HOMESTEAD" ||
+    n === "DORAL" ||
+    n === "AVENTURA" ||
+    n === "NORTH MIAMI" ||
+    n === "MIAMI GARDENS" ||
+    n === "KEY BISCAYNE" ||
+    n === "BAY HARBOR ISLANDS" ||
+    n === "BAY HARBOR"
+  ) {
+    return "MIAMI-DADE";
+  }
+  if (
+    n === "PALM BEACH" ||
+    n === "WEST PALM BEACH" ||
+    n === "BOCA RATON" ||
+    n === "DELRAY BEACH" ||
+    n === "BOYNTON BEACH" ||
+    n === "JUPITER" ||
+    n === "LAKE WORTH" ||
+    n === "LAKE WORTH BEACH" ||
+    n === "LAKE PARK" ||
+    n === "PALM BEACH GARDENS" ||
+    n === "WELLINGTON" ||
+    n === "ROYAL PALM BEACH" ||
+    n === "GREENACRES" ||
+    n === "LANTANA" ||
+    n === "RIVIERA BEACH" ||
+    n === "NORTH PALM BEACH"
+  ) {
+    return "PALM BEACH";
+  }
+  if (
+    n === "FORT LAUDERDALE" ||
+    n === "FT LAUDERDALE" ||
+    n === "HOLLYWOOD" ||
+    n === "PEMBROKE PINES" ||
+    n === "PLANTATION" ||
+    n === "DAVIE" ||
+    n === "CORAL SPRINGS" ||
+    n === "POMPANO BEACH" ||
+    n === "MIRAMAR" ||
+    n === "SUNRISE" ||
+    n === "DEERFIELD BEACH" ||
+    n === "WESTON" ||
+    n === "LAUDERHILL"
+  ) {
+    return "BROWARD";
+  }
+  if (
+    n === "JACKSONVILLE" ||
+    n === "JACKSONVILLE BEACH" ||
+    n === "ATLANTIC BEACH" ||
+    n === "NEPTUNE BEACH"
+  ) {
+    return "DUVAL";
+  }
+  if (
+    n === "TAMPA" ||
+    n === "TEMPLE TERRACE" ||
+    n === "PLANT CITY" ||
+    n === "BRANDON" ||
+    n === "RIVERVIEW" ||
+    n === "SUN CITY CENTER" ||
+    n === "SUN CITY"
+  ) {
+    return "HILLSBOROUGH";
+  }
+  if (n === "GAINESVILLE") return "ALACHUA";
+  if (n === "PANAMA CITY" || n === "PANAMA CITY BEACH") return "BAY";
+  if (n === "PORT CHARLOTTE" || n === "PUNTA GORDA") return "CHARLOTTE";
+  if (n === "LAKE CITY") return "COLUMBIA";
+  if (n === "ORANGE PARK") return "CLAY";
+  if (n === "PALM COAST" || n === "BUNNELL" || n === "FLAGLER BEACH") {
+    return "FLAGLER";
+  }
+  if (n === "NAPLES" || n === "MARCO ISLAND") return "COLLIER";
+  if (n === "PENSACOLA") return "ESCAMBIA";
+  if (
+    n === "TAVARES" ||
+    n === "LEESBURG" ||
+    n === "CLERMONT" ||
+    n === "EUSTIS" ||
+    n === "MOUNT DORA"
+  ) {
+    return "LAKE";
+  }
+  if (
+    n === "FORT MYERS" ||
+    n === "FT MYERS" ||
+    n === "CAPE CORAL" ||
+    n === "LEHIGH ACRES" ||
+    n === "BONITA SPRINGS" ||
+    n === "FORT MYERS BEACH" ||
+    n === "FT MYERS BEACH" ||
+    n === "ESTERO"
+  ) {
+    return "LEE";
+  }
+  if (
+    n === "BRADENTON" ||
+    n === "HOLMES BEACH" ||
+    n === "PALMETTO" ||
+    n === "ANNA MARIA" ||
+    n === "BRADENTON BEACH"
+  ) {
+    return "MANATEE";
+  }
+  if (n === "OCALA") return "MARION";
+  if (
+    n === "KEY WEST" ||
+    n === "MARATHON" ||
+    n === "KEY LARGO" ||
+    n === "ISLAMORADA" ||
+    n === "BIG PINE KEY"
+  ) {
+    return "MONROE";
+  }
+  if (
+    n === "ORLANDO" ||
+    n === "WINTER PARK" ||
+    n === "APOPKA" ||
+    n === "OCOEE" ||
+    n === "WINTER GARDEN"
+  ) {
+    return "ORANGE";
+  }
+  if (
+    n === "CLEARWATER" ||
+    n === "ST PETERSBURG" ||
+    n === "SAINT PETERSBURG" ||
+    n === "LARGO" ||
+    n === "DUNEDIN" ||
+    n === "TARPON SPRINGS" ||
+    n === "PALM HARBOR" ||
+    n === "BAY PINES" ||
+    n === "PINELLAS PARK" ||
+    n === "SAFETY HARBOR" ||
+    n === "OLDSMAR" ||
+    n === "INDIAN ROCKS BEACH" ||
+    n === "MADEIRA BEACH" ||
+    n === "TREASURE ISLAND"
+  ) {
+    return "PINELLAS";
+  }
+  if (
+    n === "LAKELAND" ||
+    n === "BARTOW" ||
+    n === "LAKE WALES" ||
+    n === "WINTER HAVEN" ||
+    n === "HAINES CITY" ||
+    n === "AUBURNDALE"
+  ) {
+    return "POLK";
+  }
+  if (
+    n === "DELAND" ||
+    n === "DAYTONA BEACH" ||
+    n === "DAYTONA" ||
+    n === "ORANGE CITY" ||
+    n === "PORT ORANGE" ||
+    n === "ORMOND BEACH" ||
+    n === "NEW SMYRNA BEACH" ||
+    n === "EDGEWATER" ||
+    n === "DELTONA"
+  ) {
+    return "VOLUSIA";
+  }
+  if (n === "VENICE" || n === "NORTH PORT") return "SARASOTA";
+  if (REMAINING_FL_HEALTH[n]) return n;
+  return null;
+}
+
+function remainingFlHealthKeyFromAddress(
+  address: string | null | undefined,
+): string | null {
+  if (!address) return null;
+  const a = address.toUpperCase();
+  if (a.includes("KEY LARGO") || a.includes("ISLAMORADA") || a.includes("KEY WEST")) {
+    return "MONROE";
+  }
+  if (a.includes("MOUNT DORA") || a.includes("TAVARES") || a.includes("LEESBURG")) {
+    return "LAKE";
+  }
+  if (a.includes("NORTH PORT") || a.includes("VENICE")) return "SARASOTA";
+  if (a.includes("PALMETTO") || a.includes("BRADENTON")) return "MANATEE";
+  if (
+    a.includes("ATLANTIC BEACH") ||
+    a.includes("NEPTUNE BEACH") ||
+    a.includes("JACKSONVILLE BEACH")
+  ) {
+    return "DUVAL";
+  }
+  if (a.includes("FORT MYERS BEACH") || a.includes("FT MYERS BEACH") || a.includes("ESTERO")) {
+    return "LEE";
+  }
+  if (a.includes("SAFETY HARBOR") || a.includes("OLDSMAR")) return "PINELLAS";
+  if (a.includes("SUN CITY CENTER")) return "HILLSBOROUGH";
+  if (a.includes("BRADENTON BEACH")) return "MANATEE";
+  if (a.includes("BAY HARBOR")) return "MIAMI-DADE";
+  return null;
+}
+
+function remainingFlHealthSpec(
+  countyHint?: string | null,
+  dataCounty?: string | null,
+  address?: string | null,
+): RemainingFlHealthSpec | null {
+  const key =
+    remainingFlHealthKey(dataCounty) ??
+    remainingFlHealthKey(countyHint) ??
+    remainingFlHealthKeyFromAddress(address);
+  return key ? REMAINING_FL_HEALTH[key] : null;
+}
+
+function flHealthParcelsUrl(layerId: number): string {
+  return `https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/${layerId}/query`;
+}
+
+function scoreFlHealthSitus(
+  attrs: Record<string, unknown>,
+  address: string,
+): number {
+  const parts = parseStreetParts(address);
+  const situs = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!parts || !situs) return 0;
+  let score = 0;
+  if (situs.startsWith(`${parts.num} `) || situs.startsWith(`0${parts.num} `)) {
+    score += 8;
+  }
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
+  const situsTokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (stem && situsTokens.includes(stem)) score += 6;
+  else if (stem && situs.includes(stem)) score += 1;
+  for (const t of tokens) {
+    if (t.length > 1 && situsTokens.includes(t)) score += 2;
+  }
+  const city = String(readAttr(attrs, "PHY_CITY") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (city && address.toUpperCase().includes(city)) score += 5;
+  const suffix = (address.split(",")[0] ?? "")
+    .toUpperCase()
+    .match(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b/);
+  if (suffix && situsTokens.includes(suffix[1])) score += 4;
+  const dir = parts.name
+    .split(/\s+/)
+    .find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  if (dir && situsTokens.includes(dir)) score += 3;
+  const sale = num(readAttr(attrs, "SALE_PRC1"));
+  if (sale != null && sale > 0) score += 1;
+  return score;
+}
+
+async function queryFlHealthFeatures(
+  layerId: number,
+  params: Record<string, string>,
+): Promise<Array<Record<string, unknown>>> {
+  const url = new URL(flHealthParcelsUrl(layerId));
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    return (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a): a is Record<string, unknown> => Boolean(a));
+  } catch {
+    return [];
+  }
+}
+
+async function queryRemainingFlHealthAttrs(
+  spec: RemainingFlHealthSpec,
+  address: string,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  const hits: Array<Record<string, unknown>> = [];
+  if (parts) {
+    const tokens = parts.name.split(/\s+/).filter(Boolean);
+    const stem = (
+      tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
+      tokens[0] ??
+      parts.name
+    ).replace(/'/g, "''");
+    const nums = [parts.num, parts.num.padStart(5, "0")];
+    for (const numTok of [...new Set(nums)]) {
+      const exact = await queryFlHealthFeatures(spec.layerId, {
+        where: `PHY_ADDR1 LIKE '${numTok} ${stem}%' OR PHY_ADDR1 LIKE '${numTok} %${stem}%'`,
+        resultRecordCount: "8",
+      });
+      hits.push(...exact);
+      if (hits.length) break;
+      const rows = await queryFlHealthFeatures(spec.layerId, {
+        where: `PHY_ADDR1 LIKE '${numTok} %' AND PHY_ADDR1 LIKE '%${stem}%'`,
+        resultRecordCount: "8",
+      });
+      hits.push(...rows);
+      if (hits.length) break;
+    }
+  }
+  if (!hits.length) {
+    const d = 0.0018;
+    const rows = await queryFlHealthFeatures(spec.layerId, {
+      geometry: `${lng - d},${lat - d},${lng + d},${lat + d}`,
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      resultRecordCount: "12",
+    });
+    hits.push(...rows);
+  }
+  const guarded = hits.filter((attrs) => {
+    const got = num(readAttr(attrs, "CO_NO"));
+    return got == null || got === spec.coNo;
+  });
+  if (!guarded.length) return null;
+  const stem = parts
+    ? parts.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? parts.name
+    : "";
+  const city = remainingFlCityFromAddress(address);
+  const exact = guarded.filter((attrs) => {
+    if (!parts || !stem) return false;
+    const situs = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const tokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+    const house = tokens[0] ?? "";
+    const houseStemOk =
+      (house === parts.num || house === parts.num.padStart(5, "0")) &&
+      tokens.includes(stem);
+    if (!houseStemOk) return false;
+    if (!city) return true;
+    const phyCity = String(readAttr(attrs, "PHY_CITY") ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    return (
+      !phyCity ||
+      phyCity.includes(city) ||
+      city.includes(phyCity)
+    );
+  });
+  if (!exact.length) return null;
+  exact.sort(
+    (a, b) => scoreFlHealthSitus(b, address) - scoreFlHealthSitus(a, address),
+  );
+  return exact[0] ?? null;
+}
+
+function remainingFlHealthRecord(
+  spec: RemainingFlHealthSpec,
+  attrs: Record<string, unknown>,
+): ParcelTaxRecord {
+  const market = num(readAttr(attrs, "JV"));
+  const assessed = num(readAttr(attrs, "AV_SD"));
+  const taxable = num(readAttr(attrs, "TV_SD"));
+  const land = num(readAttr(attrs, "LND_VAL"));
+  const parcelIdRaw =
+    readAttr(attrs, "PARCELNO") ?? readAttr(attrs, "PARCEL_ID");
+  const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+  const situsParts = [
+    readAttr(attrs, "PHY_ADDR1"),
+    readAttr(attrs, "PHY_CITY"),
+    readAttr(attrs, "PHY_ZIPCD"),
+  ]
+    .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+    .filter(Boolean);
+  const owner = pickOwnerName(attrs);
+  const legal = pickLegalDescription(attrs);
+  const sales = fdorSaleSlots(
+    attrs,
+    `${spec.county} Florida Health EHWATER SALE_PRC/OR_BOOK`,
+  );
+  const last = sales[0];
+  const yearBuilt = num(readAttr(attrs, "ACT_YR_BLT"));
+  const sqft = num(readAttr(attrs, "TOT_LVG_AR"));
+  const dor = readAttr(attrs, "DOR_UC");
+  return {
+    county: spec.county,
+    regionCode: "FL",
+    parcelId,
+    situsAddress: situsParts.join(", ") || null,
+    assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+    taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+    marketOrJustUsd: market,
+    taxAmountUsd: null,
+    taxAmountEstimated: false,
+    valuationYear: null,
+    history: [
+      {
+        year: null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        note:
+          land != null
+            ? `Land $${land.toLocaleString()} · just $${market?.toLocaleString() ?? "—"} (Health JV / AV_SD).`
+            : "Florida Health EHWATER just/assessed values — educational, not a listing price.",
+      },
+    ],
+    acres: null,
+    landUse: dor != null && String(dor).trim() ? `DOR ${String(dor).trim()}` : null,
+    yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+    livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+    lastSalePriceUsd: last?.amountUsd ?? null,
+    lastSaleDate: last?.dateLabel ?? null,
+    deedBook:
+      readAttr(attrs, "OR_BOOK1") != null &&
+      String(readAttr(attrs, "OR_BOOK1")).trim()
+        ? String(readAttr(attrs, "OR_BOOK1")).trim()
+        : null,
+    deedPage:
+      readAttr(attrs, "OR_PAGE1") != null &&
+      String(readAttr(attrs, "OR_PAGE1")).trim()
+        ? String(readAttr(attrs, "OR_PAGE1")).trim()
+        : null,
+    imapUrl: spec.imapUrl,
+    imapLabel: parcelId ? `${spec.imapLabel} (${parcelId})` : spec.imapLabel,
+    method:
+      "Address LIKE then 4326 envelope on Florida Health EHWATER county extract (OWN_NAME, S_LEGAL, JV, SALE_PRC1/2).",
+    disclaimer: `${spec.county} Health extract values and sale slots are educational public records — not a tax bill or listing price. Confirm with the county Property Appraiser.`,
+    ownerName: owner,
+    legalDescription: legal,
+    ownershipHistory:
+      sales.length > 0
+        ? sales
+        : owner
+          ? [
+              {
+                id: "health-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: `${spec.county} Health OWN_NAME`,
+              },
+            ]
+          : [],
+    priorSaleHistory: sales,
+    sourceLabel: `${spec.county} parcels (Florida Health EHWATER MapServer/${spec.layerId})`,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+function remainingFlRequestedCity(
+  address: string,
+  countyHint?: string | null,
+): string | null {
+  const hint = (countyHint || "")
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+COUNTY$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (hint) return hint;
+  const city = (address.split(",")[1] || "")
+    .toUpperCase()
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return city || null;
+}
+
+function remainingFlSitusLooksOff(
+  record: ParcelTaxRecord,
+  address: string,
+  countyHint?: string | null,
+): boolean {
+  const parts = parseStreetParts(address);
+  if (!parts) return false;
+  const situs = (record.situsAddress ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!situs) return true;
+  const houseOk =
+    situs.startsWith(`${parts.num} `) ||
+    situs.startsWith(`0${parts.num} `) ||
+    situs.includes(` ${parts.num} `);
+  if (!houseOk) return true;
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
+  const situsTokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (Boolean(stem) && !situsTokens.includes(stem)) return true;
+  const dir = tokens.find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const situsDir = situsTokens.find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  if (dir && situsDir && dir !== situsDir) return true;
+  const city = remainingFlRequestedCity(address, countyHint);
+  const situsCity = (situs.split(",")[1] || "")
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    city &&
+    situsCity &&
+    !situsCity.includes(city) &&
+    !city.includes(situsCity)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function mergeRemainingFlHealth(
+  current: ParcelTaxRecord,
+  health: ParcelTaxRecord,
+  address?: string,
+  countyHint?: string | null,
+): ParcelTaxRecord {
+  if (
+    address &&
+    remainingFlSitusLooksOff(current, address, countyHint) &&
+    !remainingFlSitusLooksOff(health, address, countyHint)
+  ) {
+    return {
+      ...health,
+      method: `${health.method} Replaced mismatched county situs with Health extract.`,
+    };
+  }
+  const priced = (rows: ParcelTransferRow[] | undefined) =>
+    (rows ?? []).filter((r) => r.amountUsd != null && r.amountUsd > 0);
+  const currentPriced = priced(current.priorSaleHistory);
+  const healthPriced = priced(health.priorSaleHistory);
+  const sales =
+    currentPriced.length > 0
+      ? current.priorSaleHistory ?? []
+      : healthPriced.length > 0
+        ? health.priorSaleHistory ?? []
+        : (current.priorSaleHistory?.length
+            ? current.priorSaleHistory
+            : health.priorSaleHistory) ?? [];
+  const last = sales[0];
+  return {
+    ...current,
+    parcelId: current.parcelId || health.parcelId,
+    situsAddress: current.situsAddress || health.situsAddress,
+    assessedUsd: current.assessedUsd ?? health.assessedUsd,
+    taxableUsd: current.taxableUsd ?? health.taxableUsd,
+    marketOrJustUsd: current.marketOrJustUsd ?? health.marketOrJustUsd,
+    ownerName: current.ownerName || health.ownerName,
+    legalDescription: current.legalDescription || health.legalDescription,
+    lastSalePriceUsd:
+      current.lastSalePriceUsd && current.lastSalePriceUsd > 0
+        ? current.lastSalePriceUsd
+        : last?.amountUsd ?? health.lastSalePriceUsd,
+    lastSaleDate: current.lastSaleDate || last?.dateLabel || health.lastSaleDate,
+    deedBook: current.deedBook || health.deedBook,
+    deedPage: current.deedPage || health.deedPage,
+    yearBuilt: current.yearBuilt ?? health.yearBuilt,
+    livingAreaSqft: current.livingAreaSqft ?? health.livingAreaSqft,
+    ownershipHistory:
+      (current.ownershipHistory?.length ?? 0) > 0
+        ? current.ownershipHistory
+        : health.ownershipHistory,
+    priorSaleHistory: sales,
+    method: `${current.method} Health EHWATER merge fills missing owner/legal/sale.`,
+  };
+}
+
+async function deepenRemainingFlHealth(
+  result: SourceResult<ParcelTaxRecord>,
+  input: {
+    lat: number;
+    lng: number;
+    address: string;
+    regionCode: string;
+    countyHint?: string | null;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  if (input.regionCode !== "FL") return result;
+  const spec = remainingFlHealthSpec(
+    input.countyHint,
+    result.data?.county,
+    input.address,
+  );
+  if (!spec) return result;
+  const needs =
+    !result.data ||
+    !result.data.ownerName ||
+    !result.data.legalDescription ||
+    remainingFlSitusLooksOff(result.data, input.address, input.countyHint) ||
+    !(
+      (result.data.lastSalePriceUsd != null && result.data.lastSalePriceUsd > 0) ||
+      (result.data.priorSaleHistory ?? []).some(
+        (row) => row.amountUsd != null && row.amountUsd > 0,
+      )
+    );
+  if (!needs) return result;
+  const attrs = await queryRemainingFlHealthAttrs(
+    spec,
+    input.address,
+    input.lat,
+    input.lng,
+  );
+  if (!attrs) return result;
+  const health = remainingFlHealthRecord(spec, attrs);
+  if (
+    remainingFlSitusLooksOff(health, input.address, input.countyHint)
+  ) {
+    return result;
+  }
+  if (!result.data) {
+    return {
+      status: "ok",
+      source: health.sourceLabel || spec.imapLabel,
+      data: health,
+    };
+  }
+  const merged = mergeRemainingFlHealth(
+    result.data,
+    health,
+    input.address,
+    input.countyHint,
+  );
+  return {
+    ...result,
+    status: "ok",
+    source: `${result.source} + Florida Health EHWATER/${spec.layerId}`,
+    data: merged,
+  };
 }
 
 async function lookupDuval(
@@ -13492,17 +14433,33 @@ async function queryFlParcelsSalesByCounty(
   // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
   if (lat != null && lng != null) {
     try {
-      const pt = await queryArcGisPoint<Record<string, unknown>>(
-        FL_PARCELS_URL,
-        lat,
-        lng,
-      );
-      const name = readAttr(pt, "CountyName");
-      if (
-        name != null &&
-        String(name).trim().toUpperCase() === countyName.toUpperCase()
-      ) {
-        return pt;
+      const url = new URL(FL_PARCELS_URL);
+      url.searchParams.set("geometry", `${lng},${lat}`);
+      url.searchParams.set("geometryType", "esriGeometryPoint");
+      url.searchParams.set("inSR", "4326");
+      url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+      url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "1");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        const pt = json.error ? null : json.features?.[0]?.attributes ?? null;
+        const name = readAttr(pt, "CountyName");
+        if (
+          pt &&
+          name != null &&
+          String(name).trim().toUpperCase() === countyName.toUpperCase()
+        ) {
+          return pt;
+        }
       }
     } catch {
       /* fall through to address */
@@ -17622,7 +18579,25 @@ async function queryMonroeFlByAddress(
       error?: unknown;
     };
     if (json.error) return null;
-    return json.features?.[0]?.attributes ?? null;
+    const city = (address.split(",")[1] ?? "").trim().toUpperCase();
+    const rows = (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a): a is Record<string, unknown> => Boolean(a));
+    const ranked = rows
+      .map((attrs) => {
+        const legal = String(readAttr(attrs, "LEGAL1") ?? "").toUpperCase();
+        const rowCity = String(readAttr(attrs, "CITY") ?? "").toUpperCase();
+        let score = 0;
+        if (city && rowCity.includes(city)) score += 2;
+        if (city.includes("KEY WEST") && legal.startsWith("KW")) score += 6;
+        // ADD1 is often the owner mailing address (courthouse mail at 500 Whitehead).
+        if (city.includes("KEY WEST") && !legal.startsWith("KW")) score -= 8;
+        return { attrs, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const best = ranked[0];
+    if (!best || best.score < 0) return null;
+    return best.attrs;
   } catch {
     return null;
   }
@@ -17944,22 +18919,33 @@ async function queryCharlotteFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
   const where = `streetnumber='${parts.num}' AND UPPER(propertyaddress) LIKE '%${stem}%'`;
   const url = new URL(CHARLOTTE_PARCELS_URL);
   url.searchParams.set("where", where);
   // Layer rejects curated outFields lists; use *.
   url.searchParams.set("outFields", "*");
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "totvalue DESC");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  return pickBestRemainingFlCountyHit(
+    (json.features ?? []).map((f) => f.attributes),
+    address,
+    (row) =>
+      [
+        readAttr(row, "FullPropertyAddress"),
+        readAttr(row, "streetnumber"),
+        readAttr(row, "propertyaddress"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" "),
+  );
 }
 
 async function lookupCharlotteFl(
@@ -17978,6 +18964,24 @@ async function lookupCharlotteFl(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Charlotte County parcel matched this address/point.",
+      };
+    }
+    const charlotteSitus =
+      (readAttr(attrs, "FullPropertyAddress") != null
+        ? String(readAttr(attrs, "FullPropertyAddress")).replace(/\s+/g, " ").trim()
+        : "") ||
+      [
+        readAttr(attrs, "streetnumber"),
+        readAttr(attrs, "propertyaddress"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ");
+    if (remainingFlCountyHitLooksOff(charlotteSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -32088,6 +33092,18 @@ async function lookupManatee(
       };
     }
 
+    const manateeSitus =
+      readAttr(attrs, "PRIMARY_ADDRESS") != null
+        ? String(readAttr(attrs, "PRIMARY_ADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(manateeSitus, address)) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Manatee County parcel matched this address/point.",
+      };
+    }
+
     const parcelId = readAttr(attrs, "PARCEL_ID");
     const parcelIdStr = parcelId != null ? String(parcelId).trim() : null;
     const situs = readAttr(attrs, "PRIMARY_ADDRESS");
@@ -32279,7 +33295,8 @@ export async function lookupParcelTax(input: {
     };
   }
   const raw = await lookupParcelTaxAdapters(input);
-  const enriched = await enrichParcelTaxWithDiscoveredBill(raw, input);
+  const deepened = await deepenRemainingFlHealth(raw, input);
+  const enriched = await enrichParcelTaxWithDiscoveredBill(deepened, input);
   if (enriched.data) {
     enriched.data = {
       ...enriched.data,
@@ -32302,6 +33319,72 @@ async function lookupParcelTaxAdapters(input: {
 }): Promise<SourceResult<ParcelTaxRecord>> {
   const county = (input.countyHint || "").toUpperCase();
   const addr = input.address.toUpperCase();
+
+  // Exact remaining-county hint wins before overlapping metro ZIP/bbox bands.
+  if (input.regionCode === "FL") {
+    const remainingKey =
+      remainingFlHealthKey(county) ?? remainingFlHealthKeyFromAddress(addr);
+    if (remainingKey === "ALACHUA") {
+      return lookupAlachuaFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "BAY") {
+      return lookupBayFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "BROWARD") {
+      return lookupBroward(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "CHARLOTTE") {
+      return lookupCharlotteFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "COLLIER") {
+      return lookupCollierFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "DUVAL") {
+      return lookupDuval(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "ESCAMBIA") {
+      return lookupEscambiaFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "HILLSBOROUGH") {
+      return lookupHillsborough(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "LAKE") {
+      return lookupLakeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "LEE") {
+      return lookupLeeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MANATEE") {
+      return lookupManatee(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MARION") {
+      return lookupMarionFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MIAMI-DADE") {
+      return lookupMiamiDade(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MONROE") {
+      return lookupMonroeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "ORANGE") {
+      return lookupOrangeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "PALM BEACH") {
+      return lookupPalmBeach(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "PINELLAS") {
+      return lookupPinellas(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "POLK") {
+      return lookupPolkFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "SARASOTA") {
+      return lookupSarasota(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "VOLUSIA") {
+      return lookupVolusia(input.lat, input.lng, input.address);
+    }
+  }
 
   // Manatee before Sarasota — Bradenton Beach / barrier-island points sit near the
   // old Sarasota spatial fallback bbox and must not be stolen.
@@ -32326,6 +33409,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupManatee(input.lat, input.lng, input.address);
   }
 
+  const pinellasBeforeHillsboroughHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      (addr.includes("LARGO") && !addr.includes("KEY LARGO")) ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      addr.includes("BAY PINES") ||
+      addr.includes("DUNEDIN") ||
+      addr.includes("TARPON SPRINGS") ||
+      addr.includes("SAFETY HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasBeforeHillsboroughHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
+  }
+
   const hillsboroughHint =
     input.regionCode === "FL" &&
     (county.includes("HILLSBOROUGH") ||
@@ -32335,8 +33440,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TEMPLE TERRACE") ||
       addr.includes("PLANT CITY") ||
       /\b336[0-9]{2}\b/.test(addr) ||
-      // Hillsborough / Tampa Bay metro approx
-      (input.lng >= -82.9 &&
+      // Hillsborough / Tampa Bay metro approx — exclude Pinellas peninsula
+      (input.lng >= -82.55 &&
         input.lng <= -82.05 &&
         input.lat >= 27.7 &&
         input.lat <= 28.2));
@@ -32354,6 +33459,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BOYNTON BEACH") ||
       addr.includes("JUPITER") ||
       addr.includes("PALM BEACH") ||
+      addr.includes("LAKE WORTH") ||
+      addr.includes("LAKE PARK") ||
+      addr.includes("WELLINGTON") ||
+      addr.includes("PALM BEACH GARDENS") ||
       /\b334[0-9]{2}\b/.test(addr) ||
       // Palm Beach County approx bbox
       (input.lng >= -80.45 &&
@@ -32414,9 +33523,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ST PETERSBURG") ||
       addr.includes("SAINT PETERSBURG") ||
       addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
+      (addr.includes("LARGO") && !addr.includes("KEY LARGO")) ||
       addr.includes("PINELLAS") ||
       addr.includes("PALM HARBOR") ||
+      addr.includes("SAFETY HARBOR") ||
       /\b337[0-9]{2}\b/.test(addr) ||
       // Pinellas peninsula approx
       (input.lng >= -82.85 &&
@@ -32430,9 +33540,16 @@ async function lookupParcelTaxAdapters(input: {
   const sarasotaHint =
     input.regionCode === "FL" &&
     (county.includes("SARASOTA") ||
+      county.includes("NORTH PORT") ||
+      county.includes("VENICE") ||
       addr.includes("SARASOTA") ||
+      addr.includes("NORTH PORT") ||
+      addr.includes("VENICE") ||
       // Downtown Ringling / coastal Sarasota ZIP band often in Justin samples
-      /\b3423[0-9]\b/.test(addr));
+      /\b3423[0-9]\b/.test(addr) ||
+      /\b3427[0-9]\b/.test(addr) ||
+      /\b3428[0-9]\b/.test(addr) ||
+      /\b3429[0-3]\b/.test(addr));
 
   if (sarasotaHint) {
     return lookupSarasota(input.lat, input.lng, input.address);
@@ -32442,8 +33559,8 @@ async function lookupParcelTaxAdapters(input: {
   if (
     input.regionCode === "FL" &&
     input.lng >= -82.65 &&
-    input.lng <= -82.25 &&
-    input.lat >= 27.0 &&
+    input.lng <= -82.05 &&
+    input.lat >= 26.95 &&
     input.lat <= 27.45
   ) {
     return lookupSarasota(input.lat, input.lng, input.address);
@@ -33121,26 +34238,30 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CASSELBERRY") ||
       addr.includes("WINTER SPRINGS") ||
       addr.includes("OVIEDO") ||
-      /\b327(01|07|08|14|15|16|18|30|32|33|46|50|65|71|73|79|95)\b/.test(addr) ||
+      (/\b327(01|07|08|14|15|16|18|30|32|33|46|50|65|71|73|79|95)\b/.test(addr) &&
+        !/\b337[0-9]{2}\b/.test(addr)) ||
       (input.lng >= -81.5 &&
         input.lng <= -81.05 &&
         input.lat >= 28.6 &&
-        input.lat <= 28.9));
+        input.lat <= 28.9 &&
+        !/\b337[0-9]{2}\b/.test(addr)));
   if (seminoleBeforeOrangeHint) {
     return lookupSeminoleFl(input.lat, input.lng, input.address);
   }
 
   const orangeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("ORANGE") ||
+    ((county.includes("ORANGE") &&
+      !county.includes("ORANGE PARK") &&
+      !county.includes("ORANGE CITY")) ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
       addr.includes("APOPKA") ||
       addr.includes("OCOEE") ||
       addr.includes("WINTER GARDEN") ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      // Orange-only 327xx band (exclude Seminole ZIPs handled above)
-      /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
+      // Orange-only 327xx band (exclude Seminole ZIPs and Lake Mount Dora 32757)
+      /\b327(03|12|51|68|89|9[0-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx
       (input.lng >= -81.65 &&
         input.lng <= -81.15 &&
@@ -33159,30 +34280,54 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ATLANTIC BEACH") ||
       addr.includes("NEPTUNE BEACH") ||
       /\b322[0-9]{2}\b/.test(addr) ||
-      // Duval / Jacksonville metro approx
+      // Duval / Jacksonville metro approx — Orange Park is Clay, not Duval
       (input.lng >= -81.9 &&
         input.lng <= -81.35 &&
         input.lat >= 30.1 &&
-        input.lat <= 30.55));
+        input.lat <= 30.55 &&
+        !county.includes("CLAY") &&
+        !county.includes("ORANGE PARK") &&
+        !addr.includes("ORANGE PARK") &&
+        !/\b3207[3]\b/.test(addr)));
   if (duvalHint) {
     return lookupDuval(input.lat, input.lng, input.address);
   }
 
+  const charlotteBeforeLeeHint =
+    input.regionCode === "FL" &&
+    (county.includes("CHARLOTTE") ||
+      addr.includes("PUNTA GORDA") ||
+      addr.includes("PORT CHARLOTTE") ||
+      addr.includes("ENGLEWOOD") ||
+      /\b3394[0-9]\b/.test(addr) ||
+      /\b3395[0-9]\b/.test(addr) ||
+      /\b3398[0-9]\b/.test(addr) ||
+      (input.lng >= -82.35 &&
+        input.lng <= -81.85 &&
+        input.lat >= 26.75 &&
+        input.lat <= 27.1));
+  if (charlotteBeforeLeeHint) {
+    return lookupCharlotteFl(input.lat, input.lng, input.address);
+  }
+
   const leeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("LEE") ||
+    ((county.includes("LEE") && !county.includes("LEESBURG")) ||
       addr.includes("FORT MYERS") ||
       addr.includes("FT MYERS") ||
       addr.includes("CAPE CORAL") ||
       addr.includes("LEHIGH ACRES") ||
       addr.includes("BONITA SPRINGS") ||
       addr.includes("ESTERO") ||
-      /\b339[0-9]{2}\b/.test(addr) ||
-      // Lee County approx bbox
+      (/\b339[0-9]{2}\b/.test(addr) &&
+        !/\b3394[0-9]\b/.test(addr) &&
+        !/\b3395[0-9]\b/.test(addr) &&
+        !/\b3398[0-9]\b/.test(addr)) ||
+      // Lee County approx bbox — exclude Charlotte north of 26.75
       (input.lng >= -82.3 &&
         input.lng <= -81.6 &&
         input.lat >= 26.35 &&
-        input.lat <= 26.8));
+        input.lat <= 26.75));
   if (leeFlHint) {
     return lookupLeeFl(input.lat, input.lng, input.address);
   }
@@ -33211,13 +34356,21 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ORMOND") ||
       addr.includes("NEW SMYRNA") ||
       addr.includes("PORT ORANGE") ||
+      addr.includes("ORANGE CITY") ||
       addr.includes("EDGEWATER") ||
-      /\b321[0-9]{2}\b/.test(addr) ||
-      // Volusia approx bbox
+      (/\b321[0-9]{2}\b/.test(addr) &&
+        !/\b3213[0-9]\b/.test(addr) &&
+        !/\b3216[0-9]\b/.test(addr) &&
+        !addr.includes("PALM COAST") &&
+        !addr.includes("FLAGLER BEACH") &&
+        !addr.includes("BUNNELL")) ||
+      // Volusia approx bbox — exclude Flagler north of 29.35 already
       (input.lng >= -81.45 &&
         input.lng <= -80.85 &&
         input.lat >= 28.75 &&
-        input.lat <= 29.35));
+        input.lat <= 29.35 &&
+        !county.includes("FLAGLER") &&
+        !addr.includes("PALM COAST")));
   if (volusiaHint) {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
@@ -33231,6 +34384,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DADE CITY") ||
       addr.includes("LAND O LAKES") ||
       addr.includes("HOLIDAY") ||
+      addr.includes("BAYONET POINT") ||
+      addr.includes("HUDSON") ||
       /\b346[0-9]{2}\b/.test(addr) ||
       // Pasco County approx bbox
       (input.lng >= -82.85 &&
@@ -33260,25 +34415,6 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBrevard(input.lat, input.lng, input.address);
   }
 
-  const lakeFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("LAKE") ||
-      addr.includes("LEESBURG") ||
-      addr.includes("CLERMONT") ||
-      addr.includes("EUSTIS") ||
-      addr.includes("TAVARES") ||
-      addr.includes("MOUNT DORA") ||
-      addr.includes("GROVELAND") ||
-      /\b347[0-9]{2}\b/.test(addr) ||
-      // Lake County FL approx bbox
-      (input.lng >= -81.95 &&
-        input.lng <= -81.35 &&
-        input.lat >= 28.35 &&
-        input.lat <= 29.15));
-  if (lakeFlHint) {
-    return lookupLakeFl(input.lat, input.lng, input.address);
-  }
-
   const polkFlHint =
     input.regionCode === "FL" &&
     (county.includes("POLK") ||
@@ -33288,6 +34424,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BARTOW") ||
       addr.includes("AUBURNDALE") ||
       addr.includes("LAKE WALES") ||
+      county.includes("LAKE WALES") ||
       /\b338[0-9]{2}\b/.test(addr) ||
       // Polk County approx bbox
       (input.lng >= -82.15 &&
@@ -33296,6 +34433,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 28.35));
   if (polkFlHint) {
     return lookupPolkFl(input.lat, input.lng, input.address);
+  }
+
+  const lakeFlHint =
+    input.regionCode === "FL" &&
+    ((county.includes("LAKE") &&
+      !county.includes("LAKE WALES") &&
+      !county.includes("LAKE CITY") &&
+      !county.includes("LAKE WORTH") &&
+      !county.includes("LAKE PARK") &&
+      !county.includes("LAKE PLACID") &&
+      !county.includes("LAKE BUTLER")) ||
+      addr.includes("LEESBURG") ||
+      addr.includes("CLERMONT") ||
+      addr.includes("EUSTIS") ||
+      addr.includes("TAVARES") ||
+      addr.includes("MOUNT DORA") ||
+      addr.includes("GROVELAND") ||
+      /\b347[0-9]{2}\b/.test(addr) ||
+      /\b3275[67]\b/.test(addr) ||
+      // Lake County FL approx bbox
+      (input.lng >= -81.95 &&
+        input.lng <= -81.35 &&
+        input.lat >= 28.35 &&
+        input.lat <= 29.15));
+  if (lakeFlHint) {
+    return lookupLakeFl(input.lat, input.lng, input.address);
   }
 
   const nassauFlHint =
@@ -33389,7 +34552,10 @@ async function lookupParcelTaxAdapters(input: {
 
   const bayFlHint =
     input.regionCode === "FL" &&
-    (county.includes("BAY") ||
+    ((county.includes("BAY") &&
+      !county.includes("BAY HARBOR") &&
+      !county.includes("BAYONET") &&
+      !county.includes("BAY PINES")) ||
       addr.includes("PANAMA CITY") ||
       addr.includes("LYNN HAVEN") ||
       addr.includes("CALLAWAY") ||
@@ -33473,28 +34639,17 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -87.65 &&
         input.lng <= -87.0 &&
         input.lat >= 30.25 &&
-        input.lat <= 30.75));
+        input.lat <= 30.75 &&
+        !county.includes("SANTA ROSA") &&
+        !county.includes("MILTON") &&
+        !addr.includes("MILTON") &&
+        !addr.includes("SANTA ROSA") &&
+        !addr.includes("GULF BREEZE") &&
+        !addr.includes("NAVARRE") &&
+        !/\b3256[0-9]\b/.test(addr) &&
+        !/\b3257[0-9]\b/.test(addr)));
   if (escambiaFlHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
-  }
-
-  const stLucieFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST LUCIE") ||
-      county.includes("ST. LUCIE") ||
-      county.includes("SAINT LUCIE") ||
-      addr.includes("FORT PIERCE") ||
-      addr.includes("PORT ST LUCIE") ||
-      addr.includes("PORT SAINT LUCIE") ||
-      /\b3494[0-9]\b/.test(addr) ||
-      /\b3495[0-9]\b/.test(addr) ||
-      /\b3498[0-9]\b/.test(addr) ||
-      (input.lng >= -80.65 &&
-        input.lng <= -80.2 &&
-        input.lat >= 27.15 &&
-        input.lat <= 27.55));
-  if (stLucieFlHint) {
-    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const martinFlHint =
@@ -33513,9 +34668,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMartinFl(input.lat, input.lng, input.address);
   }
 
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      (/\b3495[0-9]\b/.test(addr) && !/\b3495[67]\b/.test(addr)) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.15 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
+  }
+
   const santaRosaFlHint =
     input.regionCode === "FL" &&
-    (county.includes("SANTA ROSA") ||
+    ((county.includes("SANTA ROSA") && !county.includes("SANTA ROSA BEACH")) ||
       addr.includes("MILTON") ||
       addr.includes("GULF BREEZE") ||
       addr.includes("NAVARRE") ||
@@ -33681,7 +34855,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const jacksonFlHint =
     input.regionCode === "FL" &&
-    (county.includes("JACKSON") ||
+    ((county.includes("JACKSON") && !county.includes("JACKSONVILLE")) ||
       addr.includes("MARIANNA") ||
       addr.includes("GRACEVILLE") ||
       /\b3244[0-9]\b/.test(addr) ||
@@ -33874,7 +35048,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const gulfFlHint =
     input.regionCode === "FL" &&
-    (county.includes("GULF") ||
+    ((county.includes("GULF") && !county.includes("GULF BREEZE")) ||
       addr.includes("PORT ST JOE") ||
       addr.includes("PORT SAINT JOE") ||
       addr.includes("WEWAHITCHKA") ||
@@ -33937,7 +35111,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const holmesFlHint =
     input.regionCode === "FL" &&
-    (county.includes("HOLMES") ||
+    ((county.includes("HOLMES") && !county.includes("HOLMES BEACH")) ||
       addr.includes("BONIFAY") ||
       /\b3242[5]\b/.test(addr) ||
       (input.lng >= -85.9 &&
@@ -34108,6 +35282,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("MIAMI") ||
       addr.includes("CORAL GABLES") ||
       addr.includes("MIAMI BEACH") ||
+      addr.includes("BAY HARBOR") ||
+      county.includes("BAY HARBOR") ||
       // Miami-Dade approx bbox
       (input.lng >= -80.9 &&
         input.lng <= -80.05 &&
