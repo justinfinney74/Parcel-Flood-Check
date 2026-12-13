@@ -4102,3 +4102,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave24: Grant·Clark·Lincoln·Barron·Waupaca·Iowa WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Lincoln before Marathon; Waupaca before Portage; Clark before Wood; Grant/Iowa before Green/Dane; Barron before Dunn/Chippewa |
+
+### Data-sourcing methods
+- **Grant / Clark / Lincoln / Barron / Waupaca / Iowa WI** — statewide `Wisconsin_Statewide_Parcels_DB` V1200 with `CONAME` filters (`GRANT`, `CLARK`, `LINCOLN`, `BARRON`, `WAUPACA`, `IOWA`) + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Grant WI is `regionCode === "WI"` so Grant MN stays on the Minnesota adapter. Iowa County routing uses Dodgeville / Mineral Point rather than bare `IOWA`. Dodge routing excludes `DODGEVILLE` because `countyHint` is the geocode city. Green routing excludes Green Bay / Greenwood so those cities do not match `GREEN`.
+- Smokes: Platteville Chestnut → $179k / $187k; Neillsville 8th → $153k / $205k; Merrill Glen → $180k / $185k; Rice Lake Moullette → $294k / $319k; Waupaca Foxfire → $270k / $307k; Dodgeville Iowa St → $190k / $241k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

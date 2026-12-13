@@ -50433,6 +50433,104 @@ async function lookupDunnWi(
   });
 }
 
+/** ---- Wave24: Grant·Clark·Lincoln·Barron·Waupaca·Iowa WI ---- */
+
+async function lookupGrantWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Grant",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Grant County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.grant.wi.gov/",
+    coname: "GRANT",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupClarkWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Clark",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Clark County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.clarkcountywi.gov/",
+    coname: "CLARK",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupLincolnWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Lincoln",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Lincoln County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.lincoln.wi.us/",
+    coname: "LINCOLN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupBarronWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Barron",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Barron County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.barroncountywi.gov/",
+    coname: "BARRON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupWaupacaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Waupaca",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Waupaca County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.waupacacounty-wi.gov/",
+    coname: "WAUPACA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupIowaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Iowa",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Iowa County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.iowacounty.org/",
+    coname: "IOWA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57263,6 +57361,23 @@ async function lookupParcelTaxAdapters(input: {
     );
   }
 
+  // Lincoln (Merrill / Tomahawk) before Marathon — north-central WI.
+  const lincolnWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("MERRILL") ||
+      addr.includes("TOMAHAWK") ||
+      /\b54452\b/.test(addr) ||
+      /\b54487\b/.test(addr) ||
+      (input.lng >= -89.95 &&
+        input.lng <= -89.5 &&
+        input.lat >= 45.12 &&
+        input.lat <= 45.55 &&
+        !county.includes("MARATHON") &&
+        !county.includes("ONEIDA")));
+  if (lincolnWiHint) {
+    return lookupLincolnWi(input.lat, input.lng, input.address);
+  }
+
   // Marathon (Wausau / Schofield / Mosinee) before Wood — north-central WI.
   const marathonWiHint =
     input.regionCode === "WI" &&
@@ -57286,6 +57401,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarathonWi(input.lat, input.lng, input.address);
   }
 
+  // Waupaca / Clintonville before Portage — east-central WI.
+  const waupacaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("WAUPACA") ||
+      addr.includes("WAUPACA") ||
+      addr.includes("CLINTONVILLE") ||
+      addr.includes("NEW LONDON") ||
+      /\b54981\b/.test(addr) ||
+      /\b54929\b/.test(addr) ||
+      /\b54961\b/.test(addr) ||
+      (input.lng >= -89.2 &&
+        input.lng <= -88.7 &&
+        input.lat >= 44.3 &&
+        input.lat <= 44.65 &&
+        !county.includes("PORTAGE") &&
+        !county.includes("OUTAGAMIE") &&
+        !county.includes("WINNEBAGO")));
+  if (waupacaWiHint) {
+    return lookupWaupacaWi(input.lat, input.lng, input.address);
+  }
+
   // Portage (Stevens Point / Plover) before Wood — central WI.
   // countyHint is geocode city, so city of Portage (Columbia County) must not match.
   const portageWiHint =
@@ -57306,6 +57442,26 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("COLUMBIA")));
   if (portageWiHint) {
     return lookupPortageWi(input.lat, input.lng, input.address);
+  }
+
+  // Clark (Neillsville / Greenwood) before Wood — west-central WI.
+  const clarkWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("NEILLSVILLE") ||
+      addr.includes("GREENWOOD") ||
+      addr.includes("LOYAL") ||
+      /\b54456\b/.test(addr) ||
+      /\b54437\b/.test(addr) ||
+      /\b54446\b/.test(addr) ||
+      (input.lng >= -90.85 &&
+        input.lng <= -90.3 &&
+        input.lat >= 44.45 &&
+        input.lat <= 44.9 &&
+        !county.includes("WOOD") &&
+        !county.includes("EAU CLAIRE") &&
+        !county.includes("MARATHON")));
+  if (clarkWiHint) {
+    return lookupClarkWi(input.lat, input.lng, input.address);
   }
 
   // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.
@@ -57391,7 +57547,7 @@ async function lookupParcelTaxAdapters(input: {
   // Dodge (Beaver Dam / Waupun / Mayville) before Dane/Rock — between Madison and Fond du Lac.
   const dodgeWiHint =
     input.regionCode === "WI" &&
-    (county.includes("DODGE") ||
+    ((county.includes("DODGE") && !county.includes("DODGEVILLE") && !addr.includes("DODGEVILLE")) ||
       addr.includes("BEAVER DAM") ||
       addr.includes("WAUPUN") ||
       addr.includes("MAYVILLE") ||
@@ -57437,10 +57593,52 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWalworthWi(input.lat, input.lng, input.address);
   }
 
+  // Grant (Platteville / Lancaster) before Iowa/Green — southwest WI.
+  const grantWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("PLATTEVILLE") ||
+      addr.includes("BOSCOBEL") ||
+      (addr.includes("LANCASTER") && /\b53813\b/.test(addr)) ||
+      /\b53818\b/.test(addr) ||
+      /\b53813\b/.test(addr) ||
+      /\b53804\b/.test(addr) ||
+      (input.lng >= -91.15 &&
+        input.lng <= -90.4 &&
+        input.lat >= 42.6 &&
+        input.lat <= 43.05 &&
+        !county.includes("IOWA") &&
+        !county.includes("LAFAYETTE") &&
+        !county.includes("CRAWFORD")));
+  if (grantWiHint) {
+    return lookupGrantWi(input.lat, input.lng, input.address);
+  }
+
+  // Iowa County (Dodgeville / Mineral Point) before Dane — southwest WI.
+  const iowaWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("DODGEVILLE") ||
+      addr.includes("MINERAL POINT") ||
+      /\b53533\b/.test(addr) ||
+      /\b53565\b/.test(addr) ||
+      (input.lng >= -90.35 &&
+        input.lng <= -89.9 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.15 &&
+        !county.includes("DANE") &&
+        !county.includes("GRANT") &&
+        !county.includes("SAUK") &&
+        !county.includes("LAFAYETTE")));
+  if (iowaWiHint) {
+    return lookupIowaWi(input.lat, input.lng, input.address);
+  }
+
   // Green (Monroe) before Rock — south-central WI / IL line.
   const greenWiHint =
     input.regionCode === "WI" &&
-    ((county.includes("GREEN") && !county.includes("GREEN LAKE")) ||
+    ((county.includes("GREEN") &&
+        !county.includes("GREEN LAKE") &&
+        !county.includes("GREEN BAY") &&
+        !county.includes("GREENWOOD")) ||
       (/\bMONROE\b/.test(addr) && (/\b53566\b/.test(addr) || county.includes("GREEN"))) ||
       addr.includes("BRODHEAD") ||
       addr.includes("NEW GLARUS") ||
@@ -57637,6 +57835,26 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("POLK")));
   if (stCroixWiHint) {
     return lookupStCroixWi(input.lat, input.lng, input.address);
+  }
+
+  // Barron / Rice Lake before Dunn/Chippewa — northwest WI.
+  const barronWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("BARRON") ||
+      addr.includes("RICE LAKE") ||
+      addr.includes("CHETEK") ||
+      /\b54868\b/.test(addr) ||
+      /\b54812\b/.test(addr) ||
+      /\b54728\b/.test(addr) ||
+      (input.lng >= -92.05 &&
+        input.lng <= -91.55 &&
+        input.lat >= 45.3 &&
+        input.lat <= 45.6 &&
+        !county.includes("DUNN") &&
+        !county.includes("POLK") &&
+        !county.includes("WASHBURN")));
+  if (barronWiHint) {
+    return lookupBarronWi(input.lat, input.lng, input.address);
   }
 
   // Chippewa Falls before Eau Claire — Chippewa Valley north.
