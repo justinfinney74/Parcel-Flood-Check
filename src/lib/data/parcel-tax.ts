@@ -52999,6 +52999,205 @@ async function lookupWilliamsonTn(
 }
 
 
+/** Spotsylvania County VA tax parcels — LANDASSESSMENT + BLDGASSESSMENT. */
+const SPOTSYLVANIA_VA_PARCELS_URL =
+  "https://gis.spotsylvania.va.us/arcgis/rest/services/COMMOPSUtilities/COMMOPSBaseMapping/MapServer/5/query";
+const SPOTSYLVANIA_VA_OUT_FIELDS =
+  "MAP_Pin,GPIN,PROPADDRESS,PROPCITY,OwnerSearch,LANDASSESSMENT,BLDGASSESSMENT,SALEPRICE,TRANSFERDATE,YEARBUILT,SQFEET,LANDAREA,BOOKNUM,PAGE,LEGAL1,LEGAL2,SUBDIVISION_Name";
+
+function spotsylvaniaMoney(v: unknown): number | null {
+  if (v == null) return null;
+  const n = Number(String(v).replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+async function querySpotsylvaniaVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SPOTSYLVANIA_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PROPADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", SPOTSYLVANIA_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSpotsylvaniaVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Spotsylvania County VA tax parcels (LANDASSESSMENT + BLDGASSESSMENT)";
+  try {
+    const attrs =
+      (await querySpotsylvaniaVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SPOTSYLVANIA_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SPOTSYLVANIA_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SPOTSYLVANIA_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? spotsylvaniaMoney(readAttr(attrs, "LANDASSESSMENT")) : null;
+    const bldg = attrs ? spotsylvaniaMoney(readAttr(attrs, "BLDGASSESSMENT")) : null;
+    const total =
+      (land != null && land > 0 ? land : 0) + (bldg != null && bldg > 0 ? bldg : 0);
+    if (!attrs || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Spotsylvania County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "MAP_Pin") ?? readAttr(attrs, "GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPADDRESS");
+    const city = readAttr(attrs, "PROPCITY");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "OwnerSearch") != null &&
+      String(readAttr(attrs, "OwnerSearch")).trim().length >= 2
+        ? String(readAttr(attrs, "OwnerSearch")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = spotsylvaniaMoney(readAttr(attrs, "SALEPRICE"));
+    const saleDateRaw = readAttr(attrs, "TRANSFERDATE");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim() && String(saleDateRaw).trim() !== "0"
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "BOOKNUM");
+    const page = readAttr(attrs, "PAGE");
+    const deedRef =
+      book != null && String(book).trim() && String(book).trim() !== "0"
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "spotsylvania-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Spotsylvania TRANSFERDATE / SALEPRICE / BOOKNUM-PAGE",
+            },
+          ]
+        : [];
+    const yb = spotsylvaniaMoney(readAttr(attrs, "YEARBUILT"));
+    const sqft = spotsylvaniaMoney(readAttr(attrs, "SQFEET"));
+    const acres = spotsylvaniaMoney(readAttr(attrs, "LANDAREA"));
+    const legal = [readAttr(attrs, "LEGAL1"), readAttr(attrs, "LEGAL2")]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Spotsylvania",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim()
+                  ? `, ${String(city).replace(/\s+/g, " ").trim()}`
+                  : ", VA"
+              }`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Spotsylvania LANDASSESSMENT + BLDGASSESSMENT — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          readAttr(attrs, "SUBDIVISION_Name") != null
+            ? String(readAttr(attrs, "SUBDIVISION_Name")).trim()
+            : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.spotsylvania.va.us/165/Commissioner-of-the-Revenue",
+        imapLabel: idStr
+          ? `Spotsylvania County parcel ${idStr}`
+          : "Spotsylvania Commissioner of the Revenue",
+        method:
+          "Address then envelope/point on COMMOPSBaseMapping MapServer/5 (LANDASSESSMENT + BLDGASSESSMENT).",
+        disclaimer:
+          "Spotsylvania County assessed land and building values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Spotsylvania Commissioner of the Revenue.",
+        ownerName: owner,
+        legalDescription: legal || pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Spotsylvania County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64591,6 +64790,25 @@ async function lookupParcelTaxAdapters(input: {
 
   // Fairfax County VA before remaining VA skip. Alexandria already handled.
   // Henrico before Fairfax/Virginia Beach remaining VA routing.
+  // Spotsylvania County VA before Hanover / remaining VA. Skip independent Fredericksburg City.
+  const spotsylvaniaVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("SPOTSYLVANIA") ||
+      addr.includes("SPOTSYLVANIA") ||
+      (/\b22551\b/.test(addr) && !county.includes("FREDERICKSBURG")) ||
+      (/\b22553\b/.test(addr) && !county.includes("FREDERICKSBURG")) ||
+      (input.lng >= -77.85 &&
+        input.lng <= -77.35 &&
+        input.lat >= 38.05 &&
+        input.lat <= 38.4 &&
+        county.includes("SPOTSYLVANIA") &&
+        !county.includes("FREDERICKSBURG") &&
+        !addr.includes("FREDERICKSBURG CITY")));
+  if (spotsylvaniaVaHint) {
+    return lookupSpotsylvaniaVa(input.lat, input.lng, input.address);
+  }
+
+
   // Hanover County VA (Ashland / Mechanicsville) before Chesterfield / Henrico.
   const hanoverVaHint =
     input.regionCode === "VA" &&

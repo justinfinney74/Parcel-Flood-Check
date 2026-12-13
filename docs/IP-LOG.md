@@ -5593,3 +5593,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Williamson appraisal; disclose Tennessee assessed fraction.
+
+## 2026-12-13 — Spotsylvania County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSpotsylvaniaVa` LANDASSESSMENT + BLDGASSESSMENT; Spotsylvania routing before Hanover |
+
+### Data-sourcing methods
+- Spotsylvania COMMOPSBaseMapping MapServer/5 — PROPADDRESS then envelope/point. String assessment fields parsed to integers. Owner, sale price, transfer date, year built, living area, book/page.
+- Smoke: 8400 South Carolina Ct → MAP_Pin 10-A-59, assessed **$452,400** (land $79,200 + building $373,200), owner John Jordan or Carla Jordan. Hanover Ashland and Chesterfield protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Spotsylvania land + building sum. Independent Fredericksburg City is not routed to this county layer.
