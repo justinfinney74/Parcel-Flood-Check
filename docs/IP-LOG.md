@@ -5337,3 +5337,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTAPVAL; disclose TOTASSMT assessed fraction.
+
+## 2026-12-13 — Scott County IA / Davenport parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScottIa` totval + deed_amount; Davenport routing before Polk IA default |
+
+### Data-sourcing methods
+- City of Davenport Parcels_Public FeatureServer/0 — address then envelope/point; totval, owner, last deed amount/date. Coverage is Davenport city parcels.
+- Smoke: 1915 Terrace Ct, Davenport IA 52803 → parcel 20533-32, totval $377,620, owner JASON G DAVIS. Linn Cedar Rapids and Polk IA protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Davenport totval; disclose last deed amount when present.

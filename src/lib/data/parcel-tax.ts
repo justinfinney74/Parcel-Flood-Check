@@ -50281,6 +50281,195 @@ async function lookupStLouisMo(
   }
 }
 
+/** City of Davenport / Scott County IA Parcels_Public — totval + deed amount. */
+const SCOTT_IA_PARCELS_URL =
+  "https://gis.davenportiowa.com/arcgis/rest/services/Hosted/Parcels_Public/FeatureServer/0/query";
+const SCOTT_IA_OUT_FIELDS =
+  "parcel,address,deed1_name,deed2_name,landval,dwellval,impval,totval,tax_year,acreage,square_footage,deed_amount,deed_date,occupancy";
+
+async function queryScottIaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SCOTT_IA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(address) LIKE '${parts.num} %${stem}%' AND totval>0`,
+  );
+  url.searchParams.set("outFields", SCOTT_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function scottIaSaleUsd(raw: unknown): number | null {
+  const n = num(raw);
+  return n != null && n > 0 ? Math.round(n) : null;
+}
+
+async function lookupScottIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Davenport IA Parcels_Public (totval + deed_amount)";
+  try {
+    const attrs =
+      (await queryScottIaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SCOTT_IA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SCOTT_IA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SCOTT_IA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const marketRaw = attrs ? num(readAttr(attrs, "totval")) : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Davenport / Scott County IA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "parcel");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "address");
+    const marketUsd = Math.round(marketRaw);
+    const land = num(readAttr(attrs, "landval"));
+    const dwell = num(readAttr(attrs, "dwellval"));
+    const owner1 = readAttr(attrs, "deed1_name");
+    const owner2 = readAttr(attrs, "deed2_name");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "tax_year"));
+    const acres = num(readAttr(attrs, "acreage"));
+    const sqft = num(readAttr(attrs, "square_footage"));
+    const occ = readAttr(attrs, "occupancy");
+    const salePrice = scottIaSaleUsd(readAttr(attrs, "deed_amount"));
+    const saleDate = readAttr(attrs, "deed_date");
+    const sales: ParcelTransferRow[] =
+      owner || salePrice
+        ? [
+            {
+              id: "scott-ia-deed",
+              dateLabel:
+                saleDate != null && String(saleDate).trim()
+                  ? String(saleDate).trim()
+                  : null,
+              amountUsd: salePrice,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Davenport deed_date / deed_amount / deed1_name",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Scott",
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, DAVENPORT, IA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || dwell != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · dwelling $${dwell?.toLocaleString() ?? "—"} (Davenport totval).`
+                : "Davenport totval — educational assessed total; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: occ != null ? String(occ).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: salePrice,
+        lastSaleDate:
+          saleDate != null && String(saleDate).trim()
+            ? String(saleDate).trim()
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.davenportiowa.com/",
+        imapLabel: idStr
+          ? `Davenport parcel ${idStr}`
+          : "Davenport / Scott County Assessor",
+        method:
+          "address then envelope/point on Davenport Parcels_Public FeatureServer/0 (totval + deed_amount).",
+        disclaimer:
+          "Davenport assessed values and deed amounts are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Scott County Assessor / City of Davenport.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Davenport / Scott County IA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62310,6 +62499,24 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IA") {
+  // Davenport / Scott IA before Polk default. Linn already handled above.
+  const scottIaHint =
+    input.regionCode === "IA" &&
+    (county.includes("SCOTT") ||
+      addr.includes("DAVENPORT") ||
+      addr.includes("BETTENDORF") ||
+      /\b5280[0-9]\b/.test(addr) ||
+      /\b52722\b/.test(addr) ||
+      (input.lng >= -90.75 &&
+        input.lng <= -90.48 &&
+        input.lat >= 41.48 &&
+        input.lat <= 41.62 &&
+        !county.includes("POLK") &&
+        !addr.includes("DES MOINES")));
+  if (scottIaHint) {
+    return lookupScottIa(input.lat, input.lng, input.address);
+  }
+
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
