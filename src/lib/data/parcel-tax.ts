@@ -52352,7 +52352,7 @@ function sbCaUsd(raw: unknown): number | null {
 async function lookupSanBernardinoCa(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source =
     "San Bernardino County CA parcels (LandValue + ImprovementValue)";
@@ -52380,7 +52380,7 @@ async function lookupSanBernardinoCa(
       return {
         status: "unavailable",
         source,
-        note: "No San Bernardino County CA parcel matched this point.",
+        note: `No San Bernardino County CA parcel matched this point${address.trim() ? ` (${address.trim()})` : ""}.`,
       };
     }
     const pin = readAttr(attrs, "ParcelNumber");
