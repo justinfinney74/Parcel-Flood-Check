@@ -4192,3 +4192,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave29: Menominee·Pepin·Price·Richland·Rusk·Sawyer WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Menominee before Shawano; Pepin before Buffalo/Dane; Price before Lincoln; Richland before Vernon; Rusk/Sawyer before Chippewa |
+
+### Data-sourcing methods
+- **Menominee / Pepin / Price / Richland / Rusk / Sawyer WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1. Menominee grid addresses (`W2873 DODGE ROAD`) may miss the street-number LIKE and fall through to envelope/point.
+- Pepin is routed before Dane because Durand situs can include `MADISON`. Remaining after this wave: Taylor, Vilas, Washburn.
+- Smokes: W2873 Dodge Rd, Keshena → $148k / $147k; Durand 3rd Ave → $101k / $161k; Park Falls Whitmer → $104k / $165k; Richland Center Ward → $130k / $130k; Ladysmith Old 14 → $104k / $178k; Hayward Bay Ave → $230k / $232k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

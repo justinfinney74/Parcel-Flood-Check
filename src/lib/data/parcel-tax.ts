@@ -50923,6 +50923,104 @@ async function lookupMarquetteWi(
   });
 }
 
+/** ---- Wave29: Menominee·Pepin·Price·Richland·Rusk·Sawyer WI ---- */
+
+async function lookupMenomineeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Menominee",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Menominee County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.menominee.wi.us/",
+    coname: "MENOMINEE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupPepinWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Pepin",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Pepin County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.pepin.wi.us/",
+    coname: "PEPIN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupPriceWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Price",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Price County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.price.wi.us/",
+    coname: "PRICE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupRichlandWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Richland",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Richland County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.richland.wi.us/",
+    coname: "RICHLAND",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupRuskWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Rusk",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Rusk County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.ruskcounty.org/",
+    coname: "RUSK",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupSawyerWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Sawyer",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Sawyer County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.sawyercountygov.org/",
+    coname: "SAWYER",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57769,6 +57867,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLangladeWi(input.lat, input.lng, input.address);
   }
 
+  // Price (Park Falls) before Lincoln — north-central WI.
+  const priceWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("PARK FALLS") ||
+      addr.includes("PHILLIPS") ||
+      /\b54552\b/.test(addr) ||
+      /\b54555\b/.test(addr) ||
+      (input.lng >= -90.6 &&
+        input.lng <= -90.2 &&
+        input.lat >= 45.85 &&
+        input.lat <= 46.05 &&
+        !county.includes("ASHLAND") &&
+        !county.includes("SAWYER") &&
+        !county.includes("IRON")));
+  if (priceWiHint) {
+    return lookupPriceWi(input.lat, input.lng, input.address);
+  }
+
   // Lincoln (Merrill / Tomahawk) before Marathon — north-central WI.
   const lincolnWiHint =
     input.regionCode === "WI" &&
@@ -57944,6 +58060,24 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("WOOD")));
   if (juneauWiHint) {
     return lookupJuneauWi(input.lat, input.lng, input.address);
+  }
+
+  // Richland (Richland Center) before Vernon/Sauk/Iowa — southwest WI.
+  const richlandWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("RICHLAND CENTER") ||
+      addr.includes("RICHLAND") ||
+      /\b53581\b/.test(addr) ||
+      (input.lng >= -90.55 &&
+        input.lng <= -90.2 &&
+        input.lat >= 43.25 &&
+        input.lat <= 43.45 &&
+        !county.includes("SAUK") &&
+        !county.includes("IOWA") &&
+        !county.includes("VERNON") &&
+        !county.includes("CRAWFORD")));
+  if (richlandWiHint) {
+    return lookupRichlandWi(input.lat, input.lng, input.address);
   }
 
   // Vernon (Viroqua) before La Crosse/Monroe — southwest WI.
@@ -58351,6 +58485,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDoorWi(input.lat, input.lng, input.address);
   }
 
+  // Menominee (Keshena) before Shawano — north-central WI.
+  const menomineeWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("KESHENA") ||
+      addr.includes("NEOPIT") ||
+      /\b54135\b/.test(addr) ||
+      /\b54174\b/.test(addr) ||
+      (input.lng >= -88.8 &&
+        input.lng <= -88.45 &&
+        input.lat >= 44.8 &&
+        input.lat <= 45.1 &&
+        !county.includes("SHAWANO") &&
+        !county.includes("OCONTO") &&
+        !county.includes("LANGLADE")));
+  if (menomineeWiHint) {
+    return lookupMenomineeWi(input.lat, input.lng, input.address);
+  }
+
   // Shawano before Brown — north of Green Bay.
   const shawanoWiHint =
     input.regionCode === "WI" &&
@@ -58644,6 +58796,37 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBarronWi(input.lat, input.lng, input.address);
   }
 
+  // Rusk (Ladysmith) before Chippewa/Barron — northwest WI.
+  const ruskWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("LADYSMITH") ||
+      /\b54848\b/.test(addr) ||
+      (input.lng >= -91.2 &&
+        input.lng <= -90.9 &&
+        input.lat >= 45.4 &&
+        input.lat <= 45.55 &&
+        !county.includes("CHIPPEWA") &&
+        !county.includes("BARRON") &&
+        !county.includes("SAWYER")));
+  if (ruskWiHint) {
+    return lookupRuskWi(input.lat, input.lng, input.address);
+  }
+
+  // Sawyer (Hayward) before Rusk/Washburn — northwest WI.
+  const sawyerWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("HAYWARD") ||
+      /\b54843\b/.test(addr) ||
+      (input.lng >= -91.6 &&
+        input.lng <= -91.2 &&
+        input.lat >= 45.9 &&
+        input.lat <= 46.1 &&
+        !county.includes("WASHBURN") &&
+        !county.includes("BAYFIELD")));
+  if (sawyerWiHint) {
+    return lookupSawyerWi(input.lat, input.lng, input.address);
+  }
+
   // Chippewa Falls before Eau Claire — Chippewa Valley north.
   const chippewaWiHint =
     input.regionCode === "WI" &&
@@ -58679,6 +58862,24 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("CHIPPEWA")));
   if (dunnWiHint) {
     return lookupDunnWi(input.lat, input.lng, input.address);
+  }
+
+  // Pepin (Durand) before Buffalo/Dunn — west WI.
+  const pepinWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("DURAND") ||
+      addr.includes("PEPIN") ||
+      /\b54736\b/.test(addr) ||
+      /\b54759\b/.test(addr) ||
+      (input.lng >= -92.05 &&
+        input.lng <= -91.85 &&
+        input.lat >= 44.55 &&
+        input.lat <= 44.75 &&
+        !county.includes("BUFFALO") &&
+        !county.includes("DUNN") &&
+        !county.includes("PIERCE")));
+  if (pepinWiHint) {
+    return lookupPepinWi(input.lat, input.lng, input.address);
   }
 
   // Buffalo (Mondovi / Alma) before Trempealeau — west WI Mississippi.
