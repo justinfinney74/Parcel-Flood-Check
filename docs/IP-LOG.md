@@ -5507,3 +5507,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing owner names.
+
+## 2026-12-13 — Henrico County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHenricoVa` land + improvements + last sale; Glen Allen routing before Fairfax |
+
+### Data-sourcing methods
+- Henrico Tax_Parcels_and_CAMA_Data_External FeatureServer/0 — FULL_ADDRESS then envelope/point; current land/improvement assessed, last sale price/date, year built, living area, deed book/page. Owner names not on this extract.
+- Smoke: 11062 Greenwood Rd, Glen Allen VA 23059 → GPIN 775-770-3062, assessed $563,100. Fairfax Annandale, Virginia Beach, and Alexandria protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Henrico current assessed total; disclose last sale when present.
