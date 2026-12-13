@@ -49559,6 +49559,212 @@ async function lookupSantaClaraCityCa(
   }
 }
 
+/** City of Camarillo CA — public use-code parcel join LANDVAL+IMPVAL+owner. */
+const CAMARILLO_CA_PARCELS_URL =
+  "https://services8.arcgis.com/PkrzJzHkMFBtXrYx/arcgis/rest/services/City_of_Camarillo_Map/FeatureServer/4/query";
+const CAMARILLO_CA_OUT_FIELDS =
+  "APN,SITUS_ADDR,SITUS_NR,SITUS_DIR,SITUS_STRE,SITUS_TYP,NAME_1,LANDVAL,IMPVAL,YR_BLT,DT_SALE,ACREAGE,P_CITY,CodeDescp";
+
+function camarilloCaStreetName(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/\bN\b/g, "NORTH")
+    .replace(/\bS\b/g, "SOUTH")
+    .replace(/\bE\b/g, "EAST")
+    .replace(/\bW\b/g, "WEST");
+}
+
+function camarilloCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SITUS_NR") ?? "").trim();
+  const street = String(readAttr(attrs, "SITUS_STRE") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  const situs = String(readAttr(attrs, "SITUS_ADDR") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (numStr && situsNum !== numStr) return false;
+  const nameTokens = camarilloCaStreetName(name)
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (!nameTokens.length) return Boolean(situs);
+  const streetTokens = street.split(" ").filter(Boolean);
+  if (nameTokens.every((token, i) => streetTokens[i] === token)) return true;
+  return nameTokens.every((token) => situs.includes(token));
+}
+
+async function queryCamarilloCaMatches(
+  where: string,
+  numStr: string,
+  name: string,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(CAMARILLO_CA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", CAMARILLO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => camarilloCaMatches(attrs, numStr, name));
+}
+
+async function lookupCamarilloCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Camarillo CA parcel use-code join (LANDVAL+IMPVAL+owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const street = camarilloCaStreetName(name);
+    const stem = street.split(" ").find((token) => token.length >= 3) ?? street;
+    const safeNum = numStr.replace(/'/g, "''");
+    const safeStem = stem.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && stem) {
+      matched =
+        (await queryCamarilloCaMatches(
+          `SITUS_NR='${safeNum}' AND UPPER(SITUS_STRE) LIKE '%${safeStem}%'`,
+          numStr,
+          name,
+        )) ?? [];
+      if (matched.length === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        CAMARILLO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || camarilloCaMatches(pointAttrs, numStr, name))) {
+        const pointId = String(readAttr(pointAttrs, "APN") ?? "").trim();
+        if (
+          matched.length <= 1 ||
+          matched.some(
+            (row) => String(readAttr(row, "APN") ?? "").trim() === pointId,
+          )
+        ) {
+          attrs = pointAttrs;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Camarillo parcels share this street address and the point did not identify one of them."
+            : "No Camarillo parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const impr = num(readAttr(attrs, "IMPVAL"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [readAttr(attrs, "SITUS_ADDR"), "Camarillo", "CA"]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "NAME_1");
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const landUseRaw = readAttr(attrs, "CodeDescp");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Ventura",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: new Date().getUTCFullYear(),
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Camarillo assessed).`
+                : "Camarillo LANDVAL+IMPVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: sanJoseCaDate(readAttr(attrs, "DT_SALE")),
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cityofcamarillo.org/",
+        imapLabel: parcelId ? `Camarillo APN ${parcelId}` : "Camarillo parcels",
+        method:
+          "Exact SITUS_NR plus street-name tokens, then point fallback only if situs matches. Shared numbered addresses stay unavailable unless the point APN is one of the matches. LANDVAL>0: 26,178 of 27,463. County SDs/Parcels queries still return 500.",
+        disclaimer:
+          "Camarillo LANDVAL/IMPVAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Camarillo parcel request failed",
+    };
+  }
+}
+
 /** City of Thousand Oaks CA — Tyler parcel roll LandValue+ImprovementValue. */
 const THOUSAND_OAKS_CA_PARCELS_URL =
   "https://gis.toaks.gov/server/rest/services/CDD/TylerCSSDisplayMap/MapServer/3/query";
@@ -62942,6 +63148,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.05));
   if (riversideCaHint) {
     return lookupRiversideCa(input.lat, input.lng, input.address);
+  }
+
+  // Camarillo before Thousand Oaks and LA. County Ventura parcel queries still fail.
+  const camarilloCaNamed = addr.includes("CAMARILLO");
+  const camarilloCaZip = /\b9301[02]\b/.test(addr);
+  const camarilloCaBbox =
+    input.lng >= -119.12 &&
+    input.lng <= -118.95 &&
+    input.lat >= 34.18 &&
+    input.lat <= 34.27;
+  if (
+    input.regionCode === "CA" &&
+    (camarilloCaNamed ||
+      camarilloCaZip ||
+      (camarilloCaBbox &&
+        !addr.includes("THOUSAND OAKS") &&
+        !addr.includes("OXNARD")))
+  ) {
+    const camarillo = await lookupCamarilloCa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (camarillo.status === "ok" || camarilloCaNamed || camarilloCaZip) {
+      return camarillo;
+    }
   }
 
   // Thousand Oaks before LA: 91320/91360/91361/91362 and the west-valley bbox sit inside the LA zip/bbox net.

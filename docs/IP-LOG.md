@@ -5062,3 +5062,26 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; SLO County countywide assessed REST missing; Pawtucket citywide CAMA still partial; other RI towns without a reachable valued public REST layer.
+
+## 2026-12-13 — Camarillo assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCamarilloCa` LANDVAL+IMPVAL+owner |
+| `src/lib/data/parcel-tax.ts` | Camarillo routing before Thousand Oaks and the LA zip net |
+
+### Data-sourcing methods
+- Public AGOL `services8.arcgis.com/PkrzJzHkMFBtXrYx/.../City_of_Camarillo_Map/FeatureServer/4` publishes APN, SITUS_ADDR, SITUS_NR, SITUS_STRE, NAME_1, LANDVAL, IMPVAL, YR_BLT, DT_SALE, ACREAGE, P_CITY, and CodeDescp. Count 27,463. LANDVAL>0: 26,178. String L_V/I_V repeat the same amounts. Sale price is not on the extract. DT_SALE is YYYYMMDD.
+- Address query uses exact SITUS_NR and street-name stem. Direction abbreviations are restored before matching. Point fallback is kept only when situs still matches. Three numbered addresses are shared by two parcels; those stay unavailable unless the point APN is one of the matches.
+- Camarillo routes before Thousand Oaks. Named Camarillo and zips 93010/93012 stay on this layer. Thousand Oaks `140 E Thousand Oaks Blvd` still returns 6269214.
+- County `maps.ventura.org` SDs/Parcels still exposes L_V and I_V, but query and identify still return 500. QOZ_Parcels query remains unable to complete.
+
+### Samples
+- `716 Carmen Dr, Camarillo, CA 93010` → APN 165018201 / land 344644 + improvements 185574 = 530218.
+- `728 Carmen Dr, Camarillo, CA 93010` → APN 165018202 / 338488.
+- `264 Dawson Dr, Camarillo, CA 93012` → APN 162018302 / 32338.
+- `634 Camino Tierra Santa` shares a situs across several parcels. The point sample returned APN 157023003 / 311994.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Oxnard/Simi Valley assessed REST missing; SLO County countywide assessed REST missing.
