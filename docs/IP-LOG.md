@@ -4742,3 +4742,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Lincoln County WI GIS Viewer.
+
+## 2026-12-13 — Shawano County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupShawanoWi` statewide WI parcels CONAME=SHAWANO; ESTFMKVALUE + CNTASSDVALUE; routing before Oconto/Langlade |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='SHAWANO' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 383 Mills Street, Shawano WI 54166 → PARCELID 281391400110, ESTFMKVALUE $170,100, CNTASSDVALUE $144,900, owner PHILLIP A LANE; PAIGE B LANE. Lincoln Merrill protect still green. Oconto Abrams protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Shawano County GIS viewer.
