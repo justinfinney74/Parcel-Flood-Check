@@ -3334,3 +3334,25 @@ No formula change.
 - `npx tsx scripts/smoke-fl-remaining-owner-sale.ts` → **20/20 counties** each returned owner+legal+priced sale on at least one public sample (civic/gov parcels may still show SALE_PRC 0).
 - Examples: Collier 850 5th Ave S **$80k**; Duval 6061 Gate Pkwy **$47.56M**; Pinellas 1924 Hastings Dr **$173k**; Polk 23535 US 27 **$47.96M**; Orange 55 W Church **$144.2M**; Palm Beach Health fallback CityPlace **$126.5M**.
 - `npm run build` green.
+
+## 2026-12-13 — Remaining FL city-hint Health fallback + neighbor routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Production `geocode.city` aliases for remaining-metro Health recovery; Orange City → Volusia; Santa Rosa Beach not Santa Rosa; Milton not Escambia bbox; Lake Worth/Park not Lake |
+| `scripts/smoke-fl-remaining-owner-sale.ts` | Adds Orange City / Lake Worth / Diamante samples |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. City aliases (Lake Worth, Orange City, Holmes Beach, Bay Pines, Pembroke Pines, …) map to remaining counties so Palm Beach PAO fetch-fail still queries Health MapServer/49.
+- Routing only for PR #10 neighbors: Santa Rosa Beach stays Walton; Milton / Gulf Breeze / Navarre stay off Escambia bbox. No new PR #10 adapter work.
+
+### Smoke
+- City-hint Orange City now resolves Volusia `205 E GRAVES AV` / CITY OF ORANGE CITY (was Orange OCPA).
+- Lake Worth city hint now Health-falls-back to `414 LAKE AVE` / LAKE WORTH CITY OF LESSOR after Palm Beach PAO `fetch failed`.
+- Santa Rosa Beach now routes Walton; Milton now routes Santa Rosa (PR #10 adapters unchanged).
+- `npx tsx scripts/smoke-fl-remaining-owner-sale.ts` → **21/21 counties** (20 remaining + Seminole) owner+legal+priced sale. Examples: Broward Pembroke **$193.5M**; Duval Gate Pkwy **$47.56M**; Lee Diamante **$162.48M**; Miami-Dade Bay Harbor **$800k**; Palm Beach CityPlace **$126.5M**; Volusia Daytona **$26.4M**; Seminole Fairfield **$99,900**.
+- `npm run build` green.
+- Whole-token house#+stem filter keeps `850 5TH` off `850 105TH` and `1219 3RD` off Palmetto `1219 E 3RD ST`. Collier residential Health sale `645 Rudder Rd` **$425k**; earlier `$80k` on 850 5th was the 105th Ave parcel.
+- Monroe Current_Parcels `ADD1` is often owner mail. Key West hits whose legal does not start with `KW` are dropped so Health MapServer/43 can supply courthouse situs `500 WHITEHEAD ST` legal `KW PT JACKSON SQ`. Residential Monroe samples: `1009 Whitehead St` **$456k**, `1704 Bahama Dr` **$400k**.
+- Additional remaining-metro residential Health sales: Hillsborough `2102 W Cypress St` **$73k**; Lake `214 Banning Beach Rd` **$435k**; Manatee `1317 E 32nd Ave` **$33.5k**; Bay Harbor `10101 E Broadview Dr` **$800k**.

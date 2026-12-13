@@ -13058,7 +13058,23 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     .replace(/^SAINT /, "ST ")
     .replace(/\s+/g, " ")
     .trim();
-  if (n === "DADE" || n === "MIAMI DADE" || n === "MIAMI-DADE" || n === "MIAMI") {
+  if (
+    n === "DADE" ||
+    n === "MIAMI DADE" ||
+    n === "MIAMI-DADE" ||
+    n === "MIAMI" ||
+    n === "MIAMI BEACH" ||
+    n === "HIALEAH" ||
+    n === "CORAL GABLES" ||
+    n === "HOMESTEAD" ||
+    n === "DORAL" ||
+    n === "AVENTURA" ||
+    n === "NORTH MIAMI" ||
+    n === "MIAMI GARDENS" ||
+    n === "KEY BISCAYNE" ||
+    n === "BAY HARBOR ISLANDS" ||
+    n === "BAY HARBOR"
+  ) {
     return "MIAMI-DADE";
   }
   if (
@@ -13067,15 +13083,45 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     n === "BOCA RATON" ||
     n === "DELRAY BEACH" ||
     n === "BOYNTON BEACH" ||
-    n === "JUPITER"
+    n === "JUPITER" ||
+    n === "LAKE WORTH" ||
+    n === "LAKE WORTH BEACH" ||
+    n === "LAKE PARK" ||
+    n === "PALM BEACH GARDENS" ||
+    n === "WELLINGTON" ||
+    n === "ROYAL PALM BEACH" ||
+    n === "GREENACRES" ||
+    n === "LANTANA" ||
+    n === "RIVIERA BEACH" ||
+    n === "NORTH PALM BEACH"
   ) {
     return "PALM BEACH";
   }
-  if (n === "FORT LAUDERDALE" || n === "FT LAUDERDALE" || n === "HOLLYWOOD") {
+  if (
+    n === "FORT LAUDERDALE" ||
+    n === "FT LAUDERDALE" ||
+    n === "HOLLYWOOD" ||
+    n === "PEMBROKE PINES" ||
+    n === "PLANTATION" ||
+    n === "DAVIE" ||
+    n === "CORAL SPRINGS" ||
+    n === "POMPANO BEACH" ||
+    n === "MIRAMAR" ||
+    n === "SUNRISE" ||
+    n === "DEERFIELD BEACH" ||
+    n === "WESTON" ||
+    n === "LAUDERHILL"
+  ) {
     return "BROWARD";
   }
-  if (n === "JACKSONVILLE") return "DUVAL";
-  if (n === "TAMPA" || n === "TEMPLE TERRACE" || n === "PLANT CITY") {
+  if (n === "JACKSONVILLE" || n === "JACKSONVILLE BEACH") return "DUVAL";
+  if (
+    n === "TAMPA" ||
+    n === "TEMPLE TERRACE" ||
+    n === "PLANT CITY" ||
+    n === "BRANDON" ||
+    n === "RIVERVIEW"
+  ) {
     return "HILLSBOROUGH";
   }
   if (n === "GAINESVILLE") return "ALACHUA";
@@ -13086,20 +13132,55 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   if (n === "PALM COAST" || n === "BUNNELL" || n === "FLAGLER BEACH") {
     return "FLAGLER";
   }
-  if (n === "BAY HARBOR ISLANDS" || n === "BAY HARBOR") return "MIAMI-DADE";
   if (n === "NAPLES" || n === "MARCO ISLAND") return "COLLIER";
   if (n === "PENSACOLA") return "ESCAMBIA";
-  if (n === "TAVARES" || n === "LEESBURG" || n === "CLERMONT") return "LAKE";
-  if (n === "FORT MYERS" || n === "FT MYERS" || n === "CAPE CORAL") return "LEE";
-  if (n === "BRADENTON") return "MANATEE";
+  if (
+    n === "TAVARES" ||
+    n === "LEESBURG" ||
+    n === "CLERMONT" ||
+    n === "EUSTIS" ||
+    n === "MOUNT DORA"
+  ) {
+    return "LAKE";
+  }
+  if (
+    n === "FORT MYERS" ||
+    n === "FT MYERS" ||
+    n === "CAPE CORAL" ||
+    n === "LEHIGH ACRES" ||
+    n === "BONITA SPRINGS"
+  ) {
+    return "LEE";
+  }
+  if (
+    n === "BRADENTON" ||
+    n === "HOLMES BEACH" ||
+    n === "PALMETTO" ||
+    n === "ANNA MARIA"
+  ) {
+    return "MANATEE";
+  }
   if (n === "OCALA") return "MARION";
   if (n === "KEY WEST" || n === "MARATHON") return "MONROE";
-  if (n === "ORLANDO" || n === "WINTER PARK") return "ORANGE";
+  if (
+    n === "ORLANDO" ||
+    n === "WINTER PARK" ||
+    n === "APOPKA" ||
+    n === "OCOEE" ||
+    n === "WINTER GARDEN"
+  ) {
+    return "ORANGE";
+  }
   if (
     n === "CLEARWATER" ||
     n === "ST PETERSBURG" ||
     n === "SAINT PETERSBURG" ||
-    n === "LARGO"
+    n === "LARGO" ||
+    n === "DUNEDIN" ||
+    n === "TARPON SPRINGS" ||
+    n === "PALM HARBOR" ||
+    n === "BAY PINES" ||
+    n === "PINELLAS PARK"
   ) {
     return "PINELLAS";
   }
@@ -13113,7 +13194,20 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   ) {
     return "POLK";
   }
-  if (n === "DELAND" || n === "DAYTONA BEACH" || n === "DAYTONA") return "VOLUSIA";
+  if (
+    n === "DELAND" ||
+    n === "DAYTONA BEACH" ||
+    n === "DAYTONA" ||
+    n === "ORANGE CITY" ||
+    n === "PORT ORANGE" ||
+    n === "ORMOND BEACH" ||
+    n === "NEW SMYRNA BEACH" ||
+    n === "EDGEWATER" ||
+    n === "DELTONA"
+  ) {
+    return "VOLUSIA";
+  }
+  if (n === "VENICE" || n === "NORTH PORT") return "SARASOTA";
   if (REMAINING_FL_HEALTH[n]) return n;
   return null;
 }
@@ -13148,10 +13242,21 @@ function scoreFlHealthSitus(
   const tokens = parts.name.split(/\s+/).filter(Boolean);
   const stem =
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
-  if (stem && situs.includes(stem)) score += 4;
+  const situsTokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (stem && situsTokens.includes(stem)) score += 6;
+  else if (stem && situs.includes(stem)) score += 1;
   for (const t of tokens) {
-    if (t.length > 1 && situs.includes(t)) score += 1;
+    if (t.length > 1 && situsTokens.includes(t)) score += 2;
   }
+  const city = String(readAttr(attrs, "PHY_CITY") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (city && address.toUpperCase().includes(city)) score += 5;
+  const suffix = (address.split(",")[0] ?? "")
+    .toUpperCase()
+    .match(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b/);
+  if (suffix && situsTokens.includes(suffix[1])) score += 4;
   const sale = num(readAttr(attrs, "SALE_PRC1"));
   if (sale != null && sale > 0) score += 1;
   return score;
@@ -13202,6 +13307,12 @@ async function queryRemainingFlHealthAttrs(
     ).replace(/'/g, "''");
     const nums = [parts.num, parts.num.padStart(5, "0")];
     for (const numTok of [...new Set(nums)]) {
+      const exact = await queryFlHealthFeatures(spec.layerId, {
+        where: `PHY_ADDR1 LIKE '${numTok} ${stem}%'`,
+        resultRecordCount: "8",
+      });
+      hits.push(...exact);
+      if (hits.length) break;
       const rows = await queryFlHealthFeatures(spec.layerId, {
         where: `PHY_ADDR1 LIKE '${numTok} %${stem}%'`,
         resultRecordCount: "8",
@@ -13226,10 +13337,30 @@ async function queryRemainingFlHealthAttrs(
     return got == null || got === spec.coNo;
   });
   if (!guarded.length) return null;
-  guarded.sort(
+  const stem = parts
+    ? parts.name
+        .split(/\s+/)
+        .filter(Boolean)
+        .find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? parts.name
+    : "";
+  const exact = guarded.filter((attrs) => {
+    if (!parts || !stem) return false;
+    const situs = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const tokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+    const house = tokens[0] ?? "";
+    return (
+      (house === parts.num || house === parts.num.padStart(5, "0")) &&
+      tokens.includes(stem)
+    );
+  });
+  const pool = exact.length ? exact : guarded;
+  pool.sort(
     (a, b) => scoreFlHealthSitus(b, address) - scoreFlHealthSitus(a, address),
   );
-  return guarded[0] ?? null;
+  return pool[0] ?? null;
 }
 
 function remainingFlHealthRecord(
@@ -13329,10 +13460,44 @@ function remainingFlHealthRecord(
   };
 }
 
+function remainingFlSitusLooksOff(
+  record: ParcelTaxRecord,
+  address: string,
+): boolean {
+  const parts = parseStreetParts(address);
+  if (!parts) return false;
+  const situs = (record.situsAddress ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!situs) return true;
+  const houseOk =
+    situs.startsWith(`${parts.num} `) ||
+    situs.startsWith(`0${parts.num} `) ||
+    situs.includes(` ${parts.num} `);
+  if (!houseOk) return true;
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
+  const situsTokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
+  return Boolean(stem) && !situsTokens.includes(stem);
+}
+
 function mergeRemainingFlHealth(
   current: ParcelTaxRecord,
   health: ParcelTaxRecord,
+  address?: string,
 ): ParcelTaxRecord {
+  if (
+    address &&
+    remainingFlSitusLooksOff(current, address) &&
+    !remainingFlSitusLooksOff(health, address)
+  ) {
+    return {
+      ...health,
+      method: `${health.method} Replaced mismatched county situs with Health extract.`,
+    };
+  }
   const priced = (rows: ParcelTransferRow[] | undefined) =>
     (rows ?? []).filter((r) => r.amountUsd != null && r.amountUsd > 0);
   const currentPriced = priced(current.priorSaleHistory);
@@ -13390,6 +13555,7 @@ async function deepenRemainingFlHealth(
     !result.data ||
     !result.data.ownerName ||
     !result.data.legalDescription ||
+    remainingFlSitusLooksOff(result.data, input.address) ||
     !(
       (result.data.lastSalePriceUsd != null && result.data.lastSalePriceUsd > 0) ||
       (result.data.priorSaleHistory ?? []).some(
@@ -13412,7 +13578,7 @@ async function deepenRemainingFlHealth(
       data: health,
     };
   }
-  const merged = mergeRemainingFlHealth(result.data, health);
+  const merged = mergeRemainingFlHealth(result.data, health, input.address);
   return {
     ...result,
     status: "ok",
@@ -18166,7 +18332,25 @@ async function queryMonroeFlByAddress(
       error?: unknown;
     };
     if (json.error) return null;
-    return json.features?.[0]?.attributes ?? null;
+    const city = (address.split(",")[1] ?? "").trim().toUpperCase();
+    const rows = (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a): a is Record<string, unknown> => Boolean(a));
+    const ranked = rows
+      .map((attrs) => {
+        const legal = String(readAttr(attrs, "LEGAL1") ?? "").toUpperCase();
+        const rowCity = String(readAttr(attrs, "CITY") ?? "").toUpperCase();
+        let score = 0;
+        if (city && rowCity.includes(city)) score += 2;
+        if (city.includes("KEY WEST") && legal.startsWith("KW")) score += 6;
+        // ADD1 is often the owner mailing address (courthouse mail at 500 Whitehead).
+        if (city.includes("KEY WEST") && !legal.startsWith("KW")) score -= 8;
+        return { attrs, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    const best = ranked[0];
+    if (!best || best.score < 0) return null;
+    return best.attrs;
   } catch {
     return null;
   }
@@ -32945,6 +33129,9 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LARGO") ||
       addr.includes("PINELLAS") ||
       addr.includes("PALM HARBOR") ||
+      addr.includes("BAY PINES") ||
+      addr.includes("DUNEDIN") ||
+      addr.includes("TARPON SPRINGS") ||
       /\b337[0-9]{2}\b/.test(addr) ||
       (input.lng >= -82.85 &&
         input.lng <= -82.55 &&
@@ -32982,6 +33169,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("BOYNTON BEACH") ||
       addr.includes("JUPITER") ||
       addr.includes("PALM BEACH") ||
+      addr.includes("LAKE WORTH") ||
+      addr.includes("LAKE PARK") ||
+      addr.includes("WELLINGTON") ||
+      addr.includes("PALM BEACH GARDENS") ||
       /\b334[0-9]{2}\b/.test(addr) ||
       // Palm Beach County approx bbox
       (input.lng >= -80.45 &&
@@ -33749,18 +33940,22 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CASSELBERRY") ||
       addr.includes("WINTER SPRINGS") ||
       addr.includes("OVIEDO") ||
-      /\b327(01|07|08|14|15|16|18|30|32|33|46|50|65|71|73|79|95)\b/.test(addr) ||
+      (/\b327(01|07|08|14|15|16|18|30|32|33|46|50|65|71|73|79|95)\b/.test(addr) &&
+        !/\b337[0-9]{2}\b/.test(addr)) ||
       (input.lng >= -81.5 &&
         input.lng <= -81.05 &&
         input.lat >= 28.6 &&
-        input.lat <= 28.9));
+        input.lat <= 28.9 &&
+        !/\b337[0-9]{2}\b/.test(addr)));
   if (seminoleBeforeOrangeHint) {
     return lookupSeminoleFl(input.lat, input.lng, input.address);
   }
 
   const orangeFlHint =
     input.regionCode === "FL" &&
-    ((county.includes("ORANGE") && !county.includes("ORANGE PARK")) ||
+    ((county.includes("ORANGE") &&
+      !county.includes("ORANGE PARK") &&
+      !county.includes("ORANGE CITY")) ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
       addr.includes("APOPKA") ||
@@ -33819,7 +34014,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const leeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("LEE") ||
+    ((county.includes("LEE") && !county.includes("LEESBURG")) ||
       addr.includes("FORT MYERS") ||
       addr.includes("FT MYERS") ||
       addr.includes("CAPE CORAL") ||
@@ -33863,6 +34058,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ORMOND") ||
       addr.includes("NEW SMYRNA") ||
       addr.includes("PORT ORANGE") ||
+      addr.includes("ORANGE CITY") ||
       addr.includes("EDGEWATER") ||
       (/\b321[0-9]{2}\b/.test(addr) &&
         !/\b3213[0-9]\b/.test(addr) &&
@@ -33890,6 +34086,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("DADE CITY") ||
       addr.includes("LAND O LAKES") ||
       addr.includes("HOLIDAY") ||
+      addr.includes("BAYONET POINT") ||
+      addr.includes("HUDSON") ||
       /\b346[0-9]{2}\b/.test(addr) ||
       // Pasco County approx bbox
       (input.lng >= -82.85 &&
@@ -33943,7 +34141,11 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "FL" &&
     ((county.includes("LAKE") &&
       !county.includes("LAKE WALES") &&
-      !county.includes("LAKE CITY")) ||
+      !county.includes("LAKE CITY") &&
+      !county.includes("LAKE WORTH") &&
+      !county.includes("LAKE PARK") &&
+      !county.includes("LAKE PLACID") &&
+      !county.includes("LAKE BUTLER")) ||
       addr.includes("LEESBURG") ||
       addr.includes("CLERMONT") ||
       addr.includes("EUSTIS") ||
@@ -34051,7 +34253,10 @@ async function lookupParcelTaxAdapters(input: {
 
   const bayFlHint =
     input.regionCode === "FL" &&
-    ((county.includes("BAY") && !county.includes("BAY HARBOR")) ||
+    ((county.includes("BAY") &&
+      !county.includes("BAY HARBOR") &&
+      !county.includes("BAYONET") &&
+      !county.includes("BAY PINES")) ||
       addr.includes("PANAMA CITY") ||
       addr.includes("LYNN HAVEN") ||
       addr.includes("CALLAWAY") ||
@@ -34135,7 +34340,15 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -87.65 &&
         input.lng <= -87.0 &&
         input.lat >= 30.25 &&
-        input.lat <= 30.75));
+        input.lat <= 30.75 &&
+        !county.includes("SANTA ROSA") &&
+        !county.includes("MILTON") &&
+        !addr.includes("MILTON") &&
+        !addr.includes("SANTA ROSA") &&
+        !addr.includes("GULF BREEZE") &&
+        !addr.includes("NAVARRE") &&
+        !/\b3256[0-9]\b/.test(addr) &&
+        !/\b3257[0-9]\b/.test(addr)));
   if (escambiaFlHint) {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
   }
@@ -34177,7 +34390,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const santaRosaFlHint =
     input.regionCode === "FL" &&
-    (county.includes("SANTA ROSA") ||
+    ((county.includes("SANTA ROSA") && !county.includes("SANTA ROSA BEACH")) ||
       addr.includes("MILTON") ||
       addr.includes("GULF BREEZE") ||
       addr.includes("NAVARRE") ||
@@ -34343,7 +34556,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const jacksonFlHint =
     input.regionCode === "FL" &&
-    (county.includes("JACKSON") ||
+    ((county.includes("JACKSON") && !county.includes("JACKSONVILLE")) ||
       addr.includes("MARIANNA") ||
       addr.includes("GRACEVILLE") ||
       /\b3244[0-9]\b/.test(addr) ||
@@ -34536,7 +34749,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const gulfFlHint =
     input.regionCode === "FL" &&
-    (county.includes("GULF") ||
+    ((county.includes("GULF") && !county.includes("GULF BREEZE")) ||
       addr.includes("PORT ST JOE") ||
       addr.includes("PORT SAINT JOE") ||
       addr.includes("WEWAHITCHKA") ||
@@ -34599,7 +34812,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const holmesFlHint =
     input.regionCode === "FL" &&
-    (county.includes("HOLMES") ||
+    ((county.includes("HOLMES") && !county.includes("HOLMES BEACH")) ||
       addr.includes("BONIFAY") ||
       /\b3242[5]\b/.test(addr) ||
       (input.lng >= -85.9 &&
