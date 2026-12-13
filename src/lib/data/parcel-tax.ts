@@ -51216,6 +51216,199 @@ async function lookupVirginiaBeachVa(
   }
 }
 
+/** Hamilton County TN parcels — APPVALUE + ASSVALUE + sales. */
+const HAMILTON_TN_PARCELS_URL =
+  "https://gis.hamiltontn.gov/server/rest/services/Parcels/MapServer/0/query";
+const HAMILTON_TN_OUT_FIELDS =
+  "GISLINK,OWNERNAME1,OWNERNAME2,ADDRESS,LANDVALUE,BUILDVALUE,APPVALUE,ASSVALUE,CALCACRES,SALE1DATE,SALE1CONSD,SALE1BOOK,SALE1PAGE,LEGALDESC1,PROPTYPE,LUCODE";
+
+async function queryHamiltonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HAMILTON_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND APPVALUE>0`,
+  );
+  url.searchParams.set("outFields", HAMILTON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHamiltonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hamilton County TN parcels (APPVALUE + ASSVALUE)";
+  try {
+    const attrs =
+      (await queryHamiltonTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HAMILTON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HAMILTON_TN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAMILTON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const apr = attrs ? num(readAttr(attrs, "APPVALUE")) : null;
+    if (!attrs || apr == null || apr <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hamilton County TN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GISLINK");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const marketUsd = Math.round(apr);
+    const assd = num(readAttr(attrs, "ASSVALUE"));
+    const assessedUsd = assd != null && assd > 0 ? Math.round(assd) : marketUsd;
+    const owner1 = readAttr(attrs, "OWNERNAME1");
+    const owner2 = readAttr(attrs, "OWNERNAME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "CALCACRES"));
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const bldg = num(readAttr(attrs, "BUILDVALUE"));
+    const salePrice = num(readAttr(attrs, "SALE1CONSD"));
+    const saleMs = num(readAttr(attrs, "SALE1DATE"));
+    const saleDate =
+      saleMs != null && saleMs > Date.UTC(1950, 0, 1)
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "SALE1BOOK");
+    const page = readAttr(attrs, "SALE1PAGE");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "hamilton-tn-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Hamilton SALE1DATE / SALE1CONSD / SALE1BOOK-PAGE",
+            },
+          ]
+        : [];
+    const use = readAttr(attrs, "LUCODE") ?? readAttr(attrs, "PROPTYPE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hamilton",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, CHATTANOOGA, TN`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Hamilton APPVALUE). ASSVALUE is the assessed fraction.`
+                : "Hamilton APPVALUE — educational appraisal; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? `Use ${String(use).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.hamiltontn.gov/Assessor.aspx",
+        imapLabel: idStr
+          ? `Hamilton County parcel ${idStr}`
+          : "Hamilton County Assessor",
+        method:
+          "ADDRESS then envelope/point on Hamilton Parcels MapServer/0 (APPVALUE + ASSVALUE + SALE1).",
+        disclaimer:
+          "Hamilton County appraisal/assessed values and last sale are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Hamilton County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "LEGALDESC1") != null
+            ? String(readAttr(attrs, "LEGALDESC1")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.deedRef != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hamilton County TN parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -66444,6 +66637,33 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.65));
   if (washingtonTnHint) {
     return lookupWashingtonTn(input.lat, input.lng, input.address);
+  }
+
+  // Hamilton / Chattanooga before Nashville.
+  const hamiltonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("HAMILTON") ||
+      addr.includes("CHATTANOOGA") ||
+      addr.includes("EAST RIDGE") ||
+      addr.includes("RED BANK") ||
+      addr.includes("SIGNAL MOUNTAIN") ||
+      addr.includes("SODDY") ||
+      addr.includes("COLLEGEDALE") ||
+      addr.includes("LOOKOUT MOUNTAIN") ||
+      /\b374[0-9]{2}\b/.test(addr) ||
+      /\b37343\b/.test(addr) ||
+      /\b37350\b/.test(addr) ||
+      /\b37363\b/.test(addr) ||
+      /\b37377\b/.test(addr) ||
+      /\b37379\b/.test(addr) ||
+      (input.lng >= -85.5 &&
+        input.lng <= -85.0 &&
+        input.lat >= 34.98 &&
+        input.lat <= 35.4 &&
+        !county.includes("DAVIDSON") &&
+        !addr.includes("NASHVILLE")));
+  if (hamiltonTnHint) {
+    return lookupHamiltonTn(input.lat, input.lng, input.address);
   }
 
   const nashvilleHint =
