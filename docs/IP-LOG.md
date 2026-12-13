@@ -3687,3 +3687,18 @@ No formula change.
 - Miami-Dade PaParcel stores `SE 1 AVE` without the ordinal; a countywide neighbor without city kept Hialeah `21 SE 1 AVE`.
 - Pasco assemblage layer publishes `8224 LITTLE ROAD` and not `7530 Little Rd`; the closest published house on that street is used when the exact house is absent.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Volusia direction rank and Health suffix aliases
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Volusia Open Data address ranking keeps the searched direction and city, then falls back to the closest same-direction house on that street. FDOR Health scoring treats `AV`/`BV` as `AVE`/`BLVD`, counts zero-padded houses such as `00212`, and queries same-direction street neighbors so an opposite-direction house does not win |
+| `scripts/smoke-pr2-gaps.ts` | Volusia DeLand W Indiana sample |
+
+### Data-sourcing methods
+- Volusia Open_Data_3 FeatureServer/34 publishes both `123 E INDIANA AVE` and `123 W INDIANA AVE`; house-delta ranking previously kept the first `123` hit.
+- `315 N WOODLAND BLVD` is unpublished; Open Data has `312 N WOODLAND BLVD` on the searched side and `315 S WOODLAND BLVD` on the opposite side.
+- Martin Health/41 publishes `935 SE OSCEOLA AV`; `1 SE Osceola Ave` previously kept `1 SW OSCEOLA ST` because `AV` did not match suffix `AVE` and the opposite-direction house had delta 0.
+- Citrus Health/8 publishes `00212 W MAIN ST` and no Inverness `S MAIN` row for that house.
+- Public GIS only; no MLS.

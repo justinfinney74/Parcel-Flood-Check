@@ -12833,9 +12833,31 @@ function fdorTokenHit(phy: string, token: string): boolean {
     W: "WEST",
   };
   const word = dirWord[token];
-  if (!word) return false;
-  const wordEsc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|\\s)${wordEsc}(?:\\s|$)`).test(phy);
+  if (word) {
+    const wordEsc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?:^|\\s)${wordEsc}(?:\\s|$)`).test(phy)) return true;
+  }
+  // Health extracts often store AV / BV / ST instead of AVE / BLVD / STREET.
+  const suffixAlias: Record<string, string[]> = {
+    AVE: ["AV", "AVENUE"],
+    AV: ["AVE", "AVENUE"],
+    BLVD: ["BV", "BOULEVARD"],
+    BV: ["BLVD", "BOULEVARD"],
+    ST: ["STREET"],
+    STREET: ["ST"],
+    DR: ["DRIVE"],
+    DRIVE: ["DR"],
+    RD: ["ROAD"],
+    ROAD: ["RD"],
+    CT: ["COURT"],
+    COURT: ["CT"],
+    LN: ["LANE"],
+    PL: ["PLACE"],
+  };
+  return (suffixAlias[token] ?? []).some((alias) => {
+    const aliasEsc = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|\\s)${aliasEsc}(?:\\s|$)`).test(phy);
+  });
 }
 
 /** Keep county address hits on the searched street; direction tokens are not stems. */
@@ -12857,10 +12879,13 @@ function pickCountyAddressHit(
     if (!stemHit) continue;
     const dirHit =
       hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+    // Same house on the opposite side of the street is the wrong parcel
+    // when the searched direction is published (123 W Indiana vs 123 E Indiana).
+    if (hints.dirs.length > 0 && !dirHit) continue;
     const houseHit =
       situs === parts.num ||
       situs.startsWith(`${parts.num} `) ||
-      new RegExp(`(?:^|\\s)${parts.num}(?:\\s|$)`).test(situs);
+      new RegExp(`(?:^|\\s)0*${parts.num}(?:\\s|$)`).test(situs);
     // WASHINGTON must not match PAUL WASHINGTON when the searched street is Washington Ave.
     if (!countyExactStreet(situs, address)) continue;
     const score = houseHit && dirHit ? 0 : houseHit ? 1 : dirHit ? 2 : 3;
@@ -13015,8 +13040,15 @@ function fdorSitusScore(
   // even when the house number matches (Belle Glade 110 vs Jupiter 110).
   // Same ZIP or a local alias (KEY HAVEN for KEY WEST) stays compatible.
   if (city && phyCity && !cityOk) return 40;
-  const houseOnly = phy === house;
-  const housePrefix = phy === house || phy.startsWith(`${house} `);
+  const phyHouse = phy.match(/^0*(\d+)\b/);
+  const houseOnly = phy === house || (phyHouse != null && String(Number(phyHouse[1])) === String(Number(house)) && phy === phyHouse[0]);
+  // Citrus Health publishes zero-padded houses (`00212 W MAIN ST`).
+  const housePrefix =
+    phy === house ||
+    phy.startsWith(`${house} `) ||
+    (phyHouse != null &&
+      String(Number(phyHouse[1])) === String(Number(house)) &&
+      (phy === phyHouse[0] || phy.startsWith(`${phyHouse[0]} `)));
   // Token match so OAK does not steal SHADOW OAK, and SHORE does not steal BAYSHORE.
   const streetTokens = streetName.toUpperCase().split(/\s+/).filter(Boolean);
   const roadNums = streetTokens.filter((t) => /^\d+$/.test(t) && t !== house);
@@ -13094,6 +13126,14 @@ async function queryFdorCadastralByAddress(
         `${filterClause}${cityClause}PHY_ADDR1 LIKE '%${variant}%'`,
       ];
     }),
+    // Same-direction street neighbors beat an opposite-direction house
+    // (`1 SE Osceola Ave` vs `1 SW OSCEOLA ST`).
+    ...fdorStreetHints(fdorStreetLine(address)).dirs.flatMap((dir) =>
+      variants.map(
+        (variant) =>
+          `${filterClause}${cityClause}PHY_ADDR1 LIKE '% ${dir} ${variant}%'`,
+      ),
+    ),
   ];
   let best: { attrs: Record<string, unknown>; score: number; delta: number; unit?: boolean } | null = null;
   for (const where of queries) {
@@ -13104,7 +13144,7 @@ async function queryFdorCadastralByAddress(
       opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
     );
     url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("resultRecordCount", "40");
     url.searchParams.set("orderByFields", "JV DESC");
     url.searchParams.set("f", "json");
     try {
@@ -13598,36 +13638,43 @@ async function queryVolusiaByAddress(
   if (!stem) return null;
   const city = fdorCityFromAddress(address);
   const cityClause = city ? ` AND UPPER(CITYNAME) LIKE '${city.replace(/'/g, "''")}%'` : "";
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  const dir = hints.dirs[0] ?? "";
+  const situsOf = (attrs: Record<string, unknown>) =>
+    String(readAttr(attrs, "ADDRFULL") ?? readAttr(attrs, "ADRSTR") ?? "");
+  const house = Number(parts.num);
+  const bandLo = Math.max(0, house - 250);
+  const bandHi = house + 250;
+  const neighborWhere = dir
+    ? `ADRNO>=${bandLo} AND ADRNO<=${bandHi} AND UPPER(ADDRFULL) LIKE '% ${dir} ${stem}%'${cityClause}`
+    : `ADRNO>=${bandLo} AND ADRNO<=${bandHi} AND UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`;
   const queries = [
-    `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`,
-    `UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`,
+    {
+      where: `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`,
+      count: "20",
+      neighbor: false,
+    },
+    { where: neighborWhere, count: "40", neighbor: true },
   ];
-  let bestAttrs: Record<string, unknown> | null = null;
-  let bestDelta = Number.POSITIVE_INFINITY;
-  for (const where of queries) {
+  for (const query of queries) {
     const url = new URL(VOLUSIA_PARCELS_URL);
-    url.searchParams.set("where", where);
+    url.searchParams.set("where", query.where);
     url.searchParams.set("outFields", VOLUSIA_OUT_FIELDS);
     url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("resultRecordCount", query.count);
     url.searchParams.set("f", "json");
     const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
     if (!res.ok) continue;
     const json = (await res.json()) as {
       features?: Array<{ attributes: Record<string, unknown> }>;
     };
-    for (const feat of json.features ?? []) {
-      const addr = String(feat.attributes.ADDRFULL ?? feat.attributes.ADRNO ?? "");
-      const m = addr.match(/(\d+)/);
-      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
-      if (delta < bestDelta) {
-        bestAttrs = feat.attributes;
-        bestDelta = delta;
-      }
-    }
-    if (bestAttrs && bestDelta === 0) return bestAttrs;
+    const feats = json.features ?? [];
+    const hit = query.neighbor
+      ? pickCountyStreetNeighbor(feats, address, situsOf)
+      : pickCountyAddressHit(feats, address, situsOf);
+    if (hit) return hit;
   }
-  return bestAttrs;
+  return null;
 }
 
 async function lookupVolusia(

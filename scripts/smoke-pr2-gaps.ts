@@ -333,6 +333,11 @@ const CASES = [
     address: "510 N Baker St, Mount Dora, FL 32757",
     expectCounty: /lake/i,
   },
+  {
+    label: "Volusia DeLand W Indiana (not E Indiana)",
+    address: "123 W Indiana Ave, DeLand, FL 32720",
+    expectCounty: /volusia/i,
+  },
 ] as const;
 
 async function main() {
