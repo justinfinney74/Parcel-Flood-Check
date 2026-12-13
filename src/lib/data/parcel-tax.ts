@@ -49932,6 +49932,179 @@ async function lookupMacombMi(
   }
 }
 
+/** DeKalb County GA Parcels_IASWorld — TOTAPR1 + CNTASSDVAL. */
+const DEKALB_GA_PARCELS_URL =
+  "https://dcgis.dekalbcountyga.gov/hosted/rest/services/PropertyAppraisal/Parcels_IASWorld/FeatureServer/0/query";
+const DEKALB_GA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,TOTAPR1,CNTASSDVAL,CNTTXBLVAL,CITY,ZIP,ACREAGE,RESYRBLT,RESFLRAREA,USEDSCRP,CLASSDSCRP,TOTCNTTXOD";
+
+async function queryDekalbGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(DEKALB_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDRESS_NUMBER=${parts.num} AND UPPER(SITEADDRESS) LIKE '%${stem}%' AND TOTAPR1>0`,
+  );
+  url.searchParams.set("outFields", DEKALB_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupDekalbGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "DeKalb County GA Parcels_IASWorld (TOTAPR1 + CNTASSDVAL)";
+  try {
+    const attrs =
+      (await queryDekalbGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DEKALB_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: DEKALB_GA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        DEKALB_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const apr = attrs ? num(readAttr(attrs, "TOTAPR1")) : null;
+    if (!attrs || apr == null || apr <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No DeKalb County GA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const marketUsd = Math.round(apr);
+    const asv = num(readAttr(attrs, "CNTASSDVAL"));
+    const assessedUsd = asv != null && asv > 0 ? Math.round(asv) : marketUsd;
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const taxOwed = num(readAttr(attrs, "TOTCNTTXOD"));
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const yb = num(readAttr(attrs, "RESYRBLT"));
+    const sqft = num(readAttr(attrs, "RESFLRAREA"));
+    const use = readAttr(attrs, "USEDSCRP") ?? readAttr(attrs, "CLASSDSCRP");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "dekalb-ga-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "DeKalb OWNERNME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "DeKalb",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: taxOwed != null && taxOwed > 0 ? Math.round(taxOwed) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd:
+              taxOwed != null && taxOwed > 0 ? Math.round(taxOwed) : null,
+            note: "DeKalb TOTAPR1 appraisal headline; CNTASSDVAL is 40% assessed. Educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.dekalbcountyga.gov/property-appraisal",
+        imapLabel: idStr
+          ? `DeKalb County parcel ${idStr}`
+          : "DeKalb County Property Appraisal",
+        method:
+          "ADDRESS_NUMBER+SITEADDRESS then envelope/point on Parcels_IASWorld FeatureServer/0 (TOTAPR1 + CNTASSDVAL).",
+        disclaimer:
+          "DeKalb County appraisal/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with DeKalb County Property Appraisal.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "DeKalb County GA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -65816,6 +65989,47 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("ATLANTA")));
   if (cobbGaHint) {
     return lookupCobbGa(input.lat, input.lng, input.address);
+  }
+
+  // DeKalb (Decatur / Doraville / Tucker) before Fulton Atlanta bbox overlap.
+  const dekalbGaHint =
+    input.regionCode === "GA" &&
+    (county.includes("DEKALB") ||
+      county.includes("DE KALB") ||
+      addr.includes("DECATUR") ||
+      addr.includes("DORAVILLE") ||
+      addr.includes("TUCKER") ||
+      addr.includes("CHAMBLEE") ||
+      addr.includes("STONE MOUNTAIN") ||
+      addr.includes("LITHONIA") ||
+      addr.includes("CLARKSTON") ||
+      addr.includes("BROOKHAVEN") ||
+      addr.includes("DUNWOODY") && !addr.includes("SANDY SPRINGS") ||
+      /\b3003[0-9]\b/.test(addr) ||
+      /\b3008[3-8]\b/.test(addr) ||
+      /\b3002[1]\b/.test(addr) ||
+      /\b3003[2-5]\b/.test(addr) ||
+      /\b3005[8]\b/.test(addr) ||
+      /\b30079\b/.test(addr) ||
+      /\b30083\b/.test(addr) ||
+      /\b30084\b/.test(addr) ||
+      /\b30087\b/.test(addr) ||
+      /\b30088\b/.test(addr) ||
+      /\b30329\b/.test(addr) ||
+      /\b30340\b/.test(addr) ||
+      /\b30341\b/.test(addr) ||
+      /\b30345\b/.test(addr) ||
+      /\b30346\b/.test(addr) ||
+      /\b30319\b/.test(addr) ||
+      (input.lng >= -84.4 &&
+        input.lng <= -84.05 &&
+        input.lat >= 33.65 &&
+        input.lat <= 33.98 &&
+        !county.includes("FULTON") &&
+        !county.includes("GWINNETT") &&
+        !addr.includes("ATLANTA")));
+  if (dekalbGaHint) {
+    return lookupDekalbGa(input.lat, input.lng, input.address);
   }
 
   const fultonHint =
