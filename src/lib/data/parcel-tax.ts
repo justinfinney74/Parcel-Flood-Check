@@ -52629,6 +52629,187 @@ async function lookupChesterfieldVa(
   }
 }
 
+/** Hanover County VA Hanover_Parcels — LAND_VALUE + IMPROVEMENTS_VALUE. */
+const HANOVER_VA_PARCELS_URL =
+  "https://services2.arcgis.com/sKZWgJlU6SekCzQV/arcgis/rest/services/Hanover_Parcels/FeatureServer/0/query";
+const HANOVER_VA_OUT_FIELDS =
+  "GPIN,OWN_NAME1,OWN_NAME2,ADDRESS,ST_PREFIX,ST_NAME,ST_TYPE,ST_SUFFIX,APT,CITY,ZIP,LOT_ACRES,LAND_VALUE,IMPROVEMENTS_VALUE,LEGAL_DESCRIPTION,DEED_BOOK_NUMBER,DEED_BOOK_PAGE,MAGISTERIAL_DISTRICT";
+
+async function queryHanoverVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HANOVER_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADDRESS='${parts.num}' AND UPPER(ST_NAME) LIKE '%${stem}%' AND (LAND_VALUE>0 OR IMPROVEMENTS_VALUE>0)`,
+  );
+  url.searchParams.set("outFields", HANOVER_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHanoverVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hanover County VA parcels (LAND_VALUE + IMPROVEMENTS_VALUE)";
+  try {
+    const attrs =
+      (await queryHanoverVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HANOVER_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HANOVER_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HANOVER_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? num(readAttr(attrs, "LAND_VALUE")) : null;
+    const imp = attrs ? num(readAttr(attrs, "IMPROVEMENTS_VALUE")) : null;
+    const total =
+      (land != null && land > 0 ? land : 0) + (imp != null && imp > 0 ? imp : 0);
+    if (!attrs || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hanover County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = readAttr(attrs, "ADDRESS");
+    const street = [readAttr(attrs, "ST_PREFIX"), readAttr(attrs, "ST_NAME"), readAttr(attrs, "ST_TYPE"), readAttr(attrs, "ST_SUFFIX")]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const site = [house != null ? String(house).trim() : "", street, city != null ? String(city).trim() : "", "VA", zip != null ? String(zip).trim() : ""]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/\s+/g, " ");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "OWN_NAME1"), readAttr(attrs, "OWN_NAME2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const book = readAttr(attrs, "DEED_BOOK_NUMBER");
+    const page = readAttr(attrs, "DEED_BOOK_PAGE");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || deedRef
+        ? [
+            {
+              id: "hanover-va-deed",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Hanover DEED_BOOK_NUMBER / DEED_BOOK_PAGE",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "LOT_ACRES"));
+    const district = readAttr(attrs, "MAGISTERIAL_DISTRICT");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hanover",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress: site ? `${site}` : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Hanover LAND_VALUE + IMPROVEMENTS_VALUE — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: district != null ? `District ${String(district).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.hanovercounty.gov/150/Real-Estate-Assessment",
+        imapLabel: idStr
+          ? `Hanover County parcel ${idStr}`
+          : "Hanover Real Estate Assessment",
+        method:
+          "Address then envelope/point on Hanover_Parcels FeatureServer/0 (LAND_VALUE + IMPROVEMENTS_VALUE).",
+        disclaimer:
+          "Hanover County assessed land and improvement values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with Hanover Real Estate Assessment.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "LEGAL_DESCRIPTION") != null
+            ? String(readAttr(attrs, "LEGAL_DESCRIPTION")).trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Hanover County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64221,6 +64402,33 @@ async function lookupParcelTaxAdapters(input: {
 
   // Fairfax County VA before remaining VA skip. Alexandria already handled.
   // Henrico before Fairfax/Virginia Beach remaining VA routing.
+  // Hanover County VA (Ashland / Mechanicsville) before Chesterfield / Henrico.
+  const hanoverVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("HANOVER") ||
+      addr.includes("HANOVER") ||
+      addr.includes("ASHLAND") ||
+      addr.includes("MECHANICSVILLE") ||
+      addr.includes("MONTPELIER") ||
+      /\b23069\b/.test(addr) ||
+      /\b23005\b/.test(addr) ||
+      /\b23015\b/.test(addr) ||
+      /\b23111\b/.test(addr) ||
+      (input.lng >= -77.9 &&
+        input.lng <= -77.15 &&
+        input.lat >= 37.55 &&
+        input.lat <= 38.05 &&
+        !county.includes("HENRICO") &&
+        !county.includes("CHESTERFIELD") &&
+        !county.includes("RICHMOND") &&
+        !addr.includes("HENRICO") &&
+        !addr.includes("RICHMOND") &&
+        !addr.includes("GLEN ALLEN")));
+  if (hanoverVaHint) {
+    return lookupHanoverVa(input.lat, input.lng, input.address);
+  }
+
+
   // Chesterfield before Henrico / remaining VA.
   const chesterfieldVaHint =
     input.regionCode === "VA" &&
