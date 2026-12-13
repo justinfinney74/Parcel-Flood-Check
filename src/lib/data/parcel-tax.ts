@@ -54260,6 +54260,204 @@ async function lookupChesapeakeVa(
 }
 
 
+/** Robertson County TN parcels — appraisal + assessment, tax year 2027. */
+const ROBERTSON_TN_PARCELS_URL =
+  "https://apnsgis4.apsu.edu/arcgis/rest/services/Robertson/RobertsonGIS/MapServer/3/query";
+const ROBERTSON_TN_OUT_FIELDS =
+  "gislink,parcelid,address,city,zip,owner,owner2,appraisal,assessment,taxyr_num,calc_acre,price,saledate,deed_book,deed_page,yrblt,sfla";
+
+async function queryRobertsonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROBERTSON_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `address LIKE '%${parts.num}%' AND UPPER(address) LIKE '%${stem}%' AND appraisal>0`,
+  );
+  url.searchParams.set("outFields", ROBERTSON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const exact = feats.find((f) => {
+      const situs = String(f.attributes.address ?? "").toUpperCase();
+      return situs.includes(parts.num) && situs.includes(stem);
+    });
+    return (exact ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRobertsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Robertson County TN parcels (appraisal + assessment)";
+  try {
+    const attrs =
+      (await queryRobertsonTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROBERTSON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROBERTSON_TN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROBERTSON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "appraisal")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "assessment")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Robertson County TN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "gislink") ?? readAttr(attrs, "parcelid");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "address");
+    const marketUsd = Math.round(market);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = [readAttr(attrs, "owner"), readAttr(attrs, "owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "price"));
+    const saleDateRaw = readAttr(attrs, "saledate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "deed_book");
+    const page = readAttr(attrs, "deed_page");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const acres = num(readAttr(attrs, "calc_acre"));
+    const yb = num(readAttr(attrs, "yrblt"));
+    const sqft = num(readAttr(attrs, "sfla"));
+    const year = num(readAttr(attrs, "taxyr_num"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Robertson",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, TN`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Robertson appraisal and assessment — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://robertsoncountytn.gov/local_government/assessor_of_property.php",
+        imapLabel: idStr
+          ? `Robertson County parcel ${idStr}`
+          : "Robertson Assessor of Property",
+        method:
+          "Address then envelope/point on APSU RobertsonGIS MapServer/3 (appraisal + assessment).",
+        disclaimer:
+          "Robertson County appraisal and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Tennessee residential assessed value is typically a fraction of appraisal. Confirm with the Robertson Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory:
+          owner || salePrice || saleDate || deedRef
+            ? [
+                {
+                  id: "robertson-tn-sale",
+                  dateLabel: saleDate,
+                  amountUsd:
+                    salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef,
+                  source: "Robertson saledate / price / deed",
+                },
+              ]
+            : [],
+        priorSaleHistory:
+          salePrice != null && salePrice > 0
+            ? [
+                {
+                  id: "robertson-tn-sale",
+                  dateLabel: saleDate,
+                  amountUsd: Math.round(salePrice),
+                  grantor: null,
+                  grantee: owner,
+                  deedRef,
+                  source: "Robertson saledate / price / deed",
+                },
+              ]
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Robertson County TN parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -69899,6 +70097,34 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MURFREESBORO")));
   if (williamsonTnHint) {
     return lookupWilliamsonTn(input.lat, input.lng, input.address);
+  }
+
+
+  // Robertson TN (Springfield) before Sumner / Nashville.
+  const robertsonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("ROBERTSON") ||
+      addr.includes("ROBERTSON") ||
+      addr.includes("SPRINGFIELD") ||
+      addr.includes("GREENBRIER") ||
+      addr.includes("CROSS PLAINS") ||
+      addr.includes("ORLINDA") ||
+      /\b37172\b/.test(addr) ||
+      /\b37048\b/.test(addr) ||
+      /\b37049\b/.test(addr) ||
+      /\b37141\b/.test(addr) ||
+      (input.lng >= -87.15 &&
+        input.lng <= -86.55 &&
+        input.lat >= 36.35 &&
+        input.lat <= 36.7 &&
+        !county.includes("SUMNER") &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("MONTGOMERY") &&
+        !addr.includes("NASHVILLE") &&
+        !addr.includes("CLARKSVILLE") &&
+        !addr.includes("GALLATIN")));
+  if (robertsonTnHint) {
+    return lookupRobertsonTn(input.lat, input.lng, input.address);
   }
 
 
