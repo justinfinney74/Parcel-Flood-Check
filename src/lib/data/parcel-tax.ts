@@ -60933,6 +60933,213 @@ function lincolnRiMatches(
   return true;
 }
 
+/** Middletown RI — public parcel extract. Total_Asse is land, Total_As_1 is building, Total_As_2 is total. */
+const MIDDLETOWN_RI_PARCELS_URL =
+  "https://services5.arcgis.com/h6RSw6HV2SnVSCaN/arcgis/rest/services/MiddletownParcelsAssess1/FeatureServer/0/query";
+const MIDDLETOWN_RI_OUT_FIELDS =
+  "PIN,Location,Owners_Nam,Total_Asse,Total_As_1,Total_As_2,USE_CODE,GIS_AC";
+
+function middletownRiStreetName(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/\bN\b/g, "NORTH")
+    .replace(/\bS\b/g, "SOUTH")
+    .replace(/\bE\b/g, "EAST")
+    .replace(/\bW\b/g, "WEST");
+}
+
+function middletownRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+): boolean {
+  const location = String(readAttr(attrs, "Location") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = location.split(" ").filter(Boolean);
+  if (numStr && tokens[0] !== numStr) return false;
+  const nameTokens = middletownRiStreetName(name)
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  const rest = tokens.slice(1);
+  if (nameTokens.length && nameTokens.some((token, i) => rest[i] !== token)) {
+    return false;
+  }
+  const next = rest[nameTokens.length];
+  if (next && !NARRAGANSETT_RI_SUFFIXES.has(next)) return false;
+  return true;
+}
+
+async function queryMiddletownRiMatches(
+  where: string,
+  numStr: string,
+  name: string,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(MIDDLETOWN_RI_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", MIDDLETOWN_RI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => middletownRiMatches(attrs, numStr, name));
+}
+
+async function lookupMiddletownRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Middletown RI parcels (Total_As_2 + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const safeName = middletownRiStreetName(name).replace(/'/g, "''");
+    const safeNum = numStr.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && name) {
+      matched =
+        (await queryMiddletownRiMatches(
+          `Location LIKE '${safeNum} ${safeName}%'`,
+          numStr,
+          name,
+        )) ?? [];
+      if (matched.length === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MIDDLETOWN_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || middletownRiMatches(pointAttrs, numStr, name))
+      ) {
+        const pointId = String(readAttr(pointAttrs, "PIN") ?? "").trim();
+        if (
+          matched.length <= 1 ||
+          matched.some(
+            (row) => String(readAttr(row, "PIN") ?? "").trim() === pointId,
+          )
+        ) {
+          attrs = pointAttrs;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Middletown RI parcels share this street address and the point did not identify one of them."
+            : "No Middletown RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PIN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "Total_As_2"));
+    const land = num(readAttr(attrs, "Total_Asse"));
+    const bldg = num(readAttr(attrs, "Total_As_1"));
+    const situs =
+      [readAttr(attrs, "Location"), "Middletown", "RI"]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "Owners_Nam");
+    const acres = num(readAttr(attrs, "GIS_AC"));
+    const landUseRaw = readAttr(attrs, "USE_CODE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Newport",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: new Date().getUTCFullYear(),
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Middletown assessed).`
+                : "Middletown Total_As_2 — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.middletownri.com/",
+        imapLabel: parcelId
+          ? `Middletown RI parcel ${parcelId}`
+          : "Middletown RI assessor",
+        method:
+          "Exact street number plus full street-name tokens on Location, then point fallback only if situs matches. Shared numbered addresses stay unavailable unless the point parcel is one of the matches. Total_As_2>0: 6,405 of 6,677. Total_Asse + Total_As_1 equals Total_As_2 on every row. Sale price is not on the extract.",
+        disclaimer:
+          "Middletown assessed values are public parcel amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Middletown RI parcel request failed",
+    };
+  }
+}
+
 /** Narragansett RI — town CAMA parcels totalvalue + owner, tax year 2022. */
 const NARRAGANSETT_RI_PARCELS_URL =
   "https://services5.arcgis.com/gNCWvgyMokzjHsgX/arcgis/rest/services/Town_of_Narragansett_GIS_Services_WFL1/FeatureServer/2/query";
@@ -64745,6 +64952,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.86));
   if (fosterRiHint) {
     return lookupFosterRi(input.lat, input.lng, input.address);
+  }
+
+  // Middletown RI before the Providence catch-all. Named Newport stays off this town layer.
+  const middletownRiNamed =
+    addr.includes("MIDDLETOWN") && !addr.includes("NEWPORT");
+  const middletownRiBbox =
+    input.lng >= -71.33 &&
+    input.lng <= -71.23 &&
+    input.lat >= 41.47 &&
+    input.lat <= 41.57;
+  if (
+    input.regionCode === "RI" &&
+    (middletownRiNamed ||
+      (middletownRiBbox && !addr.includes("NEWPORT")))
+  ) {
+    const mid = await lookupMiddletownRi(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (mid.status === "ok" || middletownRiNamed) return mid;
   }
 
   const providenceRiHint =

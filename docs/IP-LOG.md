@@ -5037,3 +5037,28 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing; SLO County countywide assessed REST missing; Pawtucket citywide CAMA still partial.
+
+## 2026-12-13 — Middletown RI assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMiddletownRi` Total_As_2 + owner |
+| `src/lib/data/parcel-tax.ts` | Middletown routing before the Providence catch-all |
+
+### Data-sourcing methods
+- Public AGOL `services5.arcgis.com/h6RSw6HV2SnVSCaN/.../MiddletownParcelsAssess1/FeatureServer/0` publishes PIN, Location, Owners_Nam, Total_Asse, Total_As_1, Total_As_2, USE_CODE, and GIS_AC. Count 6,677. Total_As_2>0: 6,405. Total_Asse + Total_As_1 equals Total_As_2 on every row, so Total_Asse is land, Total_As_1 is building, and Total_As_2 is the assessed total.
+- Street parsing abbreviates EAST/WEST to E/W. Lookup restores those direction words before the Location query and the token match. A following token is accepted only when it is a street suffix.
+- Eleven numbered addresses are shared by two parcels. Those stay unavailable unless the point parcel is one of the matches. Sale price and year built are not on the extract.
+- Named Newport addresses do not use this layer. Narragansett and Providence samples still return their prior values.
+- RIGIS `Tax_Parcels` closed the connection from this VM. Westerly, Warwick, Cranston, Newport, Barrington, and Bristol town GIS hosts failed DNS, TLS, or certificate checks this pass.
+
+### Samples
+- `331 Wolcott Ave, Middletown, RI 02842` → PIN 116NE 57 / 1058700.
+- `147 Aquidneck Ave, Middletown, RI 02842` → PIN 115SE 54 / 1979100.
+- `909 East Main Rd, Middletown, RI 02842` → PIN 118 25B / 4397300.
+- `909 West Main Rd, Middletown, RI 02842` → PIN 107NE 11 / 17500.
+- `18 Rosedale Ave` stays unavailable because two parcels share that situs.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; SLO County countywide assessed REST missing; Pawtucket citywide CAMA still partial; other RI towns without a reachable valued public REST layer.
