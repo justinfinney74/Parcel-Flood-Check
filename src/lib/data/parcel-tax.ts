@@ -48397,6 +48397,227 @@ async function lookupMinnehahaSd(
   }
 }
 
+/** Lincoln County SD ParcelRelate — Address join to DBO.GIS_Parcels Value*. */
+const LINCOLN_SD_PARCELS_URL =
+  "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/0/query";
+const LINCOLN_SD_VALUES_URL =
+  "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/1/query";
+
+async function queryLincolnSdValues(
+  parcelId: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcelId.replace(/'/g, "''");
+  const url = new URL(LINCOLN_SD_VALUES_URL);
+  url.searchParams.set("where", `Parcel_ID='${safe}'`);
+  url.searchParams.set(
+    "outFields",
+    "Parcel_ID,Name,Value1,Value12,Value13,Value14,Value15,ReInqAddre,Legal1,Legal2,Legal3,Legal4,Class1",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryLincolnSdByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LINCOLN_SD_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Parcel.Address) LIKE '${parts.num}%${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "Parcel.PID,Parcel.Address,Parcel.Location,Parcel.LegalDesc,Parcel.AcreCalc",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function lincolnQualified(
+  attrs: Record<string, unknown>,
+  key: string,
+): unknown {
+  return readAttr(attrs, `Parcel.${key}`) ?? readAttr(attrs, key);
+}
+
+async function lookupLincolnSd(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lincoln County SD ParcelRelate (Value1–Value15 join)";
+  try {
+    const parcel =
+      (await queryLincolnSdByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LINCOLN_SD_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields:
+            "Parcel.PID,Parcel.Address,Parcel.Location,Parcel.LegalDesc,Parcel.AcreCalc",
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LINCOLN_SD_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!parcel) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lincoln County SD parcel matched this address/point.",
+      };
+    }
+    const pidRaw = lincolnQualified(parcel, "PID");
+    const idStr = pidRaw != null ? String(pidRaw).trim() : null;
+    const values = idStr ? await queryLincolnSdValues(idStr) : null;
+    const parts = ["Value1", "Value12", "Value13", "Value14", "Value15"]
+      .map((k) => num(values ? readAttr(values, k) : null))
+      .filter((v): v is number => v != null && v > 0);
+    const marketUsd = parts.length ? Math.round(parts.reduce((a, b) => a + b, 0)) : null;
+    const site =
+      lincolnQualified(parcel, "Address") ??
+      (values ? readAttr(values, "ReInqAddre") : null);
+    const situs =
+      site != null && String(site).trim()
+        ? `${String(site).replace(/\s+/g, " ").trim()}, SD`
+        : null;
+    const ownerRaw = values ? readAttr(values, "Name") : null;
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalBits = ["Legal1", "Legal2", "Legal3", "Legal4"]
+      .map((k) => (values ? readAttr(values, k) : null))
+      .filter((v) => v != null && String(v).trim())
+      .map((v) => String(v).replace(/\s+/g, " ").trim());
+    const legal =
+      legalBits.join(" ").trim() ||
+      (lincolnQualified(parcel, "LegalDesc") != null
+        ? String(lincolnQualified(parcel, "LegalDesc")).replace(/\s+/g, " ").trim()
+        : null);
+    const acres = num(lincolnQualified(parcel, "AcreCalc"));
+    const landUseRaw = values ? readAttr(values, "Class1") : null;
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : "Lincoln County SD parcel matched; assessed Value1–Value15 unavailable.",
+      data: marketUsd
+        ? {
+            county: "Lincoln",
+            regionCode: "SD",
+            parcelId: idStr,
+            situsAddress: situs,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note: `Lincoln SD GIS_Parcels Value* sum $${marketUsd.toLocaleString()}. Sale $ not on extract.`,
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl: "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer",
+            imapLabel: idStr ? `Lincoln SD PID ${idStr}` : "Lincoln County SD GIS",
+            method:
+              "Parcel.Address then envelope/point on ParcelRelate/0; join Parcel_ID to DBO.GIS_Parcels Value1+Value12–Value15.",
+            disclaimer:
+              "Lincoln County SD assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Lincoln County Director of Equalization.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "lincoln-sd-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Lincoln SD GIS_Parcels Name",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lincoln County SD parcel request failed",
+    };
+  }
+}
+
 const MONTANA_CADASTRAL_URL =
   "https://gis.dnrc.mt.gov/arcgis/rest/services/DNRALL/Cadastral/FeatureServer/0/query";
 
@@ -55762,6 +55983,29 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.2);
     if (penningtonSdHint) {
       return lookupPenningtonSd(input.lat, input.lng, input.address);
+    }
+    const lincolnSdHint =
+      county.includes("LINCOLN") ||
+      addr.includes("CANTON") ||
+      addr.includes("TEA") ||
+      addr.includes("HARRISBURG") ||
+      addr.includes("LENNOX") ||
+      addr.includes("WORTHING") ||
+      /\b5701[3]\b/.test(addr) ||
+      /\b5706[4]\b/.test(addr) ||
+      /\b5703[2]\b/.test(addr) ||
+      /\b5703[9]\b/.test(addr) ||
+      /\b5707[7]\b/.test(addr) ||
+      (input.lng >= -96.7 &&
+        input.lng <= -96.5 &&
+        input.lat >= 43.29 &&
+        input.lat <= 43.32);
+    if (lincolnSdHint) {
+      return lookupLincolnSd(input.lat, input.lng, input.address);
+    }
+    if (addr.includes("SIOUX FALLS")) {
+      const lincolnHit = await lookupLincolnSd(input.lat, input.lng, input.address);
+      if (lincolnHit.status === "ok" && lincolnHit.data) return lincolnHit;
     }
     return lookupMinnehahaSd(input.lat, input.lng, input.address);
   }

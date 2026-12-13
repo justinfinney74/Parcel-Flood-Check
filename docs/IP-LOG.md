@@ -4693,6 +4693,27 @@ No formula change.
 - Wheeler County NE (Bartlett) — StatewideParcelsExternal County_ID=183.
 - Remaining unwired NE FIPS after this batch: none (93/93). SD/KS retry queued next.
 
+## 2026-12-13 — Plains/metro deepen LVIII: Lincoln SD + SD/KS retry
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLincolnSd` ParcelRelate address + GIS_Parcels Value* join; SD routing before Minnehaha catch-all |
+
+### Data-sourcing methods
+- Lincoln County SD ParcelRelate MapServer/0 `Parcel.Address`/`Parcel.PID`; join MapServer/1 `DBO.GIS_Parcels` on `Parcel_ID` summing `Value1`+`Value12`–`Value15`. Canton smoke path.
+- Minnehaha Equalization AssessedValues still public (`TOTAL`); county extract excludes most Sioux Falls city situs. Brandon/Baltic county addresses match.
+- Pennington Rapid City TaxParcels ValueTotal still live.
+- Shawnee AppraisalDataPro TOTVAL, Sedgwick parcels TotVal, Douglas KS Orion TotalValue, Riley TotalVal18 still live.
+- Johnson County KS AIMS `ParcelValue` FeatureServer still HTTP 200 but current extract is Macon/Bibb GA situs and Georgia geometry — Overland Park address/envelope miss. AIMS Property MapServer is token-required (`Secure/Property`). Hub FreeData2 has no parcel values.
+- Sioux Falls city Property MapServer/1 is reachable with User-Agent (owner/address/TAG) but publishes no assessed values; city TAGs are absent from Minnehaha AssessedValues.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
 ### Premium / scoring
 No formula change.
 
