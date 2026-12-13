@@ -3314,3 +3314,23 @@ No formula change.
 
 ### Design note
 - Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.
+
+## 2026-12-13 — Remaining FL metro Health deepen (post Baker/Seminole; skip PR #10 counties)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Remaining-county Health map + `deepenRemainingFlHealth` merge (owner/legal/SALE when county PA thin); Pinellas before Hillsborough + Charlotte before Lee routing; timed FL_Parcels point sale lookup |
+| `scripts/smoke-fl-remaining-owner-sale.ts` | Remaining 20-county owner/legal/sale smoke (PR #10 counties skipped) |
+
+### Data-sourcing methods
+- Florida Health EHWATER Parcels MapServer county extracts for the 20 counties **not** claimed by PR #10: Alachua/0, Bay/2, Broward/5, Charlotte/7, Collier/10, Duval/14, Escambia/15, Hillsborough/27, Lake/33, Lee/34, Manatee/39, Marion/40, Miami-Dade/42, Monroe/43, Orange/47, Palm Beach/49, Pinellas/51, Polk/52, Sarasota/57, Volusia/63.
+- Query: `PHY_ADDR1 LIKE` house# + street stem (cardinals skipped; zero-pad retry), else 4326 envelope; `CO_NO` guard; situs score prefers house# + stem + SALE_PRC.
+- Merge fills missing owner / S_LEGAL / priced SALE_PRC1/2 without replacing a county PA priced sale. Palm Beach PAO fetch-fail and Duval cadastral miss fall back to the Health extract.
+- Routing: exact remaining-county hint first; Pinellas `337xx`/Clearwater before Hillsborough bbox; Charlotte `3394x/3395x/3398x` + Port Charlotte before Lee `339xx`.
+- Skipped PR #10 claimed counties (Sumter/Highlands/Putnam/Levy/Franklin/Gadsden/Hardee/Hendry + earlier FDOR/CAMA/Health batches).
+
+### Smoke
+- `npx tsx scripts/smoke-fl-remaining-owner-sale.ts` → **20/20 counties** each returned owner+legal+priced sale on at least one public sample (civic/gov parcels may still show SALE_PRC 0).
+- Examples: Collier 850 5th Ave S **$80k**; Duval 6061 Gate Pkwy **$47.56M**; Pinellas 1924 Hastings Dr **$173k**; Polk 23535 US 27 **$47.96M**; Orange 55 W Church **$144.2M**; Palm Beach Health fallback CityPlace **$126.5M**.
+- `npm run build` green.

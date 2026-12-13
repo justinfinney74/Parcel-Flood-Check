@@ -12893,6 +12893,519 @@ async function lookupFdorCadastralCounty(input: {
   }
 }
 
+/**
+ * Remaining FL counties not claimed by PR #10 prior-sale deepen.
+ * Health EHWATER extracts fill owner / legal / SALE slots when county PA
+ * rows are thin, ownerless, or sale-blank. Public non-MLS only.
+ */
+type RemainingFlHealthSpec = {
+  county: string;
+  layerId: number;
+  coNo: number;
+  imapUrl: string;
+  imapLabel: string;
+};
+
+const REMAINING_FL_HEALTH: Record<string, RemainingFlHealthSpec> = {
+  ALACHUA: {
+    county: "Alachua",
+    layerId: 0,
+    coNo: 11,
+    imapUrl: "https://www.acpafl.org/",
+    imapLabel: "Alachua County Property Appraiser",
+  },
+  BAY: {
+    county: "Bay",
+    layerId: 2,
+    coNo: 13,
+    imapUrl: "https://www.baypa.net/",
+    imapLabel: "Bay County Property Appraiser",
+  },
+  BROWARD: {
+    county: "Broward",
+    layerId: 5,
+    coNo: 16,
+    imapUrl: "https://web.bcpa.net/BcpaClient/#/Record-Search",
+    imapLabel: "Broward County Property Appraiser",
+  },
+  CHARLOTTE: {
+    county: "Charlotte",
+    layerId: 7,
+    coNo: 18,
+    imapUrl: "https://www.ccappraiser.com/",
+    imapLabel: "Charlotte County Property Appraiser",
+  },
+  COLLIER: {
+    county: "Collier",
+    layerId: 10,
+    coNo: 21,
+    imapUrl: "https://www.collierappraiser.com/",
+    imapLabel: "Collier County Property Appraiser",
+  },
+  DUVAL: {
+    county: "Duval",
+    layerId: 14,
+    coNo: 26,
+    imapUrl: "https://www.coj.net/departments/property-appraiser.aspx",
+    imapLabel: "Duval / Jacksonville Property Appraiser",
+  },
+  ESCAMBIA: {
+    county: "Escambia",
+    layerId: 15,
+    coNo: 27,
+    imapUrl: "https://www.escpa.org/",
+    imapLabel: "Escambia County Property Appraiser",
+  },
+  HILLSBOROUGH: {
+    county: "Hillsborough",
+    layerId: 27,
+    coNo: 39,
+    imapUrl: "https://www.hcpafl.org/",
+    imapLabel: "Hillsborough County Property Appraiser",
+  },
+  LAKE: {
+    county: "Lake",
+    layerId: 33,
+    coNo: 45,
+    imapUrl: "https://www.lakecopropappr.com/",
+    imapLabel: "Lake County Property Appraiser",
+  },
+  LEE: {
+    county: "Lee",
+    layerId: 34,
+    coNo: 46,
+    imapUrl: "https://www.leepa.org/",
+    imapLabel: "Lee County Property Appraiser",
+  },
+  MANATEE: {
+    county: "Manatee",
+    layerId: 39,
+    coNo: 51,
+    imapUrl: "https://www.manateepao.gov/",
+    imapLabel: "Manatee County Property Appraiser",
+  },
+  MARION: {
+    county: "Marion",
+    layerId: 40,
+    coNo: 52,
+    imapUrl: "https://www.pa.marion.fl.us/",
+    imapLabel: "Marion County Property Appraiser",
+  },
+  "MIAMI-DADE": {
+    county: "Miami-Dade",
+    layerId: 42,
+    coNo: 23,
+    imapUrl: "https://www.miamidade.gov/propertysearch/",
+    imapLabel: "Miami-Dade Property Appraiser search",
+  },
+  MONROE: {
+    county: "Monroe",
+    layerId: 43,
+    coNo: 54,
+    imapUrl: "https://www.mcpafl.org/",
+    imapLabel: "Monroe County Property Appraiser",
+  },
+  ORANGE: {
+    county: "Orange",
+    layerId: 47,
+    coNo: 58,
+    imapUrl: "https://www.ocpafl.org/",
+    imapLabel: "Orange County Property Appraiser",
+  },
+  "PALM BEACH": {
+    county: "Palm Beach",
+    layerId: 49,
+    coNo: 60,
+    imapUrl: "https://www.pbcgov.org/papa/",
+    imapLabel: "Palm Beach County Property Appraiser",
+  },
+  PINELLAS: {
+    county: "Pinellas",
+    layerId: 51,
+    coNo: 62,
+    imapUrl: "https://www.pcpao.gov/",
+    imapLabel: "Pinellas County Property Appraiser",
+  },
+  POLK: {
+    county: "Polk",
+    layerId: 52,
+    coNo: 63,
+    imapUrl: "https://www.polkpa.org/",
+    imapLabel: "Polk County Property Appraiser",
+  },
+  SARASOTA: {
+    county: "Sarasota",
+    layerId: 57,
+    coNo: 68,
+    imapUrl: "https://www.sc-pa.com/",
+    imapLabel: "Sarasota County Property Appraiser",
+  },
+  VOLUSIA: {
+    county: "Volusia",
+    layerId: 63,
+    coNo: 74,
+    imapUrl: "https://vcpa.vcgov.org/",
+    imapLabel: "Volusia County Property Appraiser",
+  },
+};
+
+function remainingFlHealthKey(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const n = raw
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+COUNTY$/i, "")
+    .replace(/^SAINT /, "ST ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (n === "DADE" || n === "MIAMI DADE" || n === "MIAMI-DADE" || n === "MIAMI") {
+    return "MIAMI-DADE";
+  }
+  if (
+    n === "PALM BEACH" ||
+    n === "WEST PALM BEACH" ||
+    n === "BOCA RATON" ||
+    n === "DELRAY BEACH" ||
+    n === "BOYNTON BEACH" ||
+    n === "JUPITER"
+  ) {
+    return "PALM BEACH";
+  }
+  if (n === "FORT LAUDERDALE" || n === "FT LAUDERDALE" || n === "HOLLYWOOD") {
+    return "BROWARD";
+  }
+  if (n === "JACKSONVILLE") return "DUVAL";
+  if (n === "TAMPA" || n === "TEMPLE TERRACE" || n === "PLANT CITY") {
+    return "HILLSBOROUGH";
+  }
+  if (n === "GAINESVILLE") return "ALACHUA";
+  if (n === "PANAMA CITY" || n === "PANAMA CITY BEACH") return "BAY";
+  if (n === "PORT CHARLOTTE" || n === "PUNTA GORDA") return "CHARLOTTE";
+  if (n === "NAPLES" || n === "MARCO ISLAND") return "COLLIER";
+  if (n === "PENSACOLA") return "ESCAMBIA";
+  if (n === "TAVARES" || n === "LEESBURG" || n === "CLERMONT") return "LAKE";
+  if (n === "FORT MYERS" || n === "FT MYERS" || n === "CAPE CORAL") return "LEE";
+  if (n === "BRADENTON") return "MANATEE";
+  if (n === "OCALA") return "MARION";
+  if (n === "KEY WEST" || n === "MARATHON") return "MONROE";
+  if (n === "ORLANDO" || n === "WINTER PARK") return "ORANGE";
+  if (
+    n === "CLEARWATER" ||
+    n === "ST PETERSBURG" ||
+    n === "SAINT PETERSBURG" ||
+    n === "LARGO"
+  ) {
+    return "PINELLAS";
+  }
+  if (n === "LAKELAND" || n === "BARTOW") return "POLK";
+  if (n === "DELAND" || n === "DAYTONA BEACH" || n === "DAYTONA") return "VOLUSIA";
+  if (REMAINING_FL_HEALTH[n]) return n;
+  return null;
+}
+
+function remainingFlHealthSpec(
+  countyHint?: string | null,
+  dataCounty?: string | null,
+): RemainingFlHealthSpec | null {
+  const key =
+    remainingFlHealthKey(dataCounty) ?? remainingFlHealthKey(countyHint);
+  return key ? REMAINING_FL_HEALTH[key] : null;
+}
+
+function flHealthParcelsUrl(layerId: number): string {
+  return `https://maps.floridahealth.gov/server/rest/services/EHWATER/Parcels/MapServer/${layerId}/query`;
+}
+
+function scoreFlHealthSitus(
+  attrs: Record<string, unknown>,
+  address: string,
+): number {
+  const parts = parseStreetParts(address);
+  const situs = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!parts || !situs) return 0;
+  let score = 0;
+  if (situs.startsWith(`${parts.num} `) || situs.startsWith(`0${parts.num} `)) {
+    score += 8;
+  }
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem =
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
+  if (stem && situs.includes(stem)) score += 4;
+  for (const t of tokens) {
+    if (t.length > 1 && situs.includes(t)) score += 1;
+  }
+  const sale = num(readAttr(attrs, "SALE_PRC1"));
+  if (sale != null && sale > 0) score += 1;
+  return score;
+}
+
+async function queryFlHealthFeatures(
+  layerId: number,
+  params: Record<string, string>,
+): Promise<Array<Record<string, unknown>>> {
+  const url = new URL(flHealthParcelsUrl(layerId));
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  url.searchParams.set("outFields", FDOR_CADASTRAL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return [];
+    return (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((a): a is Record<string, unknown> => Boolean(a));
+  } catch {
+    return [];
+  }
+}
+
+async function queryRemainingFlHealthAttrs(
+  spec: RemainingFlHealthSpec,
+  address: string,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  const hits: Array<Record<string, unknown>> = [];
+  if (parts) {
+    const tokens = parts.name.split(/\s+/).filter(Boolean);
+    const stem = (
+      tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
+      tokens[0] ??
+      parts.name
+    ).replace(/'/g, "''");
+    const nums = [parts.num, parts.num.padStart(5, "0")];
+    for (const numTok of [...new Set(nums)]) {
+      const rows = await queryFlHealthFeatures(spec.layerId, {
+        where: `PHY_ADDR1 LIKE '${numTok} %${stem}%'`,
+        resultRecordCount: "8",
+      });
+      hits.push(...rows);
+      if (hits.length) break;
+    }
+  }
+  if (!hits.length) {
+    const d = 0.0018;
+    const rows = await queryFlHealthFeatures(spec.layerId, {
+      geometry: `${lng - d},${lat - d},${lng + d},${lat + d}`,
+      geometryType: "esriGeometryEnvelope",
+      inSR: "4326",
+      spatialRel: "esriSpatialRelIntersects",
+      resultRecordCount: "12",
+    });
+    hits.push(...rows);
+  }
+  const guarded = hits.filter((attrs) => {
+    const got = num(readAttr(attrs, "CO_NO"));
+    return got == null || got === spec.coNo;
+  });
+  if (!guarded.length) return null;
+  guarded.sort(
+    (a, b) => scoreFlHealthSitus(b, address) - scoreFlHealthSitus(a, address),
+  );
+  return guarded[0] ?? null;
+}
+
+function remainingFlHealthRecord(
+  spec: RemainingFlHealthSpec,
+  attrs: Record<string, unknown>,
+): ParcelTaxRecord {
+  const market = num(readAttr(attrs, "JV"));
+  const assessed = num(readAttr(attrs, "AV_SD"));
+  const taxable = num(readAttr(attrs, "TV_SD"));
+  const land = num(readAttr(attrs, "LND_VAL"));
+  const parcelIdRaw =
+    readAttr(attrs, "PARCELNO") ?? readAttr(attrs, "PARCEL_ID");
+  const parcelId = parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+  const situsParts = [
+    readAttr(attrs, "PHY_ADDR1"),
+    readAttr(attrs, "PHY_CITY"),
+    readAttr(attrs, "PHY_ZIPCD"),
+  ]
+    .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+    .filter(Boolean);
+  const owner = pickOwnerName(attrs);
+  const legal = pickLegalDescription(attrs);
+  const sales = fdorSaleSlots(
+    attrs,
+    `${spec.county} Florida Health EHWATER SALE_PRC/OR_BOOK`,
+  );
+  const last = sales[0];
+  const yearBuilt = num(readAttr(attrs, "ACT_YR_BLT"));
+  const sqft = num(readAttr(attrs, "TOT_LVG_AR"));
+  const dor = readAttr(attrs, "DOR_UC");
+  return {
+    county: spec.county,
+    regionCode: "FL",
+    parcelId,
+    situsAddress: situsParts.join(", ") || null,
+    assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+    taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+    marketOrJustUsd: market,
+    taxAmountUsd: null,
+    taxAmountEstimated: false,
+    valuationYear: null,
+    history: [
+      {
+        year: null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : market,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market,
+        taxAmountUsd: null,
+        note:
+          land != null
+            ? `Land $${land.toLocaleString()} · just $${market?.toLocaleString() ?? "—"} (Health JV / AV_SD).`
+            : "Florida Health EHWATER just/assessed values — educational, not a listing price.",
+      },
+    ],
+    acres: null,
+    landUse: dor != null && String(dor).trim() ? `DOR ${String(dor).trim()}` : null,
+    yearBuilt: yearBuilt && yearBuilt > 1800 ? yearBuilt : null,
+    livingAreaSqft: sqft && sqft > 0 ? sqft : null,
+    lastSalePriceUsd: last?.amountUsd ?? null,
+    lastSaleDate: last?.dateLabel ?? null,
+    deedBook:
+      readAttr(attrs, "OR_BOOK1") != null &&
+      String(readAttr(attrs, "OR_BOOK1")).trim()
+        ? String(readAttr(attrs, "OR_BOOK1")).trim()
+        : null,
+    deedPage:
+      readAttr(attrs, "OR_PAGE1") != null &&
+      String(readAttr(attrs, "OR_PAGE1")).trim()
+        ? String(readAttr(attrs, "OR_PAGE1")).trim()
+        : null,
+    imapUrl: spec.imapUrl,
+    imapLabel: parcelId ? `${spec.imapLabel} (${parcelId})` : spec.imapLabel,
+    method:
+      "Address LIKE then 4326 envelope on Florida Health EHWATER county extract (OWN_NAME, S_LEGAL, JV, SALE_PRC1/2).",
+    disclaimer: `${spec.county} Health extract values and sale slots are educational public records — not a tax bill or listing price. Confirm with the county Property Appraiser.`,
+    ownerName: owner,
+    legalDescription: legal,
+    ownershipHistory:
+      sales.length > 0
+        ? sales
+        : owner
+          ? [
+              {
+                id: "health-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: `${spec.county} Health OWN_NAME`,
+              },
+            ]
+          : [],
+    priorSaleHistory: sales,
+    sourceLabel: `${spec.county} parcels (Florida Health EHWATER MapServer/${spec.layerId})`,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+function mergeRemainingFlHealth(
+  current: ParcelTaxRecord,
+  health: ParcelTaxRecord,
+): ParcelTaxRecord {
+  const priced = (rows: ParcelTransferRow[] | undefined) =>
+    (rows ?? []).filter((r) => r.amountUsd != null && r.amountUsd > 0);
+  const currentPriced = priced(current.priorSaleHistory);
+  const healthPriced = priced(health.priorSaleHistory);
+  const sales =
+    currentPriced.length > 0
+      ? current.priorSaleHistory ?? []
+      : healthPriced.length > 0
+        ? health.priorSaleHistory ?? []
+        : (current.priorSaleHistory?.length
+            ? current.priorSaleHistory
+            : health.priorSaleHistory) ?? [];
+  const last = sales[0];
+  return {
+    ...current,
+    parcelId: current.parcelId || health.parcelId,
+    situsAddress: current.situsAddress || health.situsAddress,
+    assessedUsd: current.assessedUsd ?? health.assessedUsd,
+    taxableUsd: current.taxableUsd ?? health.taxableUsd,
+    marketOrJustUsd: current.marketOrJustUsd ?? health.marketOrJustUsd,
+    ownerName: current.ownerName || health.ownerName,
+    legalDescription: current.legalDescription || health.legalDescription,
+    lastSalePriceUsd:
+      current.lastSalePriceUsd && current.lastSalePriceUsd > 0
+        ? current.lastSalePriceUsd
+        : last?.amountUsd ?? health.lastSalePriceUsd,
+    lastSaleDate: current.lastSaleDate || last?.dateLabel || health.lastSaleDate,
+    deedBook: current.deedBook || health.deedBook,
+    deedPage: current.deedPage || health.deedPage,
+    yearBuilt: current.yearBuilt ?? health.yearBuilt,
+    livingAreaSqft: current.livingAreaSqft ?? health.livingAreaSqft,
+    ownershipHistory:
+      (current.ownershipHistory?.length ?? 0) > 0
+        ? current.ownershipHistory
+        : health.ownershipHistory,
+    priorSaleHistory: sales,
+    method: `${current.method} Health EHWATER merge fills missing owner/legal/sale.`,
+  };
+}
+
+async function deepenRemainingFlHealth(
+  result: SourceResult<ParcelTaxRecord>,
+  input: {
+    lat: number;
+    lng: number;
+    address: string;
+    regionCode: string;
+    countyHint?: string | null;
+  },
+): Promise<SourceResult<ParcelTaxRecord>> {
+  if (input.regionCode !== "FL") return result;
+  const spec = remainingFlHealthSpec(input.countyHint, result.data?.county);
+  if (!spec) return result;
+  const needs =
+    !result.data ||
+    !result.data.ownerName ||
+    !result.data.legalDescription ||
+    !(
+      (result.data.lastSalePriceUsd != null && result.data.lastSalePriceUsd > 0) ||
+      (result.data.priorSaleHistory ?? []).some(
+        (row) => row.amountUsd != null && row.amountUsd > 0,
+      )
+    );
+  if (!needs) return result;
+  const attrs = await queryRemainingFlHealthAttrs(
+    spec,
+    input.address,
+    input.lat,
+    input.lng,
+  );
+  if (!attrs) return result;
+  const health = remainingFlHealthRecord(spec, attrs);
+  if (!result.data) {
+    return {
+      status: "ok",
+      source: health.sourceLabel || spec.imapLabel,
+      data: health,
+    };
+  }
+  const merged = mergeRemainingFlHealth(result.data, health);
+  return {
+    ...result,
+    status: "ok",
+    source: `${result.source} + Florida Health EHWATER/${spec.layerId}`,
+    data: merged,
+  };
+}
+
 async function lookupDuval(
   lat: number,
   lng: number,
@@ -13492,17 +14005,33 @@ async function queryFlParcelsSalesByCounty(
   // Prefer spatial hit — attribute filters on this statewide layer often 400/timeout.
   if (lat != null && lng != null) {
     try {
-      const pt = await queryArcGisPoint<Record<string, unknown>>(
-        FL_PARCELS_URL,
-        lat,
-        lng,
-      );
-      const name = readAttr(pt, "CountyName");
-      if (
-        name != null &&
-        String(name).trim().toUpperCase() === countyName.toUpperCase()
-      ) {
-        return pt;
+      const url = new URL(FL_PARCELS_URL);
+      url.searchParams.set("geometry", `${lng},${lat}`);
+      url.searchParams.set("geometryType", "esriGeometryPoint");
+      url.searchParams.set("inSR", "4326");
+      url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+      url.searchParams.set("outFields", FL_PARCELS_OUT_FIELDS);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "1");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        const pt = json.error ? null : json.features?.[0]?.attributes ?? null;
+        const name = readAttr(pt, "CountyName");
+        if (
+          pt &&
+          name != null &&
+          String(name).trim().toUpperCase() === countyName.toUpperCase()
+        ) {
+          return pt;
+        }
       }
     } catch {
       /* fall through to address */
@@ -32279,7 +32808,8 @@ export async function lookupParcelTax(input: {
     };
   }
   const raw = await lookupParcelTaxAdapters(input);
-  const enriched = await enrichParcelTaxWithDiscoveredBill(raw, input);
+  const deepened = await deepenRemainingFlHealth(raw, input);
+  const enriched = await enrichParcelTaxWithDiscoveredBill(deepened, input);
   if (enriched.data) {
     enriched.data = {
       ...enriched.data,
@@ -32302,6 +32832,71 @@ async function lookupParcelTaxAdapters(input: {
 }): Promise<SourceResult<ParcelTaxRecord>> {
   const county = (input.countyHint || "").toUpperCase();
   const addr = input.address.toUpperCase();
+
+  // Exact remaining-county hint wins before overlapping metro ZIP/bbox bands.
+  if (input.regionCode === "FL") {
+    const remainingKey = remainingFlHealthKey(county);
+    if (remainingKey === "ALACHUA") {
+      return lookupAlachuaFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "BAY") {
+      return lookupBayFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "BROWARD") {
+      return lookupBroward(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "CHARLOTTE") {
+      return lookupCharlotteFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "COLLIER") {
+      return lookupCollierFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "DUVAL") {
+      return lookupDuval(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "ESCAMBIA") {
+      return lookupEscambiaFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "HILLSBOROUGH") {
+      return lookupHillsborough(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "LAKE") {
+      return lookupLakeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "LEE") {
+      return lookupLeeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MANATEE") {
+      return lookupManatee(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MARION") {
+      return lookupMarionFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MIAMI-DADE") {
+      return lookupMiamiDade(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "MONROE") {
+      return lookupMonroeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "ORANGE") {
+      return lookupOrangeFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "PALM BEACH") {
+      return lookupPalmBeach(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "PINELLAS") {
+      return lookupPinellas(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "POLK") {
+      return lookupPolkFl(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "SARASOTA") {
+      return lookupSarasota(input.lat, input.lng, input.address);
+    }
+    if (remainingKey === "VOLUSIA") {
+      return lookupVolusia(input.lat, input.lng, input.address);
+    }
+  }
 
   // Manatee before Sarasota — Bradenton Beach / barrier-island points sit near the
   // old Sarasota spatial fallback bbox and must not be stolen.
@@ -32326,6 +32921,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupManatee(input.lat, input.lng, input.address);
   }
 
+  const pinellasBeforeHillsboroughHint =
+    input.regionCode === "FL" &&
+    (county.includes("PINELLAS") ||
+      addr.includes("ST PETERSBURG") ||
+      addr.includes("SAINT PETERSBURG") ||
+      addr.includes("CLEARWATER") ||
+      addr.includes("LARGO") ||
+      addr.includes("PINELLAS") ||
+      addr.includes("PALM HARBOR") ||
+      /\b337[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -82.85 &&
+        input.lng <= -82.55 &&
+        input.lat >= 27.6 &&
+        input.lat <= 28.2));
+  if (pinellasBeforeHillsboroughHint) {
+    return lookupPinellas(input.lat, input.lng, input.address);
+  }
+
   const hillsboroughHint =
     input.regionCode === "FL" &&
     (county.includes("HILLSBOROUGH") ||
@@ -32335,8 +32948,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TEMPLE TERRACE") ||
       addr.includes("PLANT CITY") ||
       /\b336[0-9]{2}\b/.test(addr) ||
-      // Hillsborough / Tampa Bay metro approx
-      (input.lng >= -82.9 &&
+      // Hillsborough / Tampa Bay metro approx — exclude Pinellas peninsula
+      (input.lng >= -82.55 &&
         input.lng <= -82.05 &&
         input.lat >= 27.7 &&
         input.lat <= 28.2));
@@ -33168,6 +33781,23 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDuval(input.lat, input.lng, input.address);
   }
 
+  const charlotteBeforeLeeHint =
+    input.regionCode === "FL" &&
+    (county.includes("CHARLOTTE") ||
+      addr.includes("PUNTA GORDA") ||
+      addr.includes("PORT CHARLOTTE") ||
+      addr.includes("ENGLEWOOD") ||
+      /\b3394[0-9]\b/.test(addr) ||
+      /\b3395[0-9]\b/.test(addr) ||
+      /\b3398[0-9]\b/.test(addr) ||
+      (input.lng >= -82.35 &&
+        input.lng <= -81.85 &&
+        input.lat >= 26.75 &&
+        input.lat <= 27.1));
+  if (charlotteBeforeLeeHint) {
+    return lookupCharlotteFl(input.lat, input.lng, input.address);
+  }
+
   const leeFlHint =
     input.regionCode === "FL" &&
     (county.includes("LEE") ||
@@ -33177,12 +33807,15 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LEHIGH ACRES") ||
       addr.includes("BONITA SPRINGS") ||
       addr.includes("ESTERO") ||
-      /\b339[0-9]{2}\b/.test(addr) ||
-      // Lee County approx bbox
+      (/\b339[0-9]{2}\b/.test(addr) &&
+        !/\b3394[0-9]\b/.test(addr) &&
+        !/\b3395[0-9]\b/.test(addr) &&
+        !/\b3398[0-9]\b/.test(addr)) ||
+      // Lee County approx bbox — exclude Charlotte north of 26.75
       (input.lng >= -82.3 &&
         input.lng <= -81.6 &&
         input.lat >= 26.35 &&
-        input.lat <= 26.8));
+        input.lat <= 26.75));
   if (leeFlHint) {
     return lookupLeeFl(input.lat, input.lng, input.address);
   }
