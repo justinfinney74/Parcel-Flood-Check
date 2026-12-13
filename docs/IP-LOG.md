@@ -4735,3 +4735,27 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LX: Johnson County KS public parcels + Prairie Village
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJohnsonKs` prefers Olathe Public/General MapServer/1 `TotalValue`/`Own1Name`/`LegalDesc`; `lookupOverlandParkKs` tries that county extract first; `lookupPrairieVillageKs` on JoCo PrairieVillage Parcels MapServer/0 |
+
+### Data-sourcing methods
+- Johnson County KS AIMS Property remains token 499. AIMS `ParcelValue` FeatureServer still returns non-Johnson (Macon/Bibb GA) situs.
+- Workaround: City of Olathe `Public/General/MapServer/1` Parcels publishes Johnson County `TotalValue`, `LandValue`, `ImprValue`, `Own1Name`, `LegalDesc`, `YearBuilt`, `AreaCAcre`, `PropIDURL`. Address `SALine1` then envelope/point. Cities on extract: Olathe, Overland Park, Lenexa, Shawnee, Gardner, De Soto, Spring Hill, Stilwell, Bucyrus, New Century.
+- Prairie Village city extract on `maps.jocogov.org/.../PrairieVillage/Parcels/MapServer/0` publishes the same JoCo value/owner/legal fields (~9,843 valued parcels). Routed before Overland Park so ZIP 66208 stays Prairie Village.
+- Leawood `leawood_parcels_081926` is situs-only (`SALine1`). Merriam stripped parcels are situs/geometry only. Mission permitting has no parcel values.
+- Sioux Falls city AssessedValues layer remains the SF value source from LIX.
+- Wyandotte UGMAPS / `parcels_zoning_new_ug_owned` still owner/situs/zoning only. Appraisals remain on the UG portal, not a public value FeatureServer.
+- Butler County KS Parcel_Data / Orion condo layers publish owner/situs/legal without appraised total.
+- NE StatewideParcelsExternal still has no owner-name field; sale/legal/class/deed deepen from LIX remains the public ceiling.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+

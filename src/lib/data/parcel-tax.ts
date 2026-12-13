@@ -20504,6 +20504,23 @@ const JOHNSON_KS_PARCELS_URL =
   "https://services2.arcgis.com/zPFLSOZ5HzUzzTQb/arcgis/rest/services/ParcelValue/FeatureServer/0/query";
 const JOHNSON_KS_OUT_FIELDS = "PARCELID,SITEADDRESS,CNTASSDVAL,District";
 
+/**
+ * Johnson County KS public parcel extract hosted on Olathe Public/General.
+ * Covers Olathe / Lenexa / Shawnee / Overland Park / Gardner and nearby JoCo
+ * cities with TotalValue + Own1Name + LegalDesc. Northeast cities such as
+ * Prairie Village / Leawood / Mission / Merriam are absent from this extract.
+ */
+const JOHNSON_COUNTY_KS_PARCELS_URL =
+  "https://arcgis.olatheks.org/arcgis/rest/services/Public/General/MapServer/1/query";
+const JOHNSON_COUNTY_KS_OUT_FIELDS =
+  "TaxPropID,QuickRefID,SALine1,SACityTwp3,Own1Name,Own2Name,TotalValue,LandValue,ImprValue,LegalDesc,YearBuilt,AreaCAcre,LandUseDsc,GenLandUs1,Zoning,PropIDURL";
+
+/** Prairie Village KS JoCo parcels — TotalValue + Own1Name (city extract). */
+const PRAIRIE_VILLAGE_KS_PARCELS_URL =
+  "https://maps.jocogov.org/arcgis/rest/services/PrairieVillage/Parcels/MapServer/0/query";
+const PRAIRIE_VILLAGE_KS_OUT_FIELDS =
+  "TaxPropID,SALine1,SACityTwp3,Own1Name,Own2Name,TotalValue,LandValue,ImprValue,LegalDesc,YearBuilt,AreaCAcre,Zoning,PropIDURL";
+
 async function queryJohnsonKsByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -20543,6 +20560,251 @@ async function queryJohnsonKsByAddress(
     return (feats[0] ?? json.features?.[0])?.attributes ?? null;
   } catch {
     return null;
+  }
+}
+
+async function queryJohnsonCountyKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JOHNSON_COUNTY_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TotalValue>0 AND UPPER(SALine1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", JOHNSON_COUNTY_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    return (
+      feats.find((f) => {
+        const v = num(readAttr(f.attributes, "TotalValue"));
+        return v != null && v > 0;
+      })?.attributes ?? feats[0]?.attributes ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function mapJohnsonCountyKsParcel(
+  attrs: Record<string, unknown>,
+  source: string,
+  method: string,
+): SourceResult<ParcelTaxRecord> {
+  const market = num(readAttr(attrs, "TotalValue"));
+  const land = num(readAttr(attrs, "LandValue"));
+  const improv = num(readAttr(attrs, "ImprValue"));
+  const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+  const pin = readAttr(attrs, "TaxPropID") ?? readAttr(attrs, "QuickRefID");
+  const idStr = pin != null ? String(pin).trim() : null;
+  const site = readAttr(attrs, "SALine1");
+  const cityRaw = readAttr(attrs, "SACityTwp3");
+  const city =
+    cityRaw != null && String(cityRaw).trim()
+      ? String(cityRaw).replace(/\s+/g, " ").trim()
+      : null;
+  const situs =
+    site != null && String(site).trim()
+      ? `${String(site).replace(/\s+/g, " ").trim()}${city ? `, ${city}, KS` : ", KS"}`
+      : null;
+  const ownerRaw = readAttr(attrs, "Own1Name");
+  const owner =
+    ownerRaw != null && String(ownerRaw).trim().length >= 2
+      ? String(ownerRaw).replace(/\s+/g, " ").trim()
+      : pickOwnerName(attrs);
+  const legalRaw = readAttr(attrs, "LegalDesc");
+  const legal =
+    legalRaw != null && String(legalRaw).trim().length >= 4
+      ? String(legalRaw).replace(/\s+/g, " ").trim()
+      : pickLegalDescription(attrs);
+  const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+  const acres = num(readAttr(attrs, "AreaCAcre"));
+  const landUseRaw =
+    readAttr(attrs, "LandUseDsc") ??
+    readAttr(attrs, "GenLandUs1") ??
+    readAttr(attrs, "Zoning");
+  const imapRaw = readAttr(attrs, "PropIDURL");
+  const imapUrl =
+    imapRaw != null && String(imapRaw).trim().startsWith("http")
+      ? String(imapRaw).trim()
+      : "https://www.jocogov.org/department/appraiser";
+  return {
+    status: marketUsd ? "ok" : "unavailable",
+    source,
+    note: marketUsd
+      ? undefined
+      : "Johnson County KS parcel matched; TotalValue unavailable.",
+    data: marketUsd
+      ? {
+          county: "Johnson",
+          regionCode: "KS",
+          parcelId: idStr,
+          situsAddress: situs,
+          assessedUsd: marketUsd,
+          taxableUsd: null,
+          marketOrJustUsd: marketUsd,
+          taxAmountUsd: null,
+          taxAmountEstimated: false,
+          valuationYear: null,
+          history: [
+            {
+              year: null,
+              assessedUsd: marketUsd,
+              taxableUsd: null,
+              marketOrJustUsd: marketUsd,
+              taxAmountUsd: null,
+              note:
+                land != null || improv != null
+                  ? `Land $${land?.toLocaleString() ?? "—"} · improved $${improv?.toLocaleString() ?? "—"} (Johnson TotalValue).`
+                  : "Johnson County KS TotalValue — educational, not a listing price.",
+            },
+          ],
+          acres: acres != null && acres > 0 ? acres : null,
+          landUse:
+            landUseRaw != null && String(landUseRaw).trim()
+              ? String(landUseRaw).trim()
+              : null,
+          yearBuilt:
+            yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+          livingAreaSqft: null,
+          lastSalePriceUsd: null,
+          lastSaleDate: null,
+          deedBook: null,
+          deedPage: null,
+          imapUrl,
+          imapLabel: idStr ? `Johnson KS ${idStr}` : "Johnson County Appraiser",
+          method,
+          disclaimer:
+            "Johnson County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Johnson County Appraiser.",
+          ownerName: owner,
+          legalDescription: legal,
+          ownershipHistory: owner
+            ? [
+                {
+                  id: "johnson-ks-owner",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: owner,
+                  deedRef: null,
+                  source: `${source} Own1Name`,
+                },
+              ]
+            : [],
+          priorSaleHistory: [],
+        }
+      : undefined,
+  };
+}
+
+async function queryPrairieVillageKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PRAIRIE_VILLAGE_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `TotalValue>0 AND UPPER(SALine1) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", PRAIRIE_VILLAGE_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "TotalValue DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPrairieVillageKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Prairie Village KS parcels (TotalValue)";
+  try {
+    const attrs =
+      (await queryPrairieVillageKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PRAIRIE_VILLAGE_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PRAIRIE_VILLAGE_KS_OUT_FIELDS,
+          where: "TotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PRAIRIE_VILLAGE_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Prairie Village KS parcel matched this address/point.",
+      };
+    }
+    return mapJohnsonCountyKsParcel(
+      attrs,
+      source,
+      "SALine1 then envelope/point on Prairie Village JoCo parcels (TotalValue + Own1Name + LegalDesc). Johnson AIMS Property remains token-gated.",
+    );
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Prairie Village KS parcel request failed",
+    };
   }
 }
 
@@ -20603,6 +20865,28 @@ async function lookupOverlandParkKs(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Overland Park KS Population Estimate (TotalValue)";
   try {
+    const countyAttrs =
+      (await queryJohnsonCountyKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOHNSON_COUNTY_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOHNSON_COUNTY_KS_OUT_FIELDS,
+          where: "TotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      ));
+    if (countyAttrs) {
+      const mapped = mapJohnsonCountyKsParcel(
+        countyAttrs,
+        "Johnson County KS public parcels (TotalValue)",
+        "SALine1 then envelope on Olathe Public/General Johnson parcels (TotalValue + Own1Name + LegalDesc); Overland Park TotalValue remains the city fallback.",
+      );
+      if (mapped.status === "ok" && mapped.data) return mapped;
+    }
     const attrs =
       (await queryOverlandParkKsByAddress(address)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
@@ -20709,8 +20993,35 @@ async function lookupJohnsonKs(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Johnson County KS AIMS ParcelValue (CNTASSDVAL)";
+  const source = "Johnson County KS public parcels (TotalValue)";
   try {
+    const countyAttrs =
+      (await queryJohnsonCountyKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JOHNSON_COUNTY_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JOHNSON_COUNTY_KS_OUT_FIELDS,
+          where: "TotalValue>0",
+          resultRecordCount: 5,
+          orderByFields: "TotalValue DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JOHNSON_COUNTY_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (countyAttrs) {
+      const mapped = mapJohnsonCountyKsParcel(
+        countyAttrs,
+        source,
+        "SALine1 then envelope/point on Olathe Public/General Johnson parcels (TotalValue + Own1Name + LegalDesc). AIMS Property remains token-gated; ParcelValue extract is no longer Johnson situs.",
+      );
+      if (mapped.status === "ok" && mapped.data) return mapped;
+    }
     const attrs =
       (await queryJohnsonKsByAddress(address)) ||
       (await queryArcGisEnvelope<Record<string, unknown>>(
@@ -55238,6 +55549,16 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KS") {
+    const prairieVillageKsHint =
+      addr.includes("PRAIRIE VILLAGE") ||
+      /\b6620[8]\b/.test(addr) ||
+      (input.lng >= -94.655 &&
+        input.lng <= -94.60 &&
+        input.lat >= 38.97 &&
+        input.lat <= 39.03);
+    if (prairieVillageKsHint) {
+      return lookupPrairieVillageKs(input.lat, input.lng, input.address);
+    }
     const overlandParkKsHint =
       addr.includes("OVERLAND PARK") ||
       /\b6620[0-9]\b/.test(addr) ||
