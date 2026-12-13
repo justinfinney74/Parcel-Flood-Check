@@ -54647,6 +54647,180 @@ async function lookupNorfolkVa(
 }
 
 
+/** Newport News VA parcels — CNTLNDVAL + CNTIMPVAL. */
+const NEWPORT_NEWS_VA_PARCELS_URL =
+  "https://maps.nnva.gov/gis/rest/services/Operational/Parcel/MapServer/0/query";
+const NEWPORT_NEWS_VA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,CNTLNDVAL,CNTIMPVAL,LASTSALEPRICE,LASTSALEDATE,ZONE";
+
+async function queryNewportNewsVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(NEWPORT_NEWS_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num}%${stem}%' AND (CNTLNDVAL>0 OR CNTIMPVAL>0)`,
+  );
+  url.searchParams.set("outFields", NEWPORT_NEWS_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupNewportNewsVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Newport News VA parcels (CNTLNDVAL + CNTIMPVAL)";
+  try {
+    const attrs =
+      (await queryNewportNewsVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        NEWPORT_NEWS_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: NEWPORT_NEWS_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        NEWPORT_NEWS_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? num(readAttr(attrs, "CNTLNDVAL")) : null;
+    const imp = attrs ? num(readAttr(attrs, "CNTIMPVAL")) : null;
+    const total =
+      (land != null && land > 0 ? land : 0) + (imp != null && imp > 0 ? imp : 0);
+    if (!attrs || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Newport News VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "OWNERNME1"), readAttr(attrs, "OWNERNME2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "LASTSALEPRICE"));
+    const saleRaw = readAttr(attrs, "LASTSALEDATE");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    } else if (saleRaw != null && String(saleRaw).trim()) {
+      saleDate = String(saleRaw).trim().slice(0, 10);
+    }
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "newport-news-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Newport News LASTSALEDATE / LASTSALEPRICE",
+            },
+          ]
+        : [];
+    const zone = readAttr(attrs, "ZONE");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Newport News",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, NEWPORT NEWS, VA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Newport News CNTLNDVAL + CNTIMPVAL — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: zone != null ? String(zone).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.nnva.gov/178/Real-Estate-Assessor",
+        imapLabel: idStr
+          ? `Newport News parcel ${idStr}`
+          : "Newport News Real Estate Assessor",
+        method:
+          "Address then envelope/point on Operational/Parcel MapServer/0 (CNTLNDVAL + CNTIMPVAL).",
+        disclaimer:
+          "Newport News assessed land and improvement values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Newport News Real Estate Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Newport News VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -66458,6 +66632,34 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("WILLIAMSBURG CITY")));
   if (jamesCityVaHint) {
     return lookupJamesCityVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Newport News VA before Norfolk / Chesapeake. Independent city.
+  const newportNewsVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("NEWPORT NEWS") ||
+      addr.includes("NEWPORT NEWS") ||
+      /\b2360[0-9]\b/.test(addr) ||
+      (/\b236[0-9]{2}\b/.test(addr) &&
+        !/\b23690\b/.test(addr) &&
+        !/\b23692\b/.test(addr) &&
+        !/\b23693\b/.test(addr) &&
+        !county.includes("YORK") &&
+        !county.includes("HAMPTON") &&
+        !addr.includes("YORKTOWN") &&
+        !addr.includes("HAMPTON")) ||
+      (input.lng >= -76.62 &&
+        input.lng <= -76.38 &&
+        input.lat >= 36.95 &&
+        input.lat <= 37.22 &&
+        !county.includes("HAMPTON") &&
+        !county.includes("YORK") &&
+        !county.includes("JAMES CITY") &&
+        !addr.includes("HAMPTON") &&
+        !addr.includes("YORKTOWN")));
+  if (newportNewsVaHint) {
+    return lookupNewportNewsVa(input.lat, input.lng, input.address);
   }
 
 
