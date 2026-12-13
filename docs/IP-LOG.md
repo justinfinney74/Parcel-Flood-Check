@@ -5780,3 +5780,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Norfolk current total assessed value.
+
+## 2026-12-13 — Newport News VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNewportNewsVa` CNTLNDVAL + CNTIMPVAL; Newport News routing before Norfolk |
+
+### Data-sourcing methods
+- Newport News Operational/Parcel MapServer/0 — SITEADDRESS then envelope/point. Current land + improvement assessed sum, owner, last sale date/price, zoning.
+- Smoke: 2129 Garner Ter → PARCELID 308010207, assessed **$537,400** (land $50,300 + improvement $487,100), owner LEWIS MICHAEL & LEWIS RENEE LISA. Norfolk and Yorktown protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Newport News current assessed sum. Yorktown ZIPs stay on the York layer.
