@@ -49390,6 +49390,188 @@ async function lookupCobbGa(
   }
 }
 
+/** Orange County CA parcels-with-attributes — LandVal + ImprovedVal (Prop 13). */
+const ORANGE_CA_PARCELS_URL =
+  "https://ocgis.com/arcpub/rest/services/LegalLotsAttributeOpenData/FeatureServer/0/query";
+const ORANGE_CA_OUT_FIELDS =
+  "AssessmentNo,Name,SiteAddress,MailAddress,AssdAmt,LandVal,ImprovedVal,SiteCityState,SiteZip5,LegalDescr,DocNum,DocRefDate";
+
+function orangeCaAssessed(attrs: Record<string, unknown>): number | null {
+  const asd = num(readAttr(attrs, "AssdAmt"));
+  if (asd != null && asd > 0) return asd;
+  const land = num(readAttr(attrs, "LandVal")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovedVal")) ?? 0;
+  const sum = land + impr;
+  return sum > 0 ? sum : null;
+}
+
+async function queryOrangeCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ORANGE_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SiteAddress) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ORANGE_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    for (const f of feats) {
+      if (orangeCaAssessed(f.attributes) != null) return f.attributes;
+    }
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupOrangeCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Orange County CA parcels-with-attributes (LandVal + ImprovedVal)";
+  try {
+    const attrs =
+      (await queryOrangeCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ORANGE_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ORANGE_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ORANGE_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const marketRaw = attrs ? orangeCaAssessed(attrs) : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County CA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "AssessmentNo");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SiteAddress");
+    const city = readAttr(attrs, "SiteCityState");
+    const zip = readAttr(attrs, "SiteZip5");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `CA ${String(zip).trim().slice(0, 5)}` : "CA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImprovedVal"));
+    const marketUsd = Math.round(marketRaw);
+    const legal = readAttr(attrs, "LegalDescr");
+    const doc = readAttr(attrs, "DocNum");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Orange",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Orange LandVal+ImprovedVal). Prop 13 assessed, not a listing price.`
+                : "Orange County assessed total — educational; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ocgov.com/gov/assessor",
+        imapLabel: idStr
+          ? `Orange County parcel ${idStr}`
+          : "Orange County Assessor",
+        method:
+          "SiteAddress then envelope/point on LegalLotsAttributeOpenData FeatureServer/0 (LandVal + ImprovedVal). Owner names are not on this public extract.",
+        disclaimer:
+          "Orange County LandVal + ImprovedVal is Proposition 13 assessed value — not a listing price, appraisal, or insurance quote. Owner names are not published on this GIS extract. Confirm with the Orange County Assessor.",
+        ownerName: null,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory:
+          doc != null && String(doc).trim() && String(doc).trim() !== "<MAP>"
+            ? [
+                {
+                  id: "orange-ca-doc",
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: null,
+                  deedRef: String(doc).trim(),
+                  source: "Orange DocNum (sale $ not on extract)",
+                },
+              ]
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Orange County CA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -60510,6 +60692,52 @@ async function lookupParcelTaxAdapters(input: {
       );
     }
     return lookupMarylandImap(input.lat, input.lng, input.address);
+  }
+
+  // Orange County CA (Anaheim / Santa Ana / Irvine) before San Diego bbox overlap.
+  const orangeCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("ORANGE") ||
+      addr.includes("ANAHEIM") ||
+      addr.includes("SANTA ANA") ||
+      addr.includes("IRVINE") ||
+      addr.includes("HUNTINGTON BEACH") ||
+      addr.includes("COSTA MESA") ||
+      addr.includes("NEWPORT BEACH") ||
+      addr.includes("FULLERTON") ||
+      addr.includes("GARDEN GROVE") ||
+      addr.includes("ORANGE, CA") ||
+      addr.includes("TUSTIN") ||
+      addr.includes("MISSION VIEJO") ||
+      addr.includes("LAKE FOREST") ||
+      addr.includes("LAGUNA") ||
+      addr.includes("YORBA LINDA") ||
+      addr.includes("BREA") ||
+      addr.includes("PLACENTIA") ||
+      addr.includes("FOUNTAIN VALLEY") ||
+      addr.includes("WESTMINSTER") ||
+      addr.includes("CYPRESS") ||
+      addr.includes("BUENA PARK") ||
+      addr.includes("SAN CLEMENTE") ||
+      addr.includes("DANA POINT") ||
+      /\b926[0-9]{2}\b/.test(addr) ||
+      /\b927[0-9]{2}\b/.test(addr) ||
+      /\b9280[0-9]\b/.test(addr) ||
+      /\b9281[0-9]\b/.test(addr) ||
+      /\b9282[1-3]\b/.test(addr) ||
+      /\b9283[1-7]\b/.test(addr) ||
+      /\b9284[0-6]\b/.test(addr) ||
+      (input.lng >= -118.13 &&
+        input.lng <= -117.4 &&
+        input.lat >= 33.38 &&
+        input.lat <= 33.95 &&
+        !county.includes("LOS ANGELES") &&
+        !county.includes("SAN DIEGO") &&
+        !county.includes("RIVERSIDE") &&
+        !addr.includes("LONG BEACH") &&
+        !addr.includes("LOS ANGELES")));
+  if (orangeCaHint) {
+    return lookupOrangeCa(input.lat, input.lng, input.address);
   }
 
   // San Diego before LA — coastal SoCal, not in LA bbox.
