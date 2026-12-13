@@ -50244,6 +50244,21 @@ const BUTTE_SD: FirstDistrictSdCounty = {
   sourceLabel: "Butte County SD District III parcels (TC_VALUE)",
 };
 
+const YANKTON_SD: FirstDistrictSdCounty = {
+  county: "Yankton",
+  url: "https://services3.arcgis.com/aVepqWph7Jkj1aWl/arcgis/rest/services/YanktonCountyParcels_new/FeatureServer/0/query",
+  situsField: "FULLADDR",
+  valueField: "PropVal11",
+  ownerField: "Name",
+  acresField: "Acres1",
+  idField: "PARCEL_ID",
+  legalField: "Legal1",
+  outFields:
+    "PARCEL_ID,Name,FULLADDR,Location,CITY,Legal1,Legal2,PropVal11,PropVal21,Acres1,PropCls1",
+  sourceLabel: "Yankton County SD public parcels (PropVal11)",
+  valueWhere: "PropVal11>0",
+};
+
 const MADISON_SD: FirstDistrictSdCounty = {
   county: "Lake",
   url: "https://wfs.schneidercorp.com/arcgis/rest/services/CityofMadisonSD_REST/MapServer/0/query",
@@ -59732,6 +59747,26 @@ async function lookupParcelTaxAdapters(input: {
     if (ziebachSdHint) {
       return lookupFirstDistrictSdCounty(
         ZIEBACH_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const yanktonSdHint =
+      county.includes("YANKTON") ||
+      addr.includes("YANKTON") ||
+      addr.includes("MISSION HILL") ||
+      addr.includes("GAYVILLE") ||
+      addr.includes("UTICA, SD") ||
+      /\b57078\b/.test(addr) ||
+      /\b57062\b/.test(addr) ||
+      (input.lng >= -97.45 &&
+        input.lng <= -97.35 &&
+        input.lat >= 42.85 &&
+        input.lat <= 42.9);
+    if (yanktonSdHint) {
+      return lookupFirstDistrictSdCounty(
+        YANKTON_SD,
         input.lat,
         input.lng,
         input.address,

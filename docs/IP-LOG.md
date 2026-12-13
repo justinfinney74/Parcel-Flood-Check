@@ -4924,6 +4924,25 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXX: Yankton County SD PropVal11
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Yankton County SD public AGOL parcel adapter using `PropVal11`, owner `Name`, situs `FULLADDR`, legal |
+
+### Data-sourcing methods
+- District III Yankton ProVal parcels remain owner/situs/legal only. The public AGOL layer `YanktonCountyParcels_new` publishes `PropVal11`–`PropVal61` plus owner, full situs, and legal. Lookup uses `PropVal11>0`.
+- Coverage is county parcel extract (~9,458 polygons), including Yankton, Mission Hill, and nearby communities. Routing keys on Yankton County / city names / ZIP 57078 before the Sioux Falls catch-all.
+- Franklin County KS public appraiser parcel search remains situs/legal only on this pass.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 
