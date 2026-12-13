@@ -3601,3 +3601,18 @@ No formula change.
 - `parseStreetParts` abbreviates South→S; FDOR variants and token hits also accept `SOUTH`/`NORTH`/`EAST`/`WEST` so Chipley `1290 South Blvd` stays on South Blvd (`1299 SOUTH BLVD`) instead of `1290 HAMPSHIRE BLVD`.
 - Same-street neighbor scores beat a house-number hit on a different street.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Avenue J / County Road 12 stems; Charleston ENERGOV timeout
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Street stem skips suffix tokens so `AVE J` stems on `J`; county-road situs must keep the road number (`CR 12` ≠ `JOE CHASON CR`); `SPRING`/`SPRINGS` variants; Charleston ENERGOV fetches abort after 12s so a hung county GIS cannot stall `/api/report` |
+| `scripts/smoke-markets.mjs` | Already retries one timed-out report; the Charleston hang was the county MapServer read, not the smoke client |
+
+### Data-sourcing methods
+- Glades Health/20 publishes `500 AVENUE J` (courthouse); stem `AVE` previously matched `500 TOBIAS AVE`.
+- Liberty Health/37 publishes `12907/12961 COUNTY ROAD 12 NW`; `12926 NW CR 12` stays on County Road 12 rather than Joe Chason Circle.
+- Hamilton Health/22 `SPRING`/`SPRINGS` aliases keep White Springs on the nearer Spring St house.
+- Charleston County ENERGOV MapServer/4 timed out on APPRAISAL point queries; timeout discloses parcel unavailable and lets the SC soft preview finish.
+- Public GIS only; no MLS.

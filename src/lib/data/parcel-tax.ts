@@ -12592,6 +12592,10 @@ function fdorStreetStemVariants(stem: string): string[] {
     W: "WEST",
   };
   if (dirWord[raw]) out.push(dirWord[raw]);
+  if (raw === "CR") out.push("COUNTY ROAD", "COUNTY RD", "CORD");
+  if (raw === "COUNTY") out.push("CR", "COUNTY ROAD");
+  if (raw === "SPRING") out.push("SPRINGS");
+  if (raw === "SPRINGS") out.push("SPRING");
   if (ordinalToWord[raw]) out.push(ordinalToWord[raw]);
   if (wordToOrdinal[raw]) out.push(wordToOrdinal[raw]);
   // Rural FDOR extracts often store "25 SW 1 ST" / "12 SE 1 ST" without the ordinal suffix.
@@ -12680,7 +12684,10 @@ function fdorStreetStem(name: string): string {
     .split(/\s+/)
     .filter(Boolean);
   const skip = /^(N|S|E|W|NE|NW|SE|SW|DR|MR|MRS|MS|JR|SR)$/;
-  return tokens.find((t) => !skip.test(t)) ?? tokens[0] ?? name;
+  const suffix = /^(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/;
+  // "AVE J" should stem on J, not AVE (otherwise every Avenue matches).
+  const meaningful = tokens.filter((t) => !skip.test(t) && !suffix.test(t));
+  return meaningful[0] ?? tokens.find((t) => !skip.test(t)) ?? tokens[0] ?? name;
 }
 
 function fdorHouseDelta(attrs: Record<string, unknown>, house: string): number {
@@ -12756,7 +12763,11 @@ function fdorSitusScore(
   const houseOnly = phy === house;
   const housePrefix = phy === house || phy.startsWith(`${house} `);
   // Token match so OAK does not steal SHADOW OAK, and SHORE does not steal BAYSHORE.
-  const stemHit = variants.some((v) => v && fdorTokenHit(phy, v));
+  const streetTokens = streetName.toUpperCase().split(/\s+/).filter(Boolean);
+  const roadNums = streetTokens.filter((t) => /^\d+$/.test(t) && t !== house);
+  const roadOk =
+    roadNums.length === 0 || roadNums.every((n) => fdorTokenHit(phy, n));
+  const stemHit = roadOk && variants.some((v) => v && fdorTokenHit(phy, v));
   const hints = fdorStreetHints(streetName);
   const dirHit =
     hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(phy, d));
@@ -31227,7 +31238,10 @@ async function queryCharlestonScValuedNearPoint(
     url.searchParams.set("resultRecordCount", "5");
     url.searchParams.set("f", "json");
     for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
-    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12_000),
+    });
     if (!res.ok) continue;
     const json = (await res.json()) as {
       error?: { message?: string };
