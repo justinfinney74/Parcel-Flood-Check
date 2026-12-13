@@ -244,6 +244,16 @@ const CASES = [
     expectCounty: /madison/i,
   },
   {
+    label: "Flagler Bunnell Moody (not Flagler Beach Central)",
+    address: "1769 E Moody Blvd, Bunnell, FL 32110",
+    expectCounty: /flagler/i,
+  },
+  {
+    label: "Calhoun Blountstown courthouse",
+    address: "20859 Central Ave E, Blountstown, FL 32424",
+    expectCounty: /calhoun/i,
+  },
+  {
     label: "Homestead Campbell Drive (not Gilchrist BELL substring)",
     address: "3100 Campbell Dr, Homestead, FL 33033",
     expectCounty: /miami|dade/i,

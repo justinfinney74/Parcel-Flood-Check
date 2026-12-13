@@ -3616,3 +3616,16 @@ No formula change.
 - Hamilton Health/22 `SPRING`/`SPRINGS` aliases keep White Springs on the nearer Spring St house.
 - Charleston County ENERGOV MapServer/4 timed out on APPRAISAL point queries; timeout discloses parcel unavailable and lets the SC soft preview finish.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Flagler Moody stem and opposite-direction FDOR rank
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Flagler address queries stem on `MOODY` instead of leading `E` (`LIKE '%E%'` matched Flagler Beach Central Ave). Opposite-direction house hits no longer outrank a same-direction neighbor |
+| `scripts/smoke-pr2-gaps.ts` | Flagler Bunnell and Calhoun Blountstown routing samples |
+
+### Data-sourcing methods
+- Flagler PA FeatureServer stores `situs_street=MOODY BLVD` and `situs_street_prefx=E`; `1769 E Moody Blvd, Bunnell` is the county commission parcel, not `1769 N CENTRAL AVE` in Flagler Beach.
+- DeSoto Health/12 publishes `201 OAK ST W` for the searched `201 E Oak`; same-direction ranking prefers Oak St E neighbors when the east-side house is unpublished.
+- Public GIS only; no MLS.

@@ -12774,8 +12774,10 @@ function fdorSitusScore(
   const suffixHit = !hints.suffix || fdorTokenHit(phy, hints.suffix);
   if (housePrefix && stemHit && dirHit && suffixHit && cityOk) return 0;
   if (housePrefix && stemHit && dirHit && suffixHit) return 1;
-  if (housePrefix && stemHit && cityOk) return 2;
-  if (housePrefix && stemHit) return 3;
+  // Opposite-direction same street (201 E Oak vs 201 Oak St W) is weaker than
+  // a same-direction neighbor on the searched side of the street.
+  if (housePrefix && stemHit && dirHit && cityOk) return 2;
+  if (housePrefix && stemHit && dirHit) return 3;
   if (houseOnly && cityOk) return 4;
   // Same-street neighbor beats a house-number hit on a different street
   // (1290 South Blvd vs 1290 Hampshire Blvd).
@@ -16212,21 +16214,50 @@ async function queryFlaglerFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'`;
-  const url = new URL(FLAGLER_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", FLAGLER_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "JustVal DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const city = fdorCityFromAddress(address);
+  const cityClause = city
+    ? ` AND UPPER(situs_city) LIKE '${city.replace(/'/g, "''")}%'`
+    : "";
+  const queries = [
+    `situs_num='${parts.num}' AND UPPER(situs_street) LIKE '%${stem}%'${cityClause}`,
+    `UPPER(situs_street) LIKE '%${stem}%'${cityClause}`,
+  ];
+  let bestAttrs: Record<string, unknown> | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  let bestStreet = false;
+  for (const where of queries) {
+    const url = new URL(FLAGLER_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", FLAGLER_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    for (const feat of json.features ?? []) {
+      const street = String(feat.attributes.situs_street ?? "").toUpperCase();
+      const streetHit = street.includes(stem);
+      const numRaw = String(feat.attributes.situs_num ?? "");
+      const m = numRaw.match(/(\d+)/);
+      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
+      if (
+        !bestAttrs ||
+        (streetHit && !bestStreet) ||
+        (streetHit === bestStreet && delta < bestDelta)
+      ) {
+        bestAttrs = feat.attributes;
+        bestDelta = delta;
+        bestStreet = streetHit;
+      }
+    }
+    if (bestAttrs && bestStreet && bestDelta === 0) return bestAttrs;
+  }
+  return bestAttrs;
 }
 
 async function lookupFlaglerFl(
