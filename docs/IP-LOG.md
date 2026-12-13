@@ -4988,3 +4988,26 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Cupertino assessed layer not yet wired; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Cupertino city assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCupertinoCa` city Property_Info_Public SCC_LAND+SCC_IMPROVEMENT |
+| `src/lib/data/parcel-tax.ts` | Cupertino routing before the partial Los Altos Hills fire-district extract |
+
+### Data-sourcing methods
+- City of Cupertino public `gis.cupertino.org/cupgis/rest/services/Public/Property_Info_Public/MapServer/1` publishes SCC_LAND, SCC_IMPROVEMENT, AddressList, CITY, ZIP, SCC_YEAR_BUILT, SCC_PARCEL_IN_ACRES, and SCC_USE_CODE_DESC. Count 24,118. SCC_LAND>0: 21,677. Cupertino city SCC_LAND>0: 16,310. Owner name and sale price are not on this extract.
+- AddressList can contain several situs strings for one parcel. Lookup keeps a parcel only when one of those strings starts with the searched house number and contains the street stem. Point fallback is kept only when the same situs check passes.
+- Cupertino routes before the Los Altos Hills fire-district extract. Downtown `1 Infinite Loop` previously returned unavailable on that partial extract and now returns the city parcel.
+- The MapServer did not return polygon geometry for sample queries, so address matching is the primary path.
+
+### Samples
+- `11141 Chadwick Pl, Cupertino, CA 95014` → APN 356 17 079 / 1865231.
+- `1 Infinite Loop, Cupertino, CA 95014` → APN 316 02 105 / 47157079.
+- `10350 Wunderlich Dr, Cupertino, CA 95014` → APN 375 17 009 / 761858.
+- Saratoga `11995 Beauchamps Ln` still returns 3779384.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

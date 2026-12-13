@@ -47596,6 +47596,187 @@ function lahFireCaCounty(city: string): string {
   return city.includes("PORTOLA") ? "San Mateo" : "Santa Clara";
 }
 
+/** Cupertino CA — Property_Info_Public SCC_LAND+SCC_IMPROVEMENT. */
+const CUPERTINO_CA_PARCELS_URL =
+  "https://gis.cupertino.org/cupgis/rest/services/Public/Property_Info_Public/MapServer/1/query";
+const CUPERTINO_CA_OUT_FIELDS =
+  "APN_SPACE,AddressList,CITY,ZIP,SCC_LAND,SCC_IMPROVEMENT,SCC_YEAR_BUILT,SCC_PARCEL_IN_ACRES,SCC_USE_CODE_DESC";
+
+function cupertinoCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "SCC_LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "SCC_IMPROVEMENT")) ?? 0;
+  return land + impr;
+}
+
+function cupertinoCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const city = String(readAttr(attrs, "CITY") ?? "").toUpperCase();
+  const list = String(readAttr(attrs, "AddressList") ?? "").toUpperCase();
+  if (city && city !== "CUPERTINO") return false;
+  if (!list) return false;
+  const parts = list.split(",").map((part) => part.trim());
+  return parts.some((part) => {
+    if (numStr && !part.startsWith(`${numStr} `) && part !== numStr) return false;
+    if (stem && !part.includes(stem.toUpperCase())) return false;
+    return true;
+  });
+}
+
+async function lookupCupertinoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Cupertino CA Property Info (SCC_LAND+SCC_IMPROVEMENT)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts
+      ? losGatosCaStem(address, parts.name).replace(/'/g, "''")
+      : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs: Record<string, unknown> | null = null;
+    if (parts && stem) {
+      const url = new URL(CUPERTINO_CA_PARCELS_URL);
+      url.searchParams.set(
+        "where",
+        `UPPER(CITY)='CUPERTINO' AND (UPPER(AddressList) LIKE '${numStr} ${stem}%' OR UPPER(AddressList) LIKE '%,${numStr} ${stem}%' OR UPPER(AddressList) LIKE '${numStr} %${stem}%')`,
+      );
+      url.searchParams.set("outFields", CUPERTINO_CA_OUT_FIELDS);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "8");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes?: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        const matches = (json.features ?? [])
+          .map((f) => f.attributes)
+          .filter((row): row is Record<string, unknown> =>
+            Boolean(row && cupertinoCaMatches(row, numStr, stem)),
+          );
+        matches.sort((a, b) => cupertinoCaScore(b) - cupertinoCaScore(a));
+        attrs = matches[0] ?? null;
+      }
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        CUPERTINO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || cupertinoCaMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cupertino CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_SPACE");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "SCC_LAND"));
+    const impr = num(readAttr(attrs, "SCC_IMPROVEMENT"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const addressList = String(readAttr(attrs, "AddressList") ?? "");
+    const firstAddress = addressList.split(",")[0]?.trim() || null;
+    const zipRaw = readAttr(attrs, "ZIP");
+    const situs =
+      [
+        firstAddress,
+        "Cupertino",
+        zipRaw != null && String(zipRaw).trim()
+          ? String(zipRaw).trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "SCC_YEAR_BUILT"));
+    const acres = num(readAttr(attrs, "SCC_PARCEL_IN_ACRES"));
+    const landUseRaw = readAttr(attrs, "SCC_USE_CODE_DESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Cupertino assessed).`
+                : "Cupertino SCC_LAND+SCC_IMPROVEMENT — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cupertino.org/",
+        imapLabel: parcelId
+          ? `Cupertino APN ${parcelId}`
+          : "Cupertino assessor parcels",
+        method:
+          "AddressList house number plus street stem, city-filtered to Cupertino, then point fallback only if situs matches. SCC_LAND+SCC_IMPROVEMENT. Cupertino SCC_LAND>0 16,310. Owner name and sale price are not on this extract.",
+        disclaimer:
+          "Cupertino SCC_LAND/SCC_IMPROVEMENT are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Owner name is not on the city extract.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Cupertino CA parcel request failed",
+    };
+  }
+}
+
 async function lookupLahFireCa(
   lat: number,
   lng: number,
@@ -63126,6 +63307,19 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("PENNGROVE")));
   if (marinCaHint) {
     return lookupMarinCa(input.lat, input.lng, input.address);
+  }
+
+  // Cupertino city extract before the partial Los Altos Hills fire-district layer.
+  const cupertinoCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("CUPERTINO") || /\b95014\b/.test(addr));
+  if (cupertinoCaHint) {
+    const cupertino = await lookupCupertinoCa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (cupertino.status === "ok") return cupertino;
   }
 
   // Peninsula fire-district extract before Sunnyvale/Santa Clara/Campbell.
