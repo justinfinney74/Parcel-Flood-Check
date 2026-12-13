@@ -53919,6 +53919,168 @@ async function lookupJamesCityVa(
 }
 
 
+/** York County VA land-records parcels — currTotalVal. */
+const YORK_VA_PARCELS_URL =
+  "https://maps.yorkcounty.gov/arcgis/rest/services/AGOservices/Landrecords_Service/FeatureServer/7/query";
+const YORK_VA_OUT_FIELDS =
+  "GPIN,ADDRESS,ownerName,currLandVal,currImprovementVal,currTotalVal,consideration,yearBuilt,GISacres,SUBDIVISION";
+
+async function queryYorkVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(YORK_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num}%${stem}%' AND currTotalVal>0`,
+  );
+  url.searchParams.set("outFields", YORK_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupYorkVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "York County VA parcels (currTotalVal)";
+  try {
+    const attrs =
+      (await queryYorkVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        YORK_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: YORK_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        YORK_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "currTotalVal")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No York County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "ownerName") != null &&
+      String(readAttr(attrs, "ownerName")).trim().length >= 2
+        ? String(readAttr(attrs, "ownerName")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "consideration"));
+    const sales: ParcelTransferRow[] =
+      owner || salePrice
+        ? [
+            {
+              id: "york-va-sale",
+              dateLabel: null,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "York consideration",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "GISacres"));
+    const yb = num(readAttr(attrs, "yearBuilt"));
+    const subdiv = readAttr(attrs, "SUBDIVISION");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "York",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, VA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "York currTotalVal — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: subdiv != null ? String(subdiv).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.yorkcounty.gov/363/Real-Estate-Assessment",
+        imapLabel: idStr ? `York County parcel ${idStr}` : "York Real Estate Assessment",
+        method:
+          "Address then envelope/point on Landrecords_Service FeatureServer/7 (currTotalVal).",
+        disclaimer:
+          "York County assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with York Real Estate Assessment.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "York County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -65662,6 +65824,32 @@ async function lookupParcelTaxAdapters(input: {
   if (fairfaxVaHint) {
     return lookupFairfaxVa(input.lat, input.lng, input.address);
   }
+
+  // York County VA before James City / Virginia Beach. Skip Newport News and Hampton.
+  const yorkVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("YORK") ||
+      addr.includes("YORKTOWN") ||
+      addr.includes("GRAFTON") ||
+      addr.includes("TABB") ||
+      addr.includes("SEAFORD") ||
+      (/\b23692\b/.test(addr) && !county.includes("NEWPORT NEWS")) ||
+      /\b23693\b/.test(addr) ||
+      /\b23690\b/.test(addr) ||
+      (input.lng >= -76.8 &&
+        input.lng <= -76.35 &&
+        input.lat >= 37.15 &&
+        input.lat <= 37.35 &&
+        county.includes("YORK") &&
+        !county.includes("JAMES CITY") &&
+        !county.includes("NEWPORT NEWS") &&
+        !county.includes("HAMPTON") &&
+        !addr.includes("NEWPORT NEWS") &&
+        !addr.includes("HAMPTON")));
+  if (yorkVaHint) {
+    return lookupYorkVa(input.lat, input.lng, input.address);
+  }
+
 
   // James City County VA before Virginia Beach. Skip independent Williamsburg City.
   const jamesCityVaHint =
