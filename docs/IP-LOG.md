@@ -4963,3 +4963,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — Waushara County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWausharaWi` statewide WI parcels CONAME=WAUSHARA; ESTFMKVALUE + CNTASSDVALUE |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='WAUSHARA' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 502 S Townline Rd, Wautoma, WI 54982 → PARCELID 291-00271-0200, ESTFMKVALUE $122,300, CNTASSDVALUE $73,000, owner LANCE G LADEWIG. Marquette protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
