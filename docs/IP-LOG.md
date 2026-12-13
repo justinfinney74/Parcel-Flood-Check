@@ -4827,3 +4827,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — Ashland County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAshlandWi` statewide WI parcels CONAME=ASHLAND; ESTFMKVALUE + CNTASSDVALUE |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='ASHLAND' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 2219 Maple Ln, Ashland, WI 54806 → PARCELID 201-04914-0000, ESTFMKVALUE $236,400, CNTASSDVALUE $133,400, owner ELLIOT M TANIN. Iron protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
