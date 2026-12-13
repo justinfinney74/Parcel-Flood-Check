@@ -223,6 +223,31 @@ const CASES = [
     address: "85615 Miner Rd, Yulee, FL 32097",
     expectCounty: /nassau/i,
   },
+  {
+    label: "Lake Leesburg (not Lee LEESBURG substring)",
+    address: "315 W Main St, Leesburg, FL 34748",
+    expectCounty: /^lake$/i,
+  },
+  {
+    label: "Gilchrist Trenton (1ST/FIRST + Health deepen)",
+    address: "209 SE 1st St, Trenton, FL 32693",
+    expectCounty: /gilchrist/i,
+  },
+  {
+    label: "Palm Beach Belle Glade (PAPA fail → Health/49)",
+    address: "110 Dr Martin Luther King Jr Blvd W, Belle Glade, FL 33430",
+    expectCounty: /palm beach/i,
+  },
+  {
+    label: "Homestead Campbell Drive (not Gilchrist BELL substring)",
+    address: "3100 Campbell Dr, Homestead, FL 33033",
+    expectCounty: /miami|dade/i,
+  },
+  {
+    label: "Miami Perry Drive (not Taylor PERRY substring)",
+    address: "10801 Perry Dr, Miami, FL 33176",
+    expectCounty: /miami|dade/i,
+  },
 ] as const;
 
 async function main() {

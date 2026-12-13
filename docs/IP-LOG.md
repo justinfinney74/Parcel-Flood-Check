@@ -3503,3 +3503,22 @@ No formula change.
 
 ### Data-sourcing methods
 - Monroe / Levy / Okaloosa via Florida Health EHWATER MapServers (existing adapters).
+
+## 2026-12-13 — Leesburg/Lee + short-token routing; Gilchrist/Palm Beach deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Lake Leesburg before Lee (`LEESBURG`⊂`LEE`); Osceola ZIP band no longer claims Lake 34748/34749; city-token match for Gilchrist BELL, Taylor PERRY, Lafayette MAYO, Hamilton JASPER; Gulf excludes GULF BREEZE; Bay excludes PALM BAY; Jackson excludes JACKSONVILLE |
+| `src/lib/data/parcel-tax.ts` | FDOR address stems try 1ST/FIRST (and 2ND–10TH) variants; Gilchrist Health/19 then FL_Parcels CountyName=Gilchrist |
+| `src/lib/data/parcel-tax.ts` | Palm Beach PAPA miss/disconnect falls back to Health EHWATER MapServer/49 |
+| `src/lib/data/arcgis.ts` | Point hits skip blank FDOR/Health placeholder polygons so envelope fallback can run |
+| `scripts/smoke-pr2-gaps.ts` | Leesburg / Trenton / Belle Glade / Miami Campbell+Perry soft-bar cases |
+
+### Data-sourcing methods
+- Gilchrist: Florida Health EHWATER MapServer/19 (`PHY_ADDR1` FIRST vs searched 1ST) with FL_Parcels `CountyName=Gilchrist` envelope/point fallback.
+- Palm Beach west-county: `maps.floridahealth.gov/.../EHWATER/Parcels/MapServer/49` when `gis.pbcgov.org` PARCEL_INFO drops the connection; PAPA remains first when reachable.
+- Public GIS only; no MLS.
+
+### Original design / UI decisions
+- Short city names (Bell, Perry, Mayo, Jasper) match only as a geocode city or `, CITY` / `CITY, FL` token so street names such as Campbell / Perry St stay in the true county.

@@ -66,7 +66,10 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
         throw new Error(json.error.message);
       }
       const attrs = json.features?.[0]?.attributes;
-      if (attrs) return attrs;
+      // Florida Health / FDOR extracts often return a blank ROW polygon on
+      // street-center points (OWN_NAME/PHY_ADDR1 spaces, JV 0). Skip those so
+      // the envelope fallback can recover a valued neighbor or situs match.
+      if (attrs && !isBlankArcGisPlaceholder(attrs)) return attrs;
     } catch (e) {
       if (Object.keys(extra).length > 0) continue;
       throw e;
@@ -119,6 +122,30 @@ export async function queryArcGisPoint<T extends Record<string, unknown>>(
   }
 
   return null;
+}
+
+/** True when a spatial hit is an empty FDOR/Health placeholder rather than a parcel. */
+function isBlankArcGisPlaceholder(attrs: Record<string, unknown>): boolean {
+  const identityKeys = [
+    "PHY_ADDR1",
+    "SITUS",
+    "ADDRESS",
+    "OWN_NAME",
+    "OWNER_NAME",
+    "NAME",
+    "JV",
+  ];
+  const hasIdentityKey = identityKeys.some((k) =>
+    Object.prototype.hasOwnProperty.call(attrs, k),
+  );
+  if (!hasIdentityKey) return false;
+  const phy = attrs.PHY_ADDR1 ?? attrs.SITUS ?? attrs.ADDRESS;
+  const own = attrs.OWN_NAME ?? attrs.OWNER_NAME ?? attrs.NAME;
+  const jv = attrs.JV;
+  const hasPhy = phy != null && String(phy).trim().length > 1;
+  const hasOwn = own != null && String(own).trim().length > 1;
+  const hasJv = typeof jv === "number" ? jv > 0 : Number(jv) > 0;
+  return !(hasPhy || hasOwn || hasJv);
 }
 
 export function readAttr(

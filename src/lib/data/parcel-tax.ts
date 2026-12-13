@@ -11132,7 +11132,15 @@ async function queryPalmBeachByAddress(
   url.searchParams.set("resultRecordCount", "8");
   url.searchParams.set("orderByFields", "TOTAL_MARKET DESC");
   url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  let res: Response;
+  try {
+    res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch {
+    return null;
+  }
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
@@ -11171,17 +11179,15 @@ async function lookupPalmBeach(
         PALM_BEACH_PARCEL_INFO_URL,
         lat,
         lng,
-      ));
+      ).catch(() => null));
     // Point intersects can return many condo units — prefer a valued situs match.
     if (attrs && !readAttr(attrs, "PARCEL_NUMBER")) {
       attrs = null;
     }
     if (!attrs) {
-      return {
-        status: "unavailable",
-        source,
-        note: "No Palm Beach County PAO parcel matched this address/point.",
-      };
+      // gis.pbcgov.org can drop connections (Belle Glade / west county). Health
+      // EHWATER/49 is the public FDOR extract with owner + S_LEGAL + JV.
+      return lookupPalmBeachHealthFallback(lat, lng, address);
     }
     const market = num(readAttr(attrs, "TOTAL_MARKET"));
     const assessed = num(readAttr(attrs, "ASSESSED_VAL"));
@@ -11329,13 +11335,30 @@ async function lookupPalmBeach(
         fetchedAt: new Date().toISOString(),
       },
     };
-  } catch (e) {
-    return {
-      status: "unavailable",
-      source,
-      note: e instanceof Error ? e.message : "Palm Beach parcel request failed",
-    };
+  } catch {
+    return lookupPalmBeachHealthFallback(lat, lng, address);
   }
+}
+
+async function lookupPalmBeachHealthFallback(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Palm Beach",
+    queryUrl: flHealthParcelsQueryUrl(49),
+    coNo: null,
+    countyName: null,
+    preferPoint: true,
+    addressTimeoutMs: 20_000,
+    source: "Palm Beach County parcels (Florida Health EHWATER MapServer/49)",
+    imapUrl: "https://www.pbcgov.org/papa/",
+    imapLabel: "Palm Beach County Property Appraiser",
+  });
 }
 
 
@@ -12291,18 +12314,44 @@ async function queryFlParcelsEnvelope(input: {
   const parts = input.address ? parseStreetParts(input.address) : null;
   const clauses: string[] = [];
   if (county) clauses.push(`CountyName='${county}'`);
-  if (parts) {
-    const tokens = parts.name.split(/\s+/).filter(Boolean);
-    const stem = (
-      tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
-      tokens[0] ??
-      parts.name
-    ).replace(/'/g, "''");
-    clauses.push(`PHY_ADDR1 LIKE '${parts.num} %${stem}%'`);
+  const stemVariants = parts
+    ? fdorStreetStemVariants(
+        (
+          parts.name
+            .split(/\s+/)
+            .filter(Boolean)
+            .find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
+          parts.name.split(/\s+/)[0] ??
+          parts.name
+        ).replace(/'/g, "''"),
+      )
+    : [null];
+  for (const stem of stemVariants) {
+    const attemptClauses = [...clauses];
+    if (parts && stem) {
+      attemptClauses.push(`PHY_ADDR1 LIKE '${parts.num} %${stem}%'`);
+    }
+    const hit = await queryFlParcelsEnvelopeOnce({
+      lat: input.lat,
+      lng: input.lng,
+      timeoutMs: input.timeoutMs,
+      countyName: county,
+      where: attemptClauses.length ? attemptClauses.join(" AND ") : "1=1",
+    });
+    if (hit) return hit;
   }
-  const where = clauses.length ? clauses.join(" AND ") : "1=1";
+  return null;
+}
+
+async function queryFlParcelsEnvelopeOnce(input: {
+  lat: number;
+  lng: number;
+  timeoutMs?: number;
+  countyName?: string | null;
+  where: string;
+}): Promise<Record<string, unknown> | null> {
   const url = new URL(FL_PARCELS_URL);
-  url.searchParams.set("where", where);
+  url.searchParams.set("where", input.where);
   url.searchParams.set(
     "geometry",
     flParcelsEnvelopeGeometry(input.lat, input.lng),
@@ -12328,11 +12377,11 @@ async function queryFlParcelsEnvelope(input: {
     if (json.error) return null;
     const feat = json.features?.[0]?.attributes;
     if (!feat) return null;
-    if (county) {
+    if (input.countyName) {
       const got = readAttr(feat, "CountyName");
       if (
         got != null &&
-        String(got).trim().toUpperCase() !== county.toUpperCase()
+        String(got).trim().toUpperCase() !== input.countyName.toUpperCase()
       ) {
         return null;
       }
@@ -12490,6 +12539,30 @@ function fdorSaleSlots(
   return out;
 }
 
+/** FDOR extracts often spell 1ST as FIRST; try both so rural courthouse situs hits. */
+function fdorStreetStemVariants(stem: string): string[] {
+  const raw = stem.replace(/'/g, "''").toUpperCase();
+  const ordinalToWord: Record<string, string> = {
+    "1ST": "FIRST",
+    "2ND": "SECOND",
+    "3RD": "THIRD",
+    "4TH": "FOURTH",
+    "5TH": "FIFTH",
+    "6TH": "SIXTH",
+    "7TH": "SEVENTH",
+    "8TH": "EIGHTH",
+    "9TH": "NINTH",
+    "10TH": "TENTH",
+  };
+  const wordToOrdinal: Record<string, string> = Object.fromEntries(
+    Object.entries(ordinalToWord).map(([ord, word]) => [word, ord]),
+  );
+  const out = [raw];
+  if (ordinalToWord[raw]) out.push(ordinalToWord[raw]);
+  if (wordToOrdinal[raw]) out.push(wordToOrdinal[raw]);
+  return [...new Set(out)];
+}
+
 async function queryFdorCadastralByAddress(
   queryUrl: string,
   address: string,
@@ -12511,30 +12584,38 @@ async function queryFdorCadastralByAddress(
   const streetStem = (
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
   ).replace(/'/g, "''");
-  // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
-  const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${streetStem}%'`;
-  const url = new URL(queryUrl);
-  url.searchParams.set("where", where);
-  url.searchParams.set(
-    "outFields",
-    opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
-  );
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "JV DESC");
-  url.searchParams.set("f", "json");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
-  const res = await fetch(url.toString(), {
-    next: { revalidate: 86400 },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-    error?: unknown;
-  };
-  if (json.error) return null;
-  return json.features?.[0]?.attributes ?? null;
+  for (const variant of fdorStreetStemVariants(streetStem)) {
+    // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
+    const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${variant}%'`;
+    const url = new URL(queryUrl);
+    url.searchParams.set("where", where);
+    url.searchParams.set(
+      "outFields",
+      opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
+    );
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("orderByFields", "JV DESC");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json.error) continue;
+      const hit = json.features?.[0]?.attributes ?? null;
+      if (hit) return hit;
+    } catch {
+      continue;
+    }
+  }
+  return null;
 }
 
 async function lookupFdorCadastralCounty(input: {
@@ -17040,7 +17121,7 @@ async function lookupGilchristFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFdorCadastralCounty({
+  const primary = await lookupFdorCadastralCounty({
     lat,
     lng,
     address,
@@ -17051,6 +17132,23 @@ async function lookupGilchristFl(
     preferPoint: false,
     addressTimeoutMs: 20_000,
     source: "Gilchrist County parcels (Florida Health EHWATER MapServer/19)",
+    imapUrl: "https://www.gilchristpa.com/",
+    imapLabel: "Gilchrist County Property Appraiser",
+  });
+  if (primary.status === "ok") return primary;
+  // Trenton 1ST vs FIRST situs plus street-center blanks; FL_Parcels CountyName
+  // recovers owner/legal/JV when the Health extract misses.
+  return lookupFdorCadastralCounty({
+    lat,
+    lng,
+    address,
+    county: "Gilchrist",
+    queryUrl: FL_PARCELS_URL,
+    coNo: null,
+    countyName: "Gilchrist",
+    preferPoint: true,
+    addressTimeoutMs: 20_000,
+    source: "Gilchrist County via FL_Parcels (CountyName=Gilchrist)",
     imapUrl: "https://www.gilchristpa.com/",
     imapLabel: "Gilchrist County Property Appraiser",
   });
@@ -32366,6 +32464,17 @@ export async function lookupParcelTax(input: {
   return enriched;
 }
 
+/** City token in countyHint or `, CITY` / `CITY, FL` — not a street-name substring. */
+function flNamedCity(addr: string, county: string, city: string): boolean {
+  const name = city.toUpperCase();
+  if (county === name) return true;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return (
+    new RegExp(`(?:^|,\\s*)${escaped}(?:,|\\s+FL\\b|$)`).test(addr) ||
+    new RegExp(`\\b${escaped},\\s*FL\\b`).test(addr)
+  );
+}
+
 async function lookupParcelTaxAdapters(input: {
   lat: number;
   lng: number;
@@ -33425,7 +33534,7 @@ async function lookupParcelTaxAdapters(input: {
   const hamiltonBeforeStJohnsHint =
     input.regionCode === "FL" &&
     (county.includes("HAMILTON") ||
-      addr.includes("JASPER") ||
+      flNamedCity(addr, county, "JASPER") ||
       addr.includes("JENNINGS") ||
       addr.includes("WHITE SPRINGS") ||
       /\b32052\b/.test(addr) ||
@@ -33463,6 +33572,7 @@ async function lookupParcelTaxAdapters(input: {
   const duvalHint =
     input.regionCode === "FL" &&
     (county.includes("DUVAL") ||
+      county.includes("JACKSONVILLE") ||
       addr.includes("JACKSONVILLE") ||
       addr.includes("JAX BEACH") ||
       addr.includes("JACKSONVILLE BEACH") ||
@@ -33500,7 +33610,16 @@ async function lookupParcelTaxAdapters(input: {
 
   const leeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("LEE") ||
+    // Exact Lee only — geocode city LEESBURG used to match county.includes("LEE").
+    ((((county === "LEE" ||
+      county === "LEE COUNTY" ||
+      county.includes("LEE COUNTY")) &&
+      !county.includes("LEESBURG")) ||
+      county === "FORT MYERS" ||
+      county === "CAPE CORAL" ||
+      county === "LEHIGH ACRES" ||
+      county === "BONITA SPRINGS" ||
+      county === "ESTERO" ||
       addr.includes("FORT MYERS") ||
       addr.includes("FT MYERS") ||
       addr.includes("CAPE CORAL") ||
@@ -33513,7 +33632,7 @@ async function lookupParcelTaxAdapters(input: {
       (input.lng >= -82.3 &&
         input.lng <= -81.6 &&
         input.lat >= 26.35 &&
-        input.lat <= 26.8));
+        input.lat <= 26.8)));
   if (leeFlHint) {
     return lookupLeeFl(input.lat, input.lng, input.address);
   }
@@ -33575,6 +33694,7 @@ async function lookupParcelTaxAdapters(input: {
   const pascoHint =
     input.regionCode === "FL" &&
     (county.includes("PASCO") ||
+      county.includes("DADE CITY") ||
       addr.includes("NEW PORT RICHEY") ||
       addr.includes("PORT RICHEY") ||
       addr.includes("ZEPHYRHILLS") ||
@@ -33614,6 +33734,7 @@ async function lookupParcelTaxAdapters(input: {
   const brevardHint =
     input.regionCode === "FL" &&
     (county.includes("BREVARD") ||
+      county.includes("PALM BAY") ||
       addr.includes("MELBOURNE") ||
       addr.includes("PALM BAY") ||
       addr.includes("TITUSVILLE") ||
@@ -33641,9 +33762,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ST CLOUD") ||
       addr.includes("SAINT CLOUD") ||
       addr.includes("CELEBRATION") ||
-      /\b3474[0-9]\b/.test(addr) ||
-      /\b3475[0-9]\b/.test(addr) ||
-      /\b3476[0-9]\b/.test(addr) ||
+      // Osceola ZIPs only — Lake 34748/49/53/55/56/60/62 stay with Lake below
+      /\b347(39|4[1-7]|58|69|7[1-3])\b/.test(addr) ||
       (input.lng >= -81.55 &&
         input.lng <= -80.85 &&
         input.lat >= 27.85 &&
@@ -33864,7 +33984,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const bayFlHint =
     input.regionCode === "FL" &&
-    (county.includes("BAY") ||
+    (county.includes("BAY") && !county.includes("PALM BAY") ||
       addr.includes("PANAMA CITY") ||
       addr.includes("LYNN HAVEN") ||
       addr.includes("CALLAWAY") ||
@@ -33946,7 +34066,7 @@ async function lookupParcelTaxAdapters(input: {
   // Gulf before Walton — Port St Joe 32456 was stolen by a broad Walton 3245x band.
   const gulfBeforeWaltonHint =
     input.regionCode === "FL" &&
-    (county.includes("GULF") ||
+    ((county.includes("GULF") && !county.includes("GULF BREEZE")) ||
       addr.includes("PORT ST JOE") ||
       addr.includes("PORT SAINT JOE") ||
       addr.includes("WEWAHITCHKA") ||
@@ -33981,6 +34101,7 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "FL" &&
     // Exclude Walton "SANTA ROSA BEACH" city/countyHint collision.
     ((county.includes("SANTA ROSA") && !county.includes("SANTA ROSA BEACH")) ||
+      county.includes("GULF BREEZE") ||
       addr.includes("MILTON") ||
       addr.includes("GULF BREEZE") ||
       addr.includes("NAVARRE") ||
@@ -34193,7 +34314,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const jacksonFlHint =
     input.regionCode === "FL" &&
-    (county.includes("JACKSON") ||
+    ((county.includes("JACKSON") && !county.includes("JACKSONVILLE")) ||
       addr.includes("MARIANNA") ||
       addr.includes("GRACEVILLE") ||
       /\b3244[0-9]\b/.test(addr) ||
@@ -34314,7 +34435,7 @@ async function lookupParcelTaxAdapters(input: {
   const taylorBeforeDixieHint =
     input.regionCode === "FL" &&
     (county.includes("TAYLOR") ||
-      addr.includes("PERRY") ||
+      flNamedCity(addr, county, "PERRY") ||
       addr.includes("STEINHATCHEE") ||
       /\b3234[7-8]\b/.test(addr) ||
       /\b32359\b/.test(addr) ||
@@ -34377,7 +34498,7 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "FL" &&
     (county.includes("GILCHRIST") ||
       addr.includes("TRENTON") ||
-      addr.includes("BELL") ||
+      flNamedCity(addr, county, "BELL") ||
       /\b3269[3]\b/.test(addr) ||
       /\b3261[9]\b/.test(addr) ||
       (input.lng >= -82.95 &&
@@ -34405,7 +34526,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const gulfFlHint =
     input.regionCode === "FL" &&
-    (county.includes("GULF") ||
+    ((county.includes("GULF") && !county.includes("GULF BREEZE")) ||
       addr.includes("PORT ST JOE") ||
       addr.includes("PORT SAINT JOE") ||
       addr.includes("WEWAHITCHKA") ||
@@ -34422,7 +34543,7 @@ async function lookupParcelTaxAdapters(input: {
   const hamiltonFlHint =
     input.regionCode === "FL" &&
     (county.includes("HAMILTON") ||
-      addr.includes("JASPER") ||
+      flNamedCity(addr, county, "JASPER") ||
       addr.includes("JENNINGS") ||
       addr.includes("WHITE SPRINGS") ||
       /\b3205[2]\b/.test(addr) ||
@@ -34497,7 +34618,7 @@ async function lookupParcelTaxAdapters(input: {
   const lafayetteFlHint =
     input.regionCode === "FL" &&
     (county.includes("LAFAYETTE") ||
-      addr.includes("MAYO") ||
+      flNamedCity(addr, county, "MAYO") ||
       /\b3206[6]\b/.test(addr) ||
       (input.lng >= -83.35 &&
         input.lng <= -82.95 &&
@@ -34564,7 +34685,7 @@ async function lookupParcelTaxAdapters(input: {
   const taylorFlHint =
     input.regionCode === "FL" &&
     (county.includes("TAYLOR") ||
-      addr.includes("PERRY") ||
+      flNamedCity(addr, county, "PERRY") ||
       /\b3234[7-8]\b/.test(addr) ||
       (input.lng >= -83.85 &&
         input.lng <= -83.35 &&
