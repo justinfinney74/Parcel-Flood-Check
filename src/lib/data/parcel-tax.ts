@@ -42912,6 +42912,412 @@ async function lookupCerroGordoIa(
   });
 }
 
+/** ---- Wave33: Kent·Ingham·Kalamazoo·Calhoun·Berrien·Grand Traverse MI ---- */
+
+type MiCountyParcelConfig = {
+  county: string;
+  url: string;
+  source: string;
+  imapUrl: string;
+  outFields: string;
+  addressField: string;
+  houseNumberField?: string;
+  houseNumberNumeric?: boolean;
+  streetNameField?: string;
+  idField: string;
+  ownerFields: string[];
+  legalField?: string;
+  cityField?: string;
+  zipField?: string;
+  cityZipField?: string;
+  assessedField?: string;
+  sevField?: string;
+  taxableField?: string;
+  taxAmountFields?: string[];
+  salePriceField?: string;
+  saleDateField?: string;
+};
+
+function miPositiveUsd(v: unknown): number | null {
+  const n = num(v);
+  return n != null && n > 0 ? Math.round(n) : null;
+}
+
+function miParcelValues(
+  attrs: Record<string, unknown>,
+  cfg: MiCountyParcelConfig,
+): { assessedUsd: number | null; taxableUsd: number | null } {
+  const assessedUsd =
+    miPositiveUsd(cfg.sevField ? readAttr(attrs, cfg.sevField) : null) ??
+    miPositiveUsd(cfg.assessedField ? readAttr(attrs, cfg.assessedField) : null);
+  const taxableUsd = miPositiveUsd(
+    cfg.taxableField ? readAttr(attrs, cfg.taxableField) : null,
+  );
+  return { assessedUsd, taxableUsd };
+}
+
+function miSiteText(
+  attrs: Record<string, unknown>,
+  cfg: MiCountyParcelConfig,
+): string {
+  const streetField = cfg.streetNameField ?? cfg.addressField;
+  const street = String(readAttr(attrs, streetField) ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const house = cfg.houseNumberField
+    ? String(readAttr(attrs, cfg.houseNumberField) ?? "").trim()
+    : "";
+  if (house && street && !street.startsWith(house)) {
+    return `${house} ${street}`.replace(/\s+/g, " ").trim();
+  }
+  return String(readAttr(attrs, cfg.addressField) ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function queryMiCountyByAddress(
+  address: string,
+  cfg: MiCountyParcelConfig,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const streetField = cfg.streetNameField ?? cfg.addressField;
+  let where: string;
+  if (cfg.houseNumberField && cfg.houseNumberNumeric) {
+    where = `${cfg.houseNumberField}=${parts.num} AND UPPER(${streetField}) LIKE '%${stem}%'`;
+  } else if (cfg.houseNumberField) {
+    where = `UPPER(${cfg.houseNumberField}) LIKE '%${parts.num}%' AND UPPER(${streetField}) LIKE '%${stem}%'`;
+  } else {
+    where = `UPPER(${cfg.addressField}) LIKE '${parts.num} %${stem}%'`;
+  }
+  const url = new URL(cfg.url);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", cfg.outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const cityHint = address.split(",").slice(1).join(" ").toUpperCase();
+    const dirHint = (parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/) || [])[0];
+    const score = (attrs: Record<string, unknown>) => {
+      const site = miSiteText(attrs, cfg).toUpperCase();
+      const city =
+        cfg.cityField && readAttr(attrs, cfg.cityField) != null
+          ? String(readAttr(attrs, cfg.cityField)).toUpperCase()
+          : cfg.cityZipField && readAttr(attrs, cfg.cityZipField) != null
+            ? String(readAttr(attrs, cfg.cityZipField)).toUpperCase()
+            : "";
+      let n = 0;
+      if (city && cityHint.includes(city.split(",")[0].trim())) n += 4;
+      if (dirHint && new RegExp(`\\b${dirHint}\\b`).test(site)) n += 2;
+      return n;
+    };
+    const valued = feats
+      .filter((f) => miParcelValues(f.attributes, cfg).assessedUsd != null)
+      .sort((a, b) => score(b.attributes) - score(a.attributes));
+    return valued[0]?.attributes ?? feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMiCountyParcels(
+  lat: number,
+  lng: number,
+  address: string,
+  cfg: MiCountyParcelConfig,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const attrs =
+      (await queryMiCountyByAddress(address, cfg)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
+        outFields: cfg.outFields,
+        resultRecordCount: 5,
+        timeoutMs: 15000,
+      })) ||
+      (await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `No ${cfg.county} County MI parcel matched this address/point.`,
+      };
+    }
+    const { assessedUsd, taxableUsd } = miParcelValues(attrs, cfg);
+    if (assessedUsd == null) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `${cfg.county} County MI parcel matched but SEV/assessed value is missing.`,
+      };
+    }
+    const ownerRaw = cfg.ownerFields
+      .map((field) => readAttr(attrs, field))
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner = ownerRaw.length >= 2 ? ownerRaw : pickOwnerName(attrs);
+    const legalRaw = cfg.legalField ? readAttr(attrs, cfg.legalField) : null;
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const pid = readAttr(attrs, cfg.idField);
+    const idStr = pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = miSiteText(attrs, cfg);
+    const city =
+      cfg.cityField && readAttr(attrs, cfg.cityField) != null
+        ? String(readAttr(attrs, cfg.cityField)).replace(/\s+/g, " ").trim()
+        : null;
+    const zip =
+      cfg.zipField && readAttr(attrs, cfg.zipField) != null
+        ? String(readAttr(attrs, cfg.zipField)).replace(/\s+/g, " ").trim()
+        : null;
+    const cityZip =
+      !city && cfg.cityZipField && readAttr(attrs, cfg.cityZipField) != null
+        ? String(readAttr(attrs, cfg.cityZipField)).replace(/\s+/g, " ").trim()
+        : null;
+    const taxAmountUsd = (cfg.taxAmountFields ?? []).reduce((acc, field) => {
+      const n = num(readAttr(attrs, field));
+      return acc + (n != null && n > 0 ? n : 0);
+    }, 0);
+    const lastSalePriceUsd = miPositiveUsd(
+      cfg.salePriceField ? readAttr(attrs, cfg.salePriceField) : null,
+    );
+    const lastSaleDate = cfg.saleDateField
+      ? formatEpochSaleDate(readAttr(attrs, cfg.saleDateField))
+      : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: `mi-${cfg.county.toLowerCase().replace(/\s+/g, "-")}-owner`,
+        dateLabel: lastSaleDate,
+        amountUsd: lastSalePriceUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${cfg.county} MI ${cfg.ownerFields[0]}`,
+      });
+    }
+    return {
+      status: "ok",
+      source: cfg.source,
+      data: {
+        county: cfg.county,
+        regionCode: "MI",
+        parcelId: idStr,
+        situsAddress: site
+          ? [site, city, cityZip, "MI", zip].filter(Boolean).join(", ")
+          : null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: assessedUsd,
+        taxAmountUsd: taxAmountUsd > 0 ? Math.round(taxAmountUsd) : null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: assessedUsd,
+            taxAmountUsd: taxAmountUsd > 0 ? Math.round(taxAmountUsd) : null,
+            note: `SEV/assessed $${assessedUsd.toLocaleString()} (${cfg.county} MI public parcels). Michigan SEV is educational, not a listing price.`,
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd,
+        lastSaleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: cfg.imapUrl,
+        imapLabel: idStr ? `${cfg.county} MI ${idStr}` : `${cfg.county} County MI`,
+        method: `${cfg.addressField} LIKE then envelope/point on ${cfg.county} County MI public parcels.`,
+        disclaimer: `${cfg.county} County MI SEV / assessed / taxable values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${cfg.county} County Equalization / Assessor.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory:
+          lastSalePriceUsd != null || lastSaleDate != null
+            ? ownershipHistory
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: cfg.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${cfg.county} County MI parcel request failed`,
+    };
+  }
+}
+
+async function lookupKentMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Kent",
+    url: "https://maps.grcity.us/arcgis/rest/services/ArcGIS_Online/UE_Basemap/MapServer/24/query",
+    source: "Kent County MI parcels (SEVTRIBUNAL1)",
+    imapUrl: "https://www.kentcountymi.gov/",
+    outFields:
+      "PPN_TEXT,PROPERTYADDRESS,PROPADDRESSCITY,PROPADDRESSSTATE_ZIPCODE,OWNERNAME1,OWNERNAME2,SEVTRIBUNAL1,TAXABLETRIBUNAL1,LEGAL_DESC",
+    addressField: "PROPERTYADDRESS",
+    idField: "PPN_TEXT",
+    ownerFields: ["OWNERNAME1", "OWNERNAME2"],
+    legalField: "LEGAL_DESC",
+    cityField: "PROPADDRESSCITY",
+    cityZipField: "PROPADDRESSSTATE_ZIPCODE",
+    sevField: "SEVTRIBUNAL1",
+    taxableField: "TAXABLETRIBUNAL1",
+  });
+}
+
+async function lookupInghamMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Ingham",
+    url: "https://services3.arcgis.com/ySzhFSJfYeginRjx/arcgis/rest/services/Ingham_County_Parcels_2025_view/FeatureServer/1/query",
+    source: "Ingham County MI parcels 2025 (MBORSEV)",
+    imapUrl: "https://hd.ingham.org/",
+    outFields:
+      "PARCELNUM,PROPADDRNU,PROPADDRDI,PROPSTREET,PROPCITY,PROPZIP,OWNERNAME,MBORSEV,MBORTAX_0",
+    addressField: "PROPSTREET",
+    houseNumberField: "PROPADDRNU",
+    houseNumberNumeric: true,
+    streetNameField: "PROPSTREET",
+    idField: "PARCELNUM",
+    ownerFields: ["OWNERNAME"],
+    cityField: "PROPCITY",
+    zipField: "PROPZIP",
+    sevField: "MBORSEV",
+    taxableField: "MBORTAX_0",
+  });
+}
+
+async function lookupKalamazooMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Kalamazoo",
+    url: "https://services3.arcgis.com/RGltUbqpl4h9E3Qh/arcgis/rest/services/Parcels_2025/FeatureServer/11/query",
+    source: "Kalamazoo County MI parcels 2025 (SAR1_MBOR)",
+    imapUrl: "https://www.kalcounty.com/",
+    outFields:
+      "PELNUMBER,PCOMBINED,PRESSCITY,PDRESSZIP,ONERNAME1,ONERNAME2,SAR1_MBOR,TAX,legaldesc",
+    addressField: "PCOMBINED",
+    idField: "PELNUMBER",
+    ownerFields: ["ONERNAME1", "ONERNAME2"],
+    legalField: "legaldesc",
+    cityField: "PRESSCITY",
+    zipField: "PDRESSZIP",
+    sevField: "SAR1_MBOR",
+    taxableField: "TAX",
+  });
+}
+
+async function lookupCalhounMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Calhoun",
+    url: "https://services6.arcgis.com/3Rnw1EL53sbuES2e/arcgis/rest/services/Parcels/FeatureServer/1/query",
+    source: "Calhoun County MI parcels 2026 (SAR1_MBOR)",
+    imapUrl: "https://www.calhouncountymi.gov/",
+    outFields:
+      "PELNUMBER,PCOMBINED,ESTATEZIP,ONERNAME1,ONERNAME2,SAR1_MBOR,TAX",
+    addressField: "PCOMBINED",
+    idField: "PELNUMBER",
+    ownerFields: ["ONERNAME1", "ONERNAME2"],
+    cityZipField: "ESTATEZIP",
+    sevField: "SAR1_MBOR",
+    taxableField: "TAX",
+  });
+}
+
+async function lookupBerrienMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Berrien",
+    url: "https://services2.arcgis.com/djh8oO0rYU7YdX5J/arcgis/rest/services/23_Parcel_Fire_Zone_School_online/FeatureServer/0/query",
+    source: "Berrien County MI parcels (Mborass_20 / Adjsev_203)",
+    imapUrl: "https://www.berriencounty.org/",
+    outFields:
+      "PIN,Propaddrnu,Propstname,Propcity,Propzip,Ownername1,Mborass_20,Adjsev_203",
+    addressField: "Propstname",
+    houseNumberField: "Propaddrnu",
+    houseNumberNumeric: true,
+    streetNameField: "Propstname",
+    idField: "PIN",
+    ownerFields: ["Ownername1"],
+    cityField: "Propcity",
+    zipField: "Propzip",
+    assessedField: "Mborass_20",
+    sevField: "Adjsev_203",
+  });
+}
+
+async function lookupGrandTraverseMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Grand Traverse",
+    url: "https://gis.gtcountymi.gov/arcgis/rest/services/Public_Services/Tax_Parcel_Public/MapServer/0/query",
+    source: "Grand Traverse County MI Tax Parcel Public (Current_SEV)",
+    imapUrl: "https://www.gtcountymi.gov/",
+    outFields:
+      "PARCELID,SITEADDRESS,SITECTSTZP,OWNERNME1,OWNERNME2,Current_SEV,CNTASSDVAL,CNTTXBLVAL,Current_summer_tax,Current_winter_tax,Last_Sale_Price,Last_Sale_Date,PRPRTYDSCRP",
+    addressField: "SITEADDRESS",
+    idField: "PARCELID",
+    ownerFields: ["OWNERNME1", "OWNERNME2"],
+    legalField: "PRPRTYDSCRP",
+    cityZipField: "SITECTSTZP",
+    assessedField: "CNTASSDVAL",
+    sevField: "Current_SEV",
+    taxableField: "CNTTXBLVAL",
+    taxAmountFields: ["Current_summer_tax", "Current_winter_tax"],
+    salePriceField: "Last_Sale_Price",
+    saleDateField: "Last_Sale_Date",
+  });
+}
+
 /** Muskegon County MI PropertyViewer — SEV / Assessed / Taxable + Tax_Description. */
 const MUSKEGON_MI_PARCELS_URL =
   "https://maps.muskegoncountygis.com/arcgis/rest/services/PropertyViewer/MapServer/25/query";
@@ -57052,6 +57458,117 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.0));
   if (maricopaHint) {
     return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
+  // Kent (Grand Rapids) before Ottawa/Wayne — west MI. Unmatched MI currently falls through to Detroit.
+  const kentMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("KENT") ||
+      addr.includes("GRAND RAPIDS") ||
+      addr.includes("KENTWOOD") ||
+      addr.includes("WYOMING") ||
+      addr.includes("WALKER") ||
+      addr.includes("GRANDVILLE") ||
+      addr.includes("EAST GRAND RAPIDS") ||
+      /\b4950[0-9]\b/.test(addr) ||
+      /\b4951[0-9]\b/.test(addr) ||
+      /\b4952[0-9]\b/.test(addr) ||
+      /\b4953[0-9]\b/.test(addr) ||
+      /\b4954[46]\b/.test(addr) ||
+      (input.lng >= -85.85 &&
+        input.lng <= -85.45 &&
+        input.lat >= 42.85 &&
+        input.lat <= 43.1 &&
+        !county.includes("OTTAWA") &&
+        !addr.includes("HOLLAND")));
+  if (kentMiHint) {
+    return lookupKentMi(input.lat, input.lng, input.address);
+  }
+
+  // Ingham (Lansing / East Lansing) — mid-Michigan.
+  const inghamMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("INGHAM") ||
+      addr.includes("LANSING") ||
+      addr.includes("EAST LANSING") ||
+      /\b489[0-9]{2}\b/.test(addr) ||
+      /\b48823\b/.test(addr) ||
+      (input.lng >= -84.65 &&
+        input.lng <= -84.3 &&
+        input.lat >= 42.65 &&
+        input.lat <= 42.8));
+  if (inghamMiHint) {
+    return lookupInghamMi(input.lat, input.lng, input.address);
+  }
+
+  // Kalamazoo / Portage — southwest MI.
+  const kalamazooMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("KALAMAZOO") ||
+      addr.includes("KALAMAZOO") ||
+      addr.includes("PORTAGE") ||
+      /\b4900[0-9]\b/.test(addr) ||
+      /\b4901[89]\b/.test(addr) ||
+      /\b49024\b/.test(addr) ||
+      (input.lng >= -85.7 &&
+        input.lng <= -85.4 &&
+        input.lat >= 42.2 &&
+        input.lat <= 42.35));
+  if (kalamazooMiHint) {
+    return lookupKalamazooMi(input.lat, input.lng, input.address);
+  }
+
+  // Calhoun (Battle Creek) before Kalamazoo east edge.
+  const calhounMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("CALHOUN") ||
+      addr.includes("BATTLE CREEK") ||
+      addr.includes("ALBION") ||
+      addr.includes("ATHENS") ||
+      (addr.includes("MARSHALL") && /\b49068\b/.test(addr)) ||
+      /\b4901[1]\b/.test(addr) ||
+      /\b4901[4-7]\b/.test(addr) ||
+      /\b49224\b/.test(addr) ||
+      (input.lng >= -85.3 &&
+        input.lng <= -84.85 &&
+        input.lat >= 42.2 &&
+        input.lat <= 42.4));
+  if (calhounMiHint) {
+    return lookupCalhounMi(input.lat, input.lng, input.address);
+  }
+
+  // Berrien (Benton Harbor / St. Joseph / Niles) — southwest lakeshore.
+  const berrienMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("BERRIEN") ||
+      addr.includes("BENTON HARBOR") ||
+      addr.includes("ST JOSEPH") ||
+      addr.includes("ST. JOSEPH") ||
+      addr.includes("NILES") ||
+      /\b49022\b/.test(addr) ||
+      /\b49085\b/.test(addr) ||
+      /\b49120\b/.test(addr) ||
+      (input.lng >= -86.7 &&
+        input.lng <= -86.2 &&
+        input.lat >= 41.75 &&
+        input.lat <= 42.15));
+  if (berrienMiHint) {
+    return lookupBerrienMi(input.lat, input.lng, input.address);
+  }
+
+  // Grand Traverse (Traverse City) — northwest MI.
+  const grandTraverseMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("GRAND TRAVERSE") ||
+      addr.includes("TRAVERSE CITY") ||
+      /\b4968[4-6]\b/.test(addr) ||
+      /\b49696\b/.test(addr) ||
+      (input.lng >= -85.75 &&
+        input.lng <= -85.5 &&
+        input.lat >= 44.7 &&
+        input.lat <= 44.85));
+  if (grandTraverseMiHint) {
+    return lookupGrandTraverseMi(input.lat, input.lng, input.address);
   }
 
   // Ottawa (Holland / Zeeland / Grand Haven) before Wayne/Macomb — west MI lakeshore.

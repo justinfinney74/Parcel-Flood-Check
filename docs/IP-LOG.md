@@ -4274,3 +4274,27 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave33: Kent·Ingham·Kalamazoo·Calhoun·Berrien·Grand Traverse MI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared Michigan county parcel helper + six wrappers. Kent/Ingham/Kalamazoo/Calhoun/Berrien/Grand Traverse route before the Detroit fallback so west/mid Michigan no longer lands on Wayne. |
+
+### Data-sourcing methods
+- **Kent MI** Grand Rapids `UE_Basemap` MapServer/24 — PROPERTYADDRESS LIKE → SEVTRIBUNAL1 + TAXABLETRIBUNAL1 + OWNERNAME1. County OpenData is token-gated.
+- **Ingham MI** AGO parcels 2025/1 — PROPADDRNU + PROPSTREET → MBORSEV + MBORTAX_0 + OWNERNAME.
+- **Kalamazoo MI** AGO Parcels_2025/11 — PCOMBINED LIKE → SAR1_MBOR + TAX + ONERNAME1.
+- **Calhoun MI** AGO Parcels/1 — PCOMBINED LIKE → SAR1_MBOR + TAX + ONERNAME1.
+- **Berrien MI** AGO 23_Parcel_Fire_Zone_School_online/0 — Propaddrnu + Propstname → Mborass_20 / Adjsev_203 + Ownername1.
+- **Grand Traverse MI** Tax_Parcel_Public MapServer/0 — SITEADDRESS LIKE → Current_SEV + CNTASSDVAL + CNTTXBLVAL + summer/winter tax + last sale.
+- Washtenaw public parcel view has no assessed-value fields; Genesee AllParcelsUpdated is a Birmingham/Oakland extract.
+- The Calhoun 2026 extract is strongest on Athens / west-county situs; Battle Creek city rows are sparse. Routing includes Athens and ZIP 49011.
+- Smokes: Grand Rapids Monroe → SEV $241.2k; Lansing Barritt → SEV $128k; Kalamazoo 12th → SEV $120.8k; Athens Capital → SEV $97.3k; Benton Harbor Biastock → assessed $135.9k; Traverse City Front → SEV $184.3k. Detroit Woodward stayed on Wayne.
+
+### Premium / scoring
+No formula change. Michigan headlines use published SEV (fallback assessed), matching the existing Muskegon adapter.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
