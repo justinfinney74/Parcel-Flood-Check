@@ -52352,7 +52352,7 @@ function sbCaUsd(raw: unknown): number | null {
 async function lookupSanBernardinoCa(
   lat: number,
   lng: number,
-  _address: string,
+  address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source =
     "San Bernardino County CA parcels (LandValue + ImprovementValue)";
@@ -52380,7 +52380,7 @@ async function lookupSanBernardinoCa(
       return {
         status: "unavailable",
         source,
-        note: "No San Bernardino County CA parcel matched this point.",
+        note: `No San Bernardino County CA parcel matched this point${address.trim() ? ` (${address.trim()})` : ""}.`,
       };
     }
     const pin = readAttr(attrs, "ParcelNumber");
@@ -52447,6 +52447,184 @@ async function lookupSanBernardinoCa(
         e instanceof Error
           ? e.message
           : "San Bernardino County CA parcel request failed",
+    };
+  }
+}
+
+/** Chesterfield County VA ParcelsEnriched — TotalAssessment + sale. */
+const CHESTERFIELD_VA_PARCELS_URL =
+  "https://services3.arcgis.com/TsynfzBSE6sXfoLq/ArcGIS/rest/services/Cadastral_ProdA/FeatureServer/3/query";
+const CHESTERFIELD_VA_OUT_FIELDS =
+  "Name,GPIN,Address,OwnerName,SaleDate,SalePrice,AssessmentYear,TotalAssessment,FairMarketValue,ImprovementValue,YearBuilt,FinishedArea,DeedBook,Page,DeededAcres,UseCode";
+
+async function queryChesterfieldVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CHESTERFIELD_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Address) LIKE '${parts.num} %${stem}%' AND TotalAssessment>0`,
+  );
+  url.searchParams.set("outFields", CHESTERFIELD_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupChesterfieldVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chesterfield County VA ParcelsEnriched (TotalAssessment)";
+  try {
+    const attrs =
+      (await queryChesterfieldVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CHESTERFIELD_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CHESTERFIELD_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHESTERFIELD_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const assd = attrs ? num(readAttr(attrs, "TotalAssessment")) : null;
+    if (!attrs || assd == null || assd <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chesterfield County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GPIN") ?? readAttr(attrs, "Name");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Address");
+    const marketUsd = Math.round(assd);
+    const owner =
+      readAttr(attrs, "OwnerName") != null &&
+      String(readAttr(attrs, "OwnerName")).trim().length >= 2
+        ? String(readAttr(attrs, "OwnerName")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SalePrice"));
+    const saleDateRaw = readAttr(attrs, "SaleDate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "Page");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "chesterfield-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Chesterfield SaleDate / SalePrice / DeedBook-Page",
+            },
+          ]
+        : [];
+    const year = num(readAttr(attrs, "AssessmentYear"));
+    const yb = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "FinishedArea"));
+    const acres = num(readAttr(attrs, "DeededAcres"));
+    const use = readAttr(attrs, "UseCode");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chesterfield",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, VA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Chesterfield TotalAssessment — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? `Use ${String(use).trim()}` : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.chesterfield.gov/148/Real-Estate-Assessments",
+        imapLabel: idStr
+          ? `Chesterfield County parcel ${idStr}`
+          : "Chesterfield Real Estate Assessments",
+        method:
+          "Address then envelope/point on Cadastral_ProdA FeatureServer/3 ParcelsEnriched (TotalAssessment + sale).",
+        disclaimer:
+          "Chesterfield County assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with Chesterfield Real Estate Assessments.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Chesterfield County VA parcel request failed",
     };
   }
 }
@@ -64043,6 +64221,31 @@ async function lookupParcelTaxAdapters(input: {
 
   // Fairfax County VA before remaining VA skip. Alexandria already handled.
   // Henrico before Fairfax/Virginia Beach remaining VA routing.
+  // Chesterfield before Henrico / remaining VA.
+  const chesterfieldVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("CHESTERFIELD") ||
+      addr.includes("CHESTERFIELD") ||
+      addr.includes("MIDLOTHIAN") ||
+      addr.includes("CHESTER, VA") ||
+      addr.includes("CHESTER VA") ||
+      addr.includes("BON AIR") ||
+      addr.includes("ETTRICK") ||
+      /\b2383[0-9]\b/.test(addr) ||
+      /\b2311[23]\b/.test(addr) ||
+      /\b2323[4-7]\b/.test(addr) ||
+      /\b23112\b/.test(addr) ||
+      (input.lng >= -77.85 &&
+        input.lng <= -77.3 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.55 &&
+        !county.includes("RICHMOND") &&
+        !county.includes("HENRICO") &&
+        !addr.includes("RICHMOND")));
+  if (chesterfieldVaHint) {
+    return lookupChesterfieldVa(input.lat, input.lng, input.address);
+  }
+
   const henricoVaHint =
     input.regionCode === "VA" &&
     (county.includes("HENRICO") ||
