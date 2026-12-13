@@ -4629,3 +4629,26 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos/Daly City/Foster City/Millbrae assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — Menlo Park and Belmont city assessed unlocks
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMenloParkCa` GISWeb LandValue+ImprovementValue+NetValue/owner/sale |
+| `src/lib/data/parcel-tax.ts` | `lookupBelmontCa` ParcelViewer string LANDVAL+IMPROVEVAL+TOTALVALUE/owner/sale |
+| `src/lib/data/parcel-tax.ts` | Routing: both after San Bruno; Alameda bbox no longer covers the peninsula |
+
+### Data-sourcing methods
+- Menlo Park public `gisweb.menlopark.gov/.../MenloParkParcels/FeatureServer/0` publishes LandValue+ImprovementValue+NetValue+Owner1/2/3+LastSaleAmount. Land>0: 9,964 of 10,410. Address query uses full SitusStreetName because a stem-only LIKE can return a higher-value parcel on a different Oak street. DateOfLastSale is epoch ms.
+- Belmont public `maps.belmont.gov/.../ParcelViewer/ZoningLandUse/MapServer/4` publishes string LANDVAL+IMPROVEVAL+TOTALVALUE+OWNER+SALE1SP+TRANSDATE. Valued rows: 8,478 of 8,763. CITY is Belmont only; this is not a countywide San Mateo extract. SALE1DT is a deed type; TRANSDATE is YYYYMMDD.
+- Gap hunt: Foster City `bart.fostercity.org` CountyParcels publishes CNTASSDVAL, but this VM receives HTTP 403, so the adapter was not shipped. San Mateo ACRE/Common FeatureServers still omit LANDVALUE. Geocortex LANDVALUE query is not supported for guest. Knox KGIS REST remains 401 and Geocortex query is unsupported for guest. Ventura SDs/Parcels and MyZoning queries still fail. Humboldt county parcels remain situs-only; gis14 Humboldt thematic remains a non-CA CAMA schema. Sacramento assessor MapServer layers still lack assessed $. Palo Alto AssessorsParcels remains zoning/lot only. Redwood City public parcel extracts checked this pass still lack assessed $.
+
+### Samples
+- Menlo Park `650 Oak Grove Ave` → APN 071103160 NetValue 2092934 / owner BENHAM MICHAEL TR ET AL.
+- Belmont `1124 Villa Ave` → APN 044301260 TOTALVALUE 1305555 / owner OSKOUI SANAZ / sale 1065000 on 2014-10-27.
+- Palo Alto `250 Hamilton Ave` stays skipped. Atherton, Redwood City, and San Carlos no longer route to Alameda. Burlingame `1720 Broadway` still returns 168698. Oakland `1428 Alice St` still returns 2442207.
+- Alameda `2263 Santa Clara Ave` previously matched the Santa Clara city hint because the street name contains SANTA CLARA. City hint now requires Santa Clara as the city token. Sample returns Alameda APN 70-169-30 / 587633. Santa Clara `1500 Warburton Ave` still returns 650559.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos/Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.

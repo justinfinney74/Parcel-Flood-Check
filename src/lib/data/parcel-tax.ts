@@ -48049,6 +48049,383 @@ async function lookupBurlingameCa(
   }
 }
 
+/** Menlo Park CA — GISWeb parcels LandValue+ImprovementValue+NetValue. */
+const MENLO_PARK_CA_PARCELS_URL =
+  "https://gisweb.menlopark.gov/server/rest/services/GISWeb/MenloParkParcels/FeatureServer/0/query";
+const MENLO_PARK_CA_OUT_FIELDS =
+  "APN,Owner1,Owner2,Owner3,SitusStreetNo,SitusDirection,SitusStreetName,SitusStreetType,SitusCity,LandValue,ImprovementValue,NetValue,LastSaleAmount,DateOfLastSale,YearBuilt,LotArea,LandUseDescription,LegalDescription";
+
+function menloParkCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetValue")) ?? 0;
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovementValue")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupMenloParkCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Menlo Park CA GISWeb parcels (LandValue+ImprovementValue+NetValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const street = parts ? parts.name.replace(/'/g, "''") : "";
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && street
+        ? await queryArcgisWhereBest(
+            MENLO_PARK_CA_PARCELS_URL,
+            `SitusStreetNo='${numStr}' AND UPPER(SitusStreetName) LIKE '%${street}%'`,
+            MENLO_PARK_CA_OUT_FIELDS,
+            menloParkCaScore,
+          )
+        : null;
+    if ((!attrs || menloParkCaScore(attrs) <= 0) && parts && stem && stem !== street) {
+      attrs = await queryArcgisWhereBest(
+        MENLO_PARK_CA_PARCELS_URL,
+        `SitusStreetNo='${numStr}' AND UPPER(SitusStreetName) LIKE '%${stem}%'`,
+        MENLO_PARK_CA_OUT_FIELDS,
+        menloParkCaScore,
+      );
+    }
+    if (!attrs || menloParkCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MENLO_PARK_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && menloParkCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Menlo Park parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const net = num(readAttr(attrs, "NetValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [
+        [
+          readAttr(attrs, "SitusStreetNo"),
+          readAttr(attrs, "SitusDirection"),
+          readAttr(attrs, "SitusStreetName"),
+          readAttr(attrs, "SitusStreetType"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        readAttr(attrs, "SitusCity") != null
+          ? String(readAttr(attrs, "SitusCity")).trim()
+          : "Menlo Park",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const owner =
+      ["Owner1", "Owner2", "Owner3"]
+        .map((k) => readAttr(attrs, k))
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const lotSqft = num(readAttr(attrs, "LotArea"));
+    const landUseRaw = readAttr(attrs, "LandUseDescription");
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const salePrice = num(readAttr(attrs, "LastSaleAmount"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "DateOfLastSale"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "menlo-park-gisweb-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Menlo Park Owner1 / DateOfLastSale",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Mateo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Menlo Park assessed).`
+                : "Menlo Park NetValue — educational, not a listing price.",
+          },
+        ],
+        acres:
+          lotSqft != null && lotSqft > 0
+            ? Math.round((lotSqft / 43560) * 1000) / 1000
+            : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.menlopark.gov/",
+        imapLabel: parcelId ? `Menlo Park APN ${parcelId}` : "Menlo Park parcels",
+        method:
+          "SitusStreetNo+SitusStreetName then valued point on MenloParkParcels/0 — LandValue+ImprovementValue+NetValue (~9.9k Land>0). San Mateo County FeatureServers remain APN/situs-only.",
+        disclaimer:
+          "Menlo Park LandValue/ImprovementValue/NetValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Menlo Park parcel request failed",
+    };
+  }
+}
+
+/** Belmont CA — ParcelViewer property roll LANDVAL+IMPROVEVAL+TOTALVALUE. */
+const BELMONT_CA_PARCELS_URL =
+  "https://maps.belmont.gov/arcgis/rest/services/ParcelViewer/ZoningLandUse/MapServer/4/query";
+const BELMONT_CA_OUT_FIELDS =
+  "APN,HSENO,DIR,STR,SFX,UNITNO,CITY,ZIP,OWNER,OWNER2,LANDVAL,IMPROVEVAL,OTHERVALUE,TOTALVALUE,SALE1SP,TRANSDATE,YRBLT,BLDGAREA,LOTAREA,LOTSIZE,LU_DESC,LEGAL,Situs_Address";
+
+function belmontCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TOTALVALUE")) ?? 0;
+  const land = num(readAttr(attrs, "LANDVAL")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEVAL")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function lookupBelmontCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Belmont CA ParcelViewer property roll (LANDVAL+IMPROVEVAL+TOTALVALUE)";
+  try {
+    const parts = parseStreetParts(address);
+    const street = parts ? parts.name.replace(/'/g, "''") : "";
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && street
+        ? await queryArcgisWhereBest(
+            BELMONT_CA_PARCELS_URL,
+            `HSENO='${numStr}' AND UPPER(STR) LIKE '%${street}%'`,
+            BELMONT_CA_OUT_FIELDS,
+            belmontCaScore,
+          )
+        : null;
+    if ((!attrs || belmontCaScore(attrs) <= 0) && parts && stem && stem !== street) {
+      attrs = await queryArcgisWhereBest(
+        BELMONT_CA_PARCELS_URL,
+        `HSENO='${numStr}' AND UPPER(STR) LIKE '%${stem}%'`,
+        BELMONT_CA_OUT_FIELDS,
+        belmontCaScore,
+      );
+    }
+    if (!attrs || belmontCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        BELMONT_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && belmontCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Belmont parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const impr = num(readAttr(attrs, "IMPROVEVAL"));
+    const tot = num(readAttr(attrs, "TOTALVALUE"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situsStreet = readAttr(attrs, "Situs_Address");
+    const situs =
+      [
+        situsStreet != null && String(situsStreet).trim()
+          ? String(situsStreet).replace(/\s+/g, " ").trim()
+          : [
+              readAttr(attrs, "HSENO"),
+              readAttr(attrs, "DIR"),
+              readAttr(attrs, "STR"),
+              readAttr(attrs, "SFX"),
+              readAttr(attrs, "UNITNO"),
+            ]
+              .map((v) => (v != null ? String(v).trim() : ""))
+              .filter(Boolean)
+              .join(" "),
+        readAttr(attrs, "CITY") != null
+          ? String(readAttr(attrs, "CITY")).trim()
+          : "Belmont",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const o1 = readAttr(attrs, "OWNER");
+    const o2 = readAttr(attrs, "OWNER2");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SALE1SP"));
+    const saleDate = sanJoseCaDate(readAttr(attrs, "TRANSDATE"));
+    const yearBuilt = num(readAttr(attrs, "YRBLT"));
+    const sqft = num(readAttr(attrs, "BLDGAREA"));
+    const lotSqft = num(readAttr(attrs, "LOTAREA")) ?? num(readAttr(attrs, "LOTSIZE"));
+    const landUseRaw = readAttr(attrs, "LU_DESC");
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "belmont-parcelviewer-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Belmont OWNER / TRANSDATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Mateo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Belmont assessed).`
+                : "Belmont TOTALVALUE — educational, not a listing price.",
+          },
+        ],
+        acres:
+          lotSqft != null && lotSqft > 0
+            ? Math.round((lotSqft / 43560) * 1000) / 1000
+            : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.belmont.gov/",
+        imapLabel: parcelId ? `Belmont APN ${parcelId}` : "Belmont parcels",
+        method:
+          "HSENO+STR then valued point on Belmont ParcelViewer/ZoningLandUse/4 — string LANDVAL+IMPROVEVAL+TOTALVALUE (~8.5k valued). Layer is Belmont-scoped, not countywide. San Mateo County FeatureServers remain APN/situs-only.",
+        disclaimer:
+          "Belmont land/improvement/total values are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Belmont parcel request failed",
+    };
+  }
+}
+
 /** City of Santa Clara CA — GP_new Land Parcels LANDVAL+IMPVAL+TOTTAXVAL. */
 const SANTA_CLARA_CITY_CA_PARCELS_URL =
   "https://map.santaclaraca.gov/maps/rest/services/LAYERS/GP_new/MapServer/1/query";
@@ -58981,6 +59358,41 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSanBrunoCa(input.lat, input.lng, input.address);
   }
 
+  // Belmont / Menlo Park city extracts — San Mateo County FeatureServers remain APN/situs-only.
+  // Keep bboxes tight so Redwood City, San Carlos, Atherton, and Palo Alto are not stolen.
+  const belmontCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("BELMONT") ||
+      /\b94002\b/.test(addr) ||
+      (!addr.includes("REDWOOD CITY") &&
+        !addr.includes("SAN CARLOS") &&
+        !addr.includes("SAN MATEO") &&
+        input.lng >= -122.315 &&
+        input.lng <= -122.26 &&
+        input.lat >= 37.505 &&
+        input.lat <= 37.535));
+  if (belmontCaHint) {
+    return lookupBelmontCa(input.lat, input.lng, input.address);
+  }
+
+  const menloParkCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("MENLO PARK") ||
+      /\b94025\b/.test(addr) ||
+      /\b94026\b/.test(addr) ||
+      (!addr.includes("PALO ALTO") &&
+        !addr.includes("ATHERTON") &&
+        !addr.includes("EAST PALO ALTO") &&
+        !addr.includes("REDWOOD CITY") &&
+        !addr.includes("SAN CARLOS") &&
+        input.lng >= -122.21 &&
+        input.lng <= -122.145 &&
+        input.lat >= 37.445 &&
+        input.lat <= 37.495));
+  if (menloParkCaHint) {
+    return lookupMenloParkCa(input.lat, input.lng, input.address);
+  }
+
   // Orange before LA/Riverside: Santa Ana/Anaheim/Irvine 926–928 must not hit LA or Corona 92879.
   const orangeCaHint =
     input.regionCode === "CA" &&
@@ -59895,7 +60307,8 @@ async function lookupParcelTaxAdapters(input: {
   // City of Santa Clara before any later bay catch-alls.
   const santaClaraCityCaHint =
     input.regionCode === "CA" &&
-    (addr.includes("SANTA CLARA") ||
+    (/\bSANTA CLARA\s*,/.test(addr) ||
+      /\bSANTA CLARA\s+CA\b/.test(addr) ||
       /\b9505[0-4]\b/.test(addr) ||
       (!addr.includes("SUNNYVALE") &&
         !addr.includes("SAN JOSE") &&
@@ -60112,10 +60525,18 @@ async function lookupParcelTaxAdapters(input: {
       /\b9458[0]\b/.test(addr) ||
       /\b946[0-9]{2}\b/.test(addr) ||
       /\b947[0-9]{2}\b/.test(addr) ||
-      (input.lng >= -122.35 &&
+      (input.lng >= -122.18 &&
+        input.lng <= -121.5 &&
+        input.lat >= 37.68 &&
+        input.lat <= 37.91) ||
+      (input.lng >= -122.12 &&
         input.lng <= -121.5 &&
         input.lat >= 37.45 &&
-        input.lat <= 37.91));
+        input.lat < 37.68) ||
+      (input.lng >= -122.35 &&
+        input.lng <= -122.24 &&
+        input.lat >= 37.74 &&
+        input.lat <= 37.80));
   if (alamedaCaHint) {
     return lookupAlamedaCa(input.lat, input.lng, input.address);
   }
