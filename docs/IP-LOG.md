@@ -5011,3 +5011,29 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Narragansett RI CAMA assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupNarragansettRi` town CAMA totalvalue+owner |
+| `src/lib/data/parcel-tax.ts` | Narragansett routing before South Kingstown and the Providence catch-all |
+
+### Data-sourcing methods
+- Town of Narragansett public AGOL `services5.arcgis.com/gNCWvgyMokzjHsgX/.../Town_of_Narragansett_GIS_Services_WFL1/FeatureServer/2` publishes totalvalue, totallandvalue, totalbuildingvalue, owner1, location, streetnum, condounit, saleprice, legalrefdate, yearbuilt, grossbldarea, totalacres, lucdescription, and taxyear. Count 12,486. totalvalue>0: 12,105. The earlier CompPlan extract covered only 20 parcels and was not used.
+- Address match requires the exact street number and the full street-name tokens on `location`. A following token is accepted only when it is a street suffix, so `35 Ocean Rd` does not match `35 Ocean View Drive`. Point fallback is kept only when situs still matches.
+- Condo rows share a street address. A lookup without a unit stays unavailable. `Unit 10` is stripped before street parsing and then matched to `condounit`.
+- Sale price is used only when greater than 1000. Placeholder saleprice 1 is ignored. `legalrefdate` is stored as YYYY-MM-DD.
+- Narragansett routes before South Kingstown because the South Kingstown bbox overlaps the west edge of town. Named Narragansett misses stay on Narragansett. A South Kingstown miss inside the Narragansett bbox tries the town layer before returning the South Kingstown result.
+- Retry probes this pass: SLO County `SLO_CO_PARCELS` and `ASR_PARCEL` remain APN/assmt only. Sacramento city open-data parcel services checked this pass did not publish assessed dollars.
+
+### Samples
+- `518 Ocean Rd, Narragansett, RI 02882` → APN G-13-3 / 7343100 / sale 12000000 on 2021-05-26.
+- `131 Boston Neck Rd, Narragansett, RI 02882` → APN A-34 / 4838100.
+- `298 Boston Neck Rd, Narragansett, RI 02882` → APN A-1 / 1059900.
+- `140 Point Judith Rd` stays unavailable because 40 condo parcels share that situs. `140 Point Judith Rd Unit 10` → APN P-289-10 / 94800.
+- South Kingstown `306 South Rd` still returns 291600. Providence `1 Kennedy Plaza` still returns 2013700.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing; SLO County countywide assessed REST missing; Pawtucket citywide CAMA still partial.

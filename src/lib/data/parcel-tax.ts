@@ -60933,6 +60933,277 @@ function lincolnRiMatches(
   return true;
 }
 
+/** Narragansett RI — town CAMA parcels totalvalue + owner, tax year 2022. */
+const NARRAGANSETT_RI_PARCELS_URL =
+  "https://services5.arcgis.com/gNCWvgyMokzjHsgX/arcgis/rest/services/Town_of_Narragansett_GIS_Services_WFL1/FeatureServer/2/query";
+const NARRAGANSETT_RI_OUT_FIELDS =
+  "parcelid,location,location2,streetnum,streetname,condounit,owner1,totallandvalue,totalbuildingvalue,totalvalue,saleprice,legalrefdate,yearbuilt,grossbldarea,totalacres,lucdescription,taxyear";
+const NARRAGANSETT_RI_SUFFIXES = new Set([
+  "ROAD",
+  "STREET",
+  "AVENUE",
+  "DRIVE",
+  "LANE",
+  "COURT",
+  "PLACE",
+  "BOULEVARD",
+  "HIGHWAY",
+  "WAY",
+  "CIRCLE",
+  "TERRACE",
+  "PARKWAY",
+  "RD",
+  "ST",
+  "AVE",
+  "DR",
+  "LN",
+  "CT",
+  "PL",
+]);
+
+function narragansettRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "totalvalue")) ?? 0;
+}
+
+function narragansettRiUnit(address: string): string | null {
+  const m = address.toUpperCase().match(/\b(?:UNIT|APT|STE|#)\s*([A-Z0-9-]+)\b/);
+  return m?.[1] ?? null;
+}
+
+function narragansettRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): boolean {
+  const situsNum = String(readAttr(attrs, "streetnum") ?? "").trim();
+  const location = String(readAttr(attrs, "location") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (numStr && situsNum !== numStr) return false;
+  const tokens = location.split(" ").filter(Boolean);
+  if (numStr && tokens[0] !== numStr) return false;
+  const nameTokens = name
+    .toUpperCase()
+    .split(" ")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const rest = tokens.slice(1);
+  if (
+    nameTokens.length &&
+    nameTokens.some((token, i) => rest[i] !== token)
+  ) {
+    return false;
+  }
+  const next = rest[nameTokens.length];
+  if (next && !NARRAGANSETT_RI_SUFFIXES.has(next)) return false;
+  if (unit) {
+    const condo = String(readAttr(attrs, "condounit") ?? "")
+      .trim()
+      .toUpperCase();
+    if (condo !== unit) return false;
+  }
+  return true;
+}
+
+function narragansettRiDate(raw: unknown): string | null {
+  const text = String(raw ?? "").trim();
+  const m = text.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (!m) return null;
+  if (m[1] < "1950-01-01") return null;
+  return m[1];
+}
+
+async function queryNarragansettRiMatches(
+  where: string,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): Promise<Record<string, unknown> | "ambiguous" | null> {
+  const url = new URL(NARRAGANSETT_RI_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", NARRAGANSETT_RI_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "12");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  const matched = (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => narragansettRiMatches(attrs, numStr, name, unit));
+  if (!matched.length) return null;
+  const ids = new Set(
+    matched.map((attrs) => String(readAttr(attrs, "parcelid") ?? "").trim()),
+  );
+  if (!unit && ids.size > 1) return "ambiguous";
+  let best = matched[0];
+  for (const attrs of matched) {
+    if (narragansettRiScore(attrs) > narragansettRiScore(best)) best = attrs;
+  }
+  return best;
+}
+
+async function lookupNarragansettRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Narragansett RI CAMA parcels (totalvalue + owner)";
+  try {
+    const unit = narragansettRiUnit(address);
+    const streetOnly = address.replace(
+      /\b(?:UNIT|APT|STE|#)\s*[A-Z0-9-]+\b/gi,
+      " ",
+    );
+    const parts = parseStreetParts(streetOnly);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const safeName = name.replace(/'/g, "''");
+    const safeNum = numStr.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    if (parts && name) {
+      const found = await queryNarragansettRiMatches(
+        `streetnum='${safeNum}' AND UPPER(location) LIKE '${safeNum} ${safeName}%'`,
+        numStr,
+        name,
+        unit,
+      );
+      if (found === "ambiguous") {
+        return {
+          status: "unavailable",
+          source,
+          note: "Multiple Narragansett RI parcels share this street address and no unit was given.",
+        };
+      }
+      attrs = found;
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        NARRAGANSETT_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || narragansettRiMatches(pointAttrs, numStr, name, unit))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Narragansett RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "parcelid");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "totalvalue"));
+    const land = num(readAttr(attrs, "totallandvalue"));
+    const bldg = num(readAttr(attrs, "totalbuildingvalue"));
+    const situs =
+      [readAttr(attrs, "location"), "Narragansett", "RI"]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "owner1");
+    const yearBuilt = num(readAttr(attrs, "yearbuilt"));
+    const sqft = num(readAttr(attrs, "grossbldarea"));
+    const acres = num(readAttr(attrs, "totalacres"));
+    const landUseRaw = readAttr(attrs, "lucdescription");
+    const salePrice = num(readAttr(attrs, "saleprice"));
+    const taxYear = num(readAttr(attrs, "taxyear")) ?? 2022;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear,
+        history: [
+          {
+            year: taxYear,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Narragansett CAMA).`
+                : "Narragansett totalvalue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 1000 ? salePrice : null,
+        lastSaleDate:
+          salePrice != null && salePrice > 1000
+            ? narragansettRiDate(readAttr(attrs, "legalrefdate"))
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.narragansettri.gov/",
+        imapLabel: parcelId
+          ? `Narragansett RI parcel ${parcelId}`
+          : "Narragansett RI assessor",
+        method:
+          "Exact street number plus full street-name tokens on location, then point fallback only if situs matches. Shared condo addresses stay unavailable unless a unit is given. totalvalue>0: 12,105 of 12,486. Sale price is used only when greater than 1000.",
+        disclaimer:
+          "Narragansett CAMA values are public assessed amounts for tax year 2022 — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Narragansett RI parcel request failed",
+    };
+  }
+}
+
 /** South Kingstown RI — Vision parcels TOTVAL + owner, as of 2022-11-18. */
 const SOUTH_KINGSTOWN_RI_PARCELS_URL =
   "https://services2.arcgis.com/zDoaAaxknjHlpdti/arcgis/rest/services/VISION_Parcels/FeatureServer/0/query";
@@ -64392,6 +64663,33 @@ async function lookupParcelTaxAdapters(input: {
     if (richmondRiNamed) return rich;
   }
 
+  // Narragansett RI before South Kingstown and the Providence catch-all.
+  // The South Kingstown bbox overlaps the west edge of Narragansett.
+  const narragansettRiNamed =
+    addr.includes("NARRAGANSETT") ||
+    addr.includes("POINT JUDITH") ||
+    /\b02882\b/.test(addr);
+  const narragansettRiBbox =
+    input.lng >= -71.53 &&
+    input.lng <= -71.41 &&
+    input.lat >= 41.35 &&
+    input.lat <= 41.51;
+  if (
+    input.regionCode === "RI" &&
+    (narragansettRiNamed ||
+      (narragansettRiBbox &&
+        !addr.includes("SOUTH KINGSTOWN") &&
+        !addr.includes("WAKEFIELD") &&
+        !addr.includes("PEACE DALE")))
+  ) {
+    const narr = await lookupNarragansettRi(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (narr.status === "ok" || narragansettRiNamed) return narr;
+  }
+
   // South Kingstown RI before the Providence catch-all. Vision values are as of 2022-11-18.
   const southKingstownRiHint =
     input.regionCode === "RI" &&
@@ -64408,7 +64706,19 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 41.36 &&
         input.lat <= 41.53));
   if (southKingstownRiHint) {
-    return lookupSouthKingstownRi(input.lat, input.lng, input.address);
+    const sk = await lookupSouthKingstownRi(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (sk.status === "ok" || !narragansettRiBbox) return sk;
+    const narr = await lookupNarragansettRi(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (narr.status === "ok") return narr;
+    return sk;
   }
 
   // Lincoln RI before the Providence catch-all. Lincoln sits north of the Providence bbox.
