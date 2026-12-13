@@ -50727,6 +50727,104 @@ async function lookupWausharaWi(
   });
 }
 
+/** ---- Wave27: Douglas·Bayfield·Adams·Jackson·Kewaunee·Langlade WI ---- */
+
+async function lookupDouglasWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Douglas",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Douglas County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.douglascountywi.org/",
+    coname: "DOUGLAS",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupBayfieldWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Bayfield",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Bayfield County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.bayfieldcounty.wi.gov/",
+    coname: "BAYFIELD",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupAdamsWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Adams",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Adams County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.adams.wi.gov/",
+    coname: "ADAMS",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupJacksonWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Jackson",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Jackson County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.jackson.wi.us/",
+    coname: "JACKSON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupKewauneeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Kewaunee",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Kewaunee County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.kewauneeco.org/",
+    coname: "KEWAUNEE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupLangladeWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Langlade",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Langlade County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.langlade.wi.us/",
+    coname: "LANGLADE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57557,6 +57655,22 @@ async function lookupParcelTaxAdapters(input: {
     );
   }
 
+  // Langlade (Antigo) before Lincoln/Shawano — north-central WI.
+  const langladeWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("ANTIGO") ||
+      /\b54409\b/.test(addr) ||
+      (input.lng >= -89.3 &&
+        input.lng <= -88.9 &&
+        input.lat >= 45.05 &&
+        input.lat <= 45.3 &&
+        !county.includes("LINCOLN") &&
+        !county.includes("SHAWANO") &&
+        !county.includes("MARATHON")));
+  if (langladeWiHint) {
+    return lookupLangladeWi(input.lat, input.lng, input.address);
+  }
+
   // Lincoln (Merrill / Tomahawk) before Marathon — north-central WI.
   const lincolnWiHint =
     input.regionCode === "WI" &&
@@ -57660,6 +57774,22 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPortageWi(input.lat, input.lng, input.address);
   }
 
+  // Jackson (Black River Falls) before Clark/Trempealeau — west-central WI.
+  const jacksonWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("BLACK RIVER FALLS") ||
+      /\b54615\b/.test(addr) ||
+      (input.lng >= -91.0 &&
+        input.lng <= -90.6 &&
+        input.lat >= 44.2 &&
+        input.lat <= 44.4 &&
+        !county.includes("CLARK") &&
+        !county.includes("TREMPEALEAU") &&
+        !county.includes("MONROE")));
+  if (jacksonWiHint) {
+    return lookupJacksonWi(input.lat, input.lng, input.address);
+  }
+
   // Clark (Neillsville / Greenwood) before Wood — west-central WI.
   const clarkWiHint =
     input.regionCode === "WI" &&
@@ -57678,6 +57808,24 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("MARATHON")));
   if (clarkWiHint) {
     return lookupClarkWi(input.lat, input.lng, input.address);
+  }
+
+  // Adams (Adams / Friendship) before Juneau — central WI.
+  const adamsWiHint =
+    input.regionCode === "WI" &&
+    ((/\bADAMS\b/.test(addr) && (/\b53910\b/.test(addr) || /\b53934\b/.test(addr) || county.includes("ADAMS"))) ||
+      addr.includes("FRIENDSHIP") ||
+      /\b53910\b/.test(addr) ||
+      /\b53934\b/.test(addr) ||
+      (input.lng >= -90.05 &&
+        input.lng <= -89.7 &&
+        input.lat >= 43.9 &&
+        input.lat <= 44.05 &&
+        !county.includes("JUNEAU") &&
+        !county.includes("WOOD") &&
+        !county.includes("MARQUETTE")));
+  if (adamsWiHint) {
+    return lookupAdamsWi(input.lat, input.lng, input.address);
   }
 
   // Juneau (Mauston) before Monroe/Sauk — central WI.
@@ -58033,6 +58181,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupDaneWi(input.lat, input.lng, input.address);
   }
 
+  // Kewaunee / Algoma before Door/Brown — lakeshore.
+  const kewauneeWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("KEWAUNEE") ||
+      addr.includes("ALGOMA") ||
+      /\b54216\b/.test(addr) ||
+      /\b54201\b/.test(addr) ||
+      (input.lng >= -87.6 &&
+        input.lng <= -87.35 &&
+        input.lat >= 44.4 &&
+        input.lat <= 44.7 &&
+        !county.includes("DOOR") &&
+        !county.includes("BROWN") &&
+        !county.includes("MANITOWOC")));
+  if (kewauneeWiHint) {
+    return lookupKewauneeWi(input.lat, input.lng, input.address);
+  }
+
   // Door (Sturgeon Bay) before Brown — Door Peninsula.
   const doorWiHint =
     input.regionCode === "WI" &&
@@ -58244,6 +58410,37 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("RIVER FALLS")));
   if (stCroixWiHint) {
     return lookupStCroixWi(input.lat, input.lng, input.address);
+  }
+
+  // Douglas (Superior) before Barron — northwest WI / Lake Superior.
+  const douglasWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("SUPERIOR") ||
+      /\b54880\b/.test(addr) ||
+      (input.lng >= -92.2 &&
+        input.lng <= -91.85 &&
+        input.lat >= 46.6 &&
+        input.lat <= 46.8 &&
+        !county.includes("BAYFIELD")));
+  if (douglasWiHint) {
+    return lookupDouglasWi(input.lat, input.lng, input.address);
+  }
+
+  // Bayfield (Washburn / Bayfield) before Douglas — Chequamegon Bay.
+  const bayfieldWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("WASHBURN") ||
+      (addr.includes("BAYFIELD") && (/\b54814\b/.test(addr) || county.includes("BAYFIELD"))) ||
+      /\b54891\b/.test(addr) ||
+      /\b54814\b/.test(addr) ||
+      (input.lng >= -91.05 &&
+        input.lng <= -90.7 &&
+        input.lat >= 46.6 &&
+        input.lat <= 46.85 &&
+        !county.includes("DOUGLAS") &&
+        !county.includes("ASHLAND")));
+  if (bayfieldWiHint) {
+    return lookupBayfieldWi(input.lat, input.lng, input.address);
   }
 
   // Barron / Rice Lake before Dunn/Chippewa — northwest WI.

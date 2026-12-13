@@ -4156,3 +4156,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave27: Douglas·Bayfield·Adams·Jackson·Kewaunee·Langlade WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Douglas/Bayfield before Barron; Adams before Juneau; Jackson before Clark; Kewaunee before Door; Langlade before Lincoln |
+
+### Data-sourcing methods
+- **Douglas / Bayfield / Adams / Jackson / Kewaunee / Langlade WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Douglas WI is `regionCode === "WI"` so Douglas County OR/NE stay on their existing adapters. Oneida/Marinette/Oconto remain on the nationwide/Oconto stack.
+- Smokes: Superior 2nd St → $250k / $267k; Washburn Faulkner → $196k / $237k; Adams Kenwood → $196k / $248k; Black River Falls Forrest → $193k / $207k; Kewaunee Lincoln → $221k / $222k; Antigo Lincoln → $154k / $155k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
