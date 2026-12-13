@@ -4797,5 +4797,26 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXIII: District III SD + Comanche KS + Grant sales
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | District III adapters for Davison `TOTAL_VALUE`, Hughes `VAL_TOTAL_VALUE_1`, Turner `VAL_TTL`, Brule `TC_VALUE` with owner/legal/sale/deed; Grant sale join from Parcel Sales MapServer/14; `lookupComancheKs` forka `CM_Parcels` FINALTOTAL |
+
+### Data-sourcing methods
+- Planning & Development District III (`gis.districtiii.org`) public MapServers publish CAMA joins for several SD counties. Davison parcel layer 4 has numeric `TOTAL_VALUE` + `OWNERNAME` + `SALE_AMOUNT`/`BOOK`/`PAGE`. Hughes parcels layer 2 has `VAL_TOTAL_VALUE_1` plus up to 10 sale rows. Turner parcels layer 4 has `VAL_TTL` + sale history. Brule parcels layer 12 has `TC_VALUE` + `TC_OWNER` + sale book/page.
+- Yankton `YANKTON_PROVAL_LAYERS` parcel 104 publishes owner/legal/situs only. Hutchinson parcel `TOTAL` is tax billed, not assessed value. Aurora parcels publish owner/sale without assessed total.
+- Grant County SD Parcel Sales layer 14 joins on `PARCEL` for `SALE_PRICE`, `SALE_DATE_YMD`, `BOOK`/`PAGE` when a recent sale exists. Countywide values remain on layer 16.
+- Comanche County KS `forka/CM_Parcels` MapServer/0 publishes `FINALTOTAL`/`OWNER1`/`PROPERTYADDRESS`/`LEGALDESCRIPTION`. Coldwater/Protection/Wilmore routing before Shawnee fallback.
+- Wyandotte values, Johnson AIMS token, Leawood/Merriam/Mission situs-only, Reno hostname, and Butler owner-only extracts remain blocked.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 

@@ -49118,15 +49118,21 @@ function pickFirstDistrictFeature(
 async function queryFirstDistrictSdByAddress(
   urlBase: string,
   address: string,
-  opts: { situsField: string; valueField: string; outFields: string },
+  opts: {
+    situsField: string;
+    valueField: string;
+    outFields: string;
+    valueWhere?: string;
+  },
 ): Promise<Record<string, unknown> | null> {
   const parsed = firstDistrictStreetStems(address);
   if (!parsed) return null;
   for (const stem of parsed.stems) {
     const url = new URL(urlBase);
+    const valueWhere = opts.valueWhere ?? `${opts.valueField}>0`;
     url.searchParams.set(
       "where",
-      `${opts.valueField}>0 AND UPPER(${opts.situsField}) LIKE '${parsed.num} %${stem}%'`,
+      `${valueWhere} AND UPPER(${opts.situsField}) LIKE '${parsed.num} %${stem}%'`,
     );
     url.searchParams.set("outFields", opts.outFields);
     url.searchParams.set("returnGeometry", "false");
@@ -49533,6 +49539,9 @@ type FirstDistrictSdCounty = {
   idField: string;
   legalField: string;
   outFields: string;
+  sourceLabel?: string;
+  /** ArcGIS where for valued rows; string money fields cannot use `FIELD>0`. */
+  valueWhere?: string;
 };
 
 function cleanDeedPart(v: unknown): string | null {
@@ -49598,7 +49607,9 @@ async function lookupFirstDistrictSdCounty(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = `${cfg.county} County SD First District parcels (${cfg.valueField})`;
+  const source =
+    cfg.sourceLabel ??
+    `${cfg.county} County SD First District parcels (${cfg.valueField})`;
   try {
     const valued = (row: Record<string, unknown> | null) => {
       if (!row) return null;
@@ -49616,13 +49627,14 @@ async function lookupFirstDistrictSdCounty(
         situsField: cfg.situsField,
         valueField: cfg.valueField,
         outFields: cfg.outFields,
+        valueWhere: cfg.valueWhere,
       }),
     );
     const spatialHit =
       valued(
         await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
           outFields: cfg.outFields,
-          where: `${cfg.valueField}>0`,
+          where: cfg.valueWhere ?? `${cfg.valueField}>0`,
           resultRecordCount: 5,
           timeoutMs: 15000,
         }),
@@ -49637,7 +49649,7 @@ async function lookupFirstDistrictSdCounty(
     // Keep an address hit only when its polygon is near the Census point.
     // Duplicate situs strings in other towns (Wilmot vs Sisseton, Brandt vs
     // Clear Lake) otherwise steal the lookup.
-    const attrs = addressNear
+    let attrs = addressNear
       ? addressNear
       : situsHasHouse(spatialHit)
         ? spatialHit
@@ -49648,6 +49660,13 @@ async function lookupFirstDistrictSdCounty(
         source,
         note: `No ${cfg.county} County SD parcel matched this address/point.`,
       };
+    }
+    if (cfg.county === "Grant") {
+      const parcel = readAttr(attrs, "PARCEL");
+      if (parcel != null && String(parcel).trim()) {
+        const saleHit = await queryGrantKsSaleByParcel(String(parcel).trim());
+        if (saleHit) attrs = { ...attrs, ...saleHit };
+      }
     }
     const market = num(readAttr(attrs, cfg.valueField));
     const marketUsd = market != null && market > 0 ? Math.round(market) : null;
@@ -49813,10 +49832,124 @@ const GRANT_SD: FirstDistrictSdCounty = {
   situsField: "INQ_STREET_NAME",
   valueField: "TOTAL_AV",
   ownerField: "TAXPAYER_NAME",
+  saleField: "SALE_PRICE",
+  saleDateField: "SALE_DATE_YMD",
+  bookField: "BOOK",
+  pageField: "PAGE",
   acresField: "LEGAL_ACRES",
   idField: "PARCEL",
   legalField: "LEGAL",
   outFields: "PARCEL,TAXPAYER_NAME,LEGAL,INQ_STREET_NAME,TOTAL_AV,LEGAL_ACRES",
+};
+
+async function queryGrantKsSaleByParcel(
+  parcel: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = parcel.replace(/'/g, "''");
+  const url = new URL(
+    "https://www.1stdistrict.org/arcgis/rest/services/Grant/grantmapnetpro/MapServer/14/query",
+  );
+  url.searchParams.set("where", `PARCEL='${safe}' AND SALE_PRICE>0`);
+  url.searchParams.set(
+    "outFields",
+    "PARCEL,SALE_PRICE,SALE_DATE_YMD,BOOK,PAGE,BUYERS_NAME,SELLERS_NAME",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("orderByFields", "SALE_DATE_YMD DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+const DAVISON_SD: FirstDistrictSdCounty = {
+  county: "Davison",
+  url: "https://gis.districtiii.org/server/rest/services/DAVISON_COUNTY_WEB_LAYERS1/MapServer/4/query",
+  situsField: "SITE_ADDRESS",
+  valueField: "TOTAL_VALUE",
+  ownerField: "OWNERNAME",
+  saleField: "SALE_AMOUNT",
+  saleDateField: "SALE_DATE_STR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "MAIN_YEAR_BUILT",
+  acresField: "DEEDED_ACRE",
+  idField: "PARCEL_ID",
+  legalField: "LEGAL",
+  outFields:
+    "PARCEL_ID,OWNERNAME,LEGAL,SITE_ADDRESS,TOTAL_VALUE,SALE_AMOUNT,SALE_DATE_STR,BOOK,PAGE,MAIN_YEAR_BUILT,DEEDED_ACRE,TOTAL_LIVING_AREA",
+  sourceLabel: "Davison County SD District III parcels (TOTAL_VALUE)",
+};
+
+const HUGHES_SD: FirstDistrictSdCounty = {
+  county: "Hughes",
+  url: "https://gis.districtiii.org/server/rest/services/HUGHES_COUNTY_WEB_LAYERS/MapServer/2/query",
+  situsField: "CAMA_SITE_ADDRESS",
+  valueField: "VAL_TOTAL_VALUE_1",
+  ownerField: "CAMA_OWNERNAME",
+  saleField: "SALES_SELLING_PRICE_1",
+  saleDateField: "SALES_FILING_DATE_1",
+  bookField: "CAMA_BOOK",
+  pageField: "CAMA_PAGE",
+  yearBuiltField: "CAMA_YEAR_BUILT",
+  acresField: "CAMA_ACRES",
+  idField: "PARCEL_ID",
+  legalField: "CAMA_LEGAL1",
+  outFields:
+    "PARCEL_ID,CAMA_OWNERNAME,CAMA_LEGAL1,CAMA_SITE_ADDRESS,VAL_TOTAL_VALUE_1,SALES_SELLING_PRICE_1,SALES_FILING_DATE_1,CAMA_BOOK,CAMA_PAGE,CAMA_YEAR_BUILT,CAMA_ACRES,SQ_FOOT",
+  sourceLabel: "Hughes County SD District III parcels (VAL_TOTAL_VALUE_1)",
+  valueWhere: "VAL_TOTAL_VALUE_1 IS NOT NULL AND VAL_TOTAL_VALUE_1 <> '$0'",
+};
+
+const TURNER_SD: FirstDistrictSdCounty = {
+  county: "Turner",
+  url: "https://gis.districtiii.org/server/rest/services/TURNER_COUNTY_LAYERS/MapServer/4/query",
+  situsField: "SITE_ADDRESS",
+  valueField: "VAL_TTL",
+  ownerField: "OWNERNAME",
+  saleField: "SALE_AMT_1",
+  saleDateField: "SALE_DATE_1",
+  bookField: "SALE_BOOK_1",
+  pageField: "SALE_PAGE_1",
+  acresField: "DEEDED_ACRE",
+  idField: "PARCEL",
+  legalField: "LEGAL",
+  outFields:
+    "PARCEL,OWNERNAME,LEGAL,SITE_ADDRESS,VAL_TTL,SALE_AMT_1,SALE_DATE_1,SALE_BOOK_1,SALE_PAGE_1,DEEDED_ACRE",
+  sourceLabel: "Turner County SD District III parcels (VAL_TTL)",
+  valueWhere: "VAL_TTL IS NOT NULL AND VAL_TTL <> '0'",
+};
+
+const BRULE_SD: FirstDistrictSdCounty = {
+  county: "Brule",
+  url: "https://gis.districtiii.org/server/rest/services/BRULE_COUNTY_WEB_LAYERS/MapServer/12/query",
+  situsField: "TC_SITE_ADDRESS",
+  valueField: "TC_VALUE",
+  ownerField: "TC_OWNER",
+  saleField: "SALE_AMOUNT1",
+  saleDateField: "DATE1",
+  bookField: "BOOK1",
+  pageField: "PAGE1",
+  acresField: "TC_ACRES",
+  idField: "PARCEL_ID",
+  legalField: "TC_LEGAL1",
+  outFields:
+    "PARCEL_ID,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,TC_ACRES,PROP_BUILT",
+  sourceLabel: "Brule County SD District III parcels (TC_VALUE)",
 };
 
 const HAMLIN_SD: FirstDistrictSdCounty = {
@@ -50359,6 +50492,181 @@ async function lookupJeffersonKs(
         e instanceof Error
           ? e.message
           : "Jefferson County KS parcel request failed",
+    };
+  }
+}
+
+/** Comanche County KS ORKA/forka CM_Parcels — FINALTOTAL + OWNER1. */
+const COMANCHE_KS_PARCELS_URL =
+  "https://services.kansasgis.org/arcgis3/rest/services/forka/CM_Parcels/MapServer/0/query";
+const COMANCHE_KS_OUT_FIELDS =
+  "KSPID,QUICKREFID,PROPERTYADDRESS,OWNER1,LEGALDESCRIPTION,FINALTOTAL,FINALLAND,FINALBUILDING,ACRES,CITY,TAXYR1";
+
+async function queryComancheKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(COMANCHE_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `FINALTOTAL>0 AND UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", COMANCHE_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FINALTOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupComancheKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Comanche County KS ORKA parcels (FINALTOTAL)";
+  try {
+    const attrs =
+      (await queryComancheKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        COMANCHE_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: COMANCHE_KS_OUT_FIELDS,
+          where: "FINALTOTAL>0",
+          resultRecordCount: 5,
+          orderByFields: "FINALTOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        COMANCHE_KS_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Comanche County KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "FINALTOTAL"));
+    const land = num(readAttr(attrs, "FINALLAND"));
+    const bldg = num(readAttr(attrs, "FINALBUILDING"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, "KSPID") ?? readAttr(attrs, "QUICKREFID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPERTYADDRESS");
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGALDESCRIPTION");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    const year = num(readAttr(attrs, "TAXYR1"));
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : "Comanche County KS parcel matched; FINALTOTAL unavailable.",
+      data: marketUsd
+        ? {
+            county: "Comanche",
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress:
+              site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: year != null && year > 1800 ? Math.round(year) : null,
+            history: [
+              {
+                year: year != null && year > 1800 ? Math.round(year) : null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Comanche FINALTOTAL).`
+                    : "Comanche County KS FINALTOTAL — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse: null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl:
+              "https://services.kansasgis.org/arcgis3/rest/services/forka/CM_Parcels/MapServer",
+            imapLabel: idStr ? `Comanche KS ${idStr}` : "Comanche County KS GIS",
+            method:
+              "PROPERTYADDRESS then envelope/point on DASC forka CM_Parcels (FINALTOTAL + OWNER1 + LEGALDESCRIPTION).",
+            disclaimer:
+              "Comanche County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Comanche County Appraiser.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "comanche-ks-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Comanche KS OWNER1",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Comanche County KS parcel request failed",
     };
   }
 }
@@ -56544,6 +56852,21 @@ async function lookupParcelTaxAdapters(input: {
     if (jeffersonKsHint) {
       return lookupJeffersonKs(input.lat, input.lng, input.address);
     }
+    const comancheKsHint =
+      county.includes("COMANCHE") ||
+      addr.includes("COLDWATER") ||
+      addr.includes("PROTECTION") ||
+      addr.includes("WILMORE") ||
+      /\b6702[9]\b/.test(addr) ||
+      /\b6712[7]\b/.test(addr) ||
+      /\b6715[5]\b/.test(addr) ||
+      (input.lng >= -99.6 &&
+        input.lng <= -99.1 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.4);
+    if (comancheKsHint) {
+      return lookupComancheKs(input.lat, input.lng, input.address);
+    }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
 
@@ -58169,6 +58492,87 @@ async function lookupParcelTaxAdapters(input: {
     if (minerSdHint) {
       return lookupFirstDistrictSdCounty(
         MINER_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const davisonSdHint =
+      county.includes("DAVISON") ||
+      addr.includes("MITCHELL") ||
+      addr.includes("ETHAN") ||
+      addr.includes("MOUNT VERNON") ||
+      /\b5730[1]\b/.test(addr) ||
+      /\b5734[5]\b/.test(addr) ||
+      (input.lng >= -98.2 &&
+        input.lng <= -97.9 &&
+        input.lat >= 43.6 &&
+        input.lat <= 43.8);
+    if (davisonSdHint) {
+      return lookupFirstDistrictSdCounty(
+        DAVISON_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const hughesSdHint =
+      county.includes("HUGHES") ||
+      addr.includes("PIERRE") ||
+      addr.includes("HARROLD") ||
+      addr.includes("BLUNT") ||
+      /\b5750[1]\b/.test(addr) ||
+      /\b5753[6]\b/.test(addr) ||
+      (input.lng >= -100.5 &&
+        input.lng <= -100.2 &&
+        input.lat >= 44.3 &&
+        input.lat <= 44.45);
+    if (hughesSdHint) {
+      return lookupFirstDistrictSdCounty(
+        HUGHES_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const turnerSdHint =
+      county.includes("TURNER") ||
+      addr.includes("PARKER") ||
+      addr.includes("HURLEY") ||
+      addr.includes("VIBORG") ||
+      addr.includes("CENTERVILLE") ||
+      addr.includes("MONROE") ||
+      addr.includes("CHANCELLOR") ||
+      /\b5705[3]\b/.test(addr) ||
+      /\b5703[6]\b/.test(addr) ||
+      /\b5704[7]\b/.test(addr) ||
+      /\b5706[2]\b/.test(addr) ||
+      (input.lng >= -97.3 &&
+        input.lng <= -96.9 &&
+        input.lat >= 43.2 &&
+        input.lat <= 43.5);
+    if (turnerSdHint) {
+      return lookupFirstDistrictSdCounty(
+        TURNER_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const bruleSdHint =
+      county.includes("BRULE") ||
+      addr.includes("CHAMBERLAIN") ||
+      addr.includes("KIMBALL") ||
+      addr.includes("PUKWANA") ||
+      /\b5732[5]\b/.test(addr) ||
+      /\b5735[5]\b/.test(addr) ||
+      (input.lng >= -99.4 &&
+        input.lng <= -99.2 &&
+        input.lat >= 43.75 &&
+        input.lat <= 43.9);
+    if (bruleSdHint) {
+      return lookupFirstDistrictSdCounty(
+        BRULE_SD,
         input.lat,
         input.lng,
         input.address,
