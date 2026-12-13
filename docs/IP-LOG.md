@@ -4725,3 +4725,32 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500; San Mateo countywide LANDVALUE not on public FS; Foster City 403; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; SLO County countywide outside Paso Robles and SLO city; Templeton/Atascadero assessed REST missing; Gilroy; San Benito TLS timeout; Watsonville downtown; Mendocino host unreachable; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — Los Altos Hills fire-district extract and Morro Bay assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLahFireCa` public ParcelsWeb LAND+IMPROVEMENT+NetAssessedValue+ASSESSEE |
+| `src/lib/data/parcel-tax.ts` | `lookupMorroBayCa` public Morro Bay parcels ASSESSED_V+owner/sale |
+| `src/lib/data/parcel-tax.ts` | Routing before Sunnyvale; Sunnyvale bbox no longer covers Cupertino, Mountain View, or Los Altos |
+
+### Data-sourcing methods
+- Los Altos Hills public `gis.lynxgis.com/.../LosAltosHills/ParcelsWeb/FeatureServer/0` publishes LAND, IMPROVEMENT, NetAssessedValue, ASSESSEE, FullAddress, SITUS_HOUSE_NBR, SITUS_STREET_NAM, SITUS_CITY_NAME, YEAR_BUILT, TOTAL_SQ_FOOTAGE, PARCEL_IN_ACRES, and TRANSFER_DATE. Count 26,019. LAND>0: 25,096. Valued rows by city: Los Altos 10,477, Palo Alto 3,313, Los Altos Hills 3,133, Mountain View 1,569, Stanford 1,044, Cupertino 1,011. Palo Alto, Mountain View, and Cupertino coverage is a fringe extract, not the citywide roll. Address query filters SITUS_CITY_NAME when the address names the city. TRANSFER_DATE is epoch ms.
+- Morro Bay public `services.arcgis.com/rKG38ry4c8XnLWyS/.../Parcels/FeatureServer/4` publishes ASSESSED_V, OWNER_NAME, PROP_ADDRE, SALE_DATE, SALE_PRICE, YEAR_BUILT, and LEGAL_DESC. Count 5,714. ASSESSED_V>0: 5,462. PROP_CITY is MORRO BAY on 5,711 rows. IMPROVEMEN is not a dollar amount and is not used. SALE_DATE is YYYYMMDD.
+- Cupertino `1 Infinite Loop` previously matched the Sunnyvale bbox and returned a Sunnyvale row with no situs. Cupertino now routes to the fire-district extract first. When that extract has no parcel, the report is unavailable instead of a Sunnyvale mismatch.
+- Retry gaps: Pismo Beach `maps.pismobeach.org` TLS handshake times out from this VM, so the owner/parcel service was not shipped. Atascadero public parcel layers remain land-use only. Kings Parcel_view remains APN/acres. Gilroy Streetlogix is still not started. San Benito Tyler TLS still times out. San Mateo ACTIVE_PARCELS_APN still has no LANDVALUE.
+
+### Samples
+- `26140 Robb Rd, Los Altos Hills` → APN 17502033 net 15145302 / owner FIVE SEASON PARTNERS LLC.
+- `141 Main St, Los Altos` → APN 16738012 net 356171 / owner BEISER BRUCE TRUSTEE.
+- `1903 Adams Ct, Mountain View` → APN 18955061 net 4440911.
+- `10910 Lucky Oak Ct, Cupertino` → APN 32657002 net 3971236.
+- `878 Mayfield Ave, Stanford` → APN 14211067 net 2607136.
+- `805 Los Trancos Woods Rd, Palo Alto` → APN 18236022 net 11138200.
+- Downtown Palo Alto `250 Hamilton Ave` and Mountain View `500 Castro St` are unavailable on this partial extract.
+- `430 Jamaica St, Morro Bay` → APN 065-074-027 assessed 185476 / owner MORSE MARILLYN REVOCABLE TRUST 2013.
+- Sunnyvale `200 W Washington Ave` still returns Sunnyvale. Santa Clara `1500 Warburton Ave` still returns 650980. Paso Robles and SLO city samples still return values.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500; San Mateo countywide LANDVALUE not on public FS; Foster City 403; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; downtown Palo Alto, Mountain View, and Cupertino still outside the fire-district extract; Templeton/Atascadero/Pismo Beach assessed REST missing from this VM; Gilroy; San Benito TLS timeout; Watsonville downtown; Mendocino host unreachable; Kings countywide / Mono / Lassen assessed REST missing.

@@ -47469,6 +47469,402 @@ async function lookupPasoRoblesCa(
   }
 }
 
+/** Los Altos Hills public fire-district parcel extract — LAND+IMPROVEMENT+NetAssessedValue. */
+const LAH_FIRE_CA_PARCELS_URL =
+  "https://gis.lynxgis.com/arcgis/rest/services/LosAltosHills/ParcelsWeb/FeatureServer/0/query";
+const LAH_FIRE_CA_OUT_FIELDS =
+  "APN,FullAddress,ASSESSEE,SITUS_HOUSE_NBR,SITUS_STREET_NAM,SITUS_CITY_NAME,SITUS_ZIP_CODE,LAND,IMPROVEMENT,NetAssessedValue,YEAR_BUILT,TOTAL_SQ_FOOTAGE,PARCEL_IN_ACRES,LandUse,TRANSFER_DATE,UseCodeDescription";
+
+function lahFireCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetAssessedValue")) ?? 0;
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENT")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+function lahFireCaMatchesStreet(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situs = String(
+    readAttr(attrs, "FullAddress") ?? readAttr(attrs, "SITUS_STREET_NAM") ?? "",
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  const house = num(readAttr(attrs, "SITUS_HOUSE_NBR"));
+  if (numStr && house != null && String(Math.trunc(house)) !== numStr) return false;
+  if (numStr && house == null && situs && !situs.startsWith(`${numStr} `)) return false;
+  if (stem && situs && !situs.includes(stem.toUpperCase())) return false;
+  if (stem && !situs) {
+    const street = String(readAttr(attrs, "SITUS_STREET_NAM") ?? "").toUpperCase();
+    if (!street.includes(stem.toUpperCase())) return false;
+  }
+  return true;
+}
+
+function lahFireCaCounty(city: string): string {
+  return city.includes("PORTOLA") ? "San Mateo" : "Santa Clara";
+}
+
+async function lookupLahFireCa(
+  lat: number,
+  lng: number,
+  address: string,
+  cityName: string | null,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Los Altos Hills CA ParcelsWeb fire-district extract (LAND+IMPROVEMENT+NetAssessedValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    const cityClause = cityName
+      ? ` AND SITUS_CITY_NAME='${cityName.replace(/'/g, "''")}'`
+      : "";
+    let attrs =
+      parts && stem && Number.isFinite(Number(parts.num))
+        ? await queryArcgisWhereBest(
+            LAH_FIRE_CA_PARCELS_URL,
+            `SITUS_HOUSE_NBR=${Number(parts.num)} AND UPPER(SITUS_STREET_NAM) LIKE '%${stem}%'${cityClause}`,
+            LAH_FIRE_CA_OUT_FIELDS,
+            lahFireCaScore,
+          )
+        : null;
+    if (attrs && !lahFireCaMatchesStreet(attrs, numStr, stem)) attrs = null;
+    if ((!attrs || lahFireCaScore(attrs) <= 0) && parts && stem) {
+      const byAddr = await queryArcgisWhereBest(
+        LAH_FIRE_CA_PARCELS_URL,
+        `UPPER(FullAddress) LIKE '${numStr} %${stem}%'${cityClause}`,
+        LAH_FIRE_CA_OUT_FIELDS,
+        lahFireCaScore,
+      );
+      if (byAddr && lahFireCaMatchesStreet(byAddr, numStr, stem)) attrs = byAddr;
+    }
+    if (!attrs || lahFireCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LAH_FIRE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      const pointCity = String(readAttr(pointAttrs ?? {}, "SITUS_CITY_NAME") ?? "")
+        .trim()
+        .toUpperCase();
+      const cityOk = !cityName || pointCity === cityName.toUpperCase();
+      if (
+        pointAttrs &&
+        cityOk &&
+        (!parts || lahFireCaMatchesStreet(pointAttrs, numStr, stem)) &&
+        lahFireCaScore(pointAttrs) > 0
+      ) {
+        attrs = pointAttrs;
+      } else if (
+        !attrs &&
+        pointAttrs &&
+        cityOk &&
+        (!parts || lahFireCaMatchesStreet(pointAttrs, numStr, stem))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Los Altos Hills fire-district parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT"));
+    const net = num(readAttr(attrs, "NetAssessedValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situsStreet = readAttr(attrs, "FullAddress");
+    const cityRaw = readAttr(attrs, "SITUS_CITY_NAME");
+    const city =
+      cityRaw != null && String(cityRaw).trim()
+        ? String(cityRaw).trim()
+        : cityName;
+    const zipRaw = readAttr(attrs, "SITUS_ZIP_CODE");
+    const situs =
+      [
+        situsStreet != null && String(situsStreet).trim()
+          ? String(situsStreet).replace(/\s+/g, " ").trim()
+          : null,
+        city,
+        zipRaw != null && String(zipRaw).trim() ? String(zipRaw).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOTAL_SQ_FOOTAGE"));
+    const acres = num(readAttr(attrs, "PARCEL_IN_ACRES"));
+    const landUseRaw =
+      readAttr(attrs, "LandUse") ?? readAttr(attrs, "UseCodeDescription");
+    const saleDate = hanfordCaDate(readAttr(attrs, "TRANSFER_DATE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: lahFireCaCounty(String(city ?? "")),
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (fire-district assessed extract).`
+                : "Fire-district NetAssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.losaltoshills.ca.gov/",
+        imapLabel: parcelId
+          ? `Fire-district APN ${parcelId}`
+          : "Los Altos Hills fire-district parcels",
+        method:
+          "SITUS_HOUSE_NBR+SITUS_STREET_NAM then FullAddress and valued point on LosAltosHills/ParcelsWeb/0, filtered by SITUS_CITY_NAME when the address names a city. LAND>0: 25,096 of 26,019. Los Altos 10,477 valued and Los Altos Hills 3,133 valued. Palo Alto 3,313, Mountain View 1,569, and Cupertino 1,011 are partial fringe extracts, not citywide rolls.",
+        disclaimer:
+          "LAND/IMPROVEMENT/NetAssessedValue are Prop 13 assessed amounts from the Los Altos Hills public fire-district extract for tax education — not a listing price or insurance quote. Palo Alto, Mountain View, and Cupertino coverage on this extract is partial.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Los Altos Hills fire-district parcel request failed",
+    };
+  }
+}
+
+/** City of Morro Bay CA — public parcels ASSESSED_V + owner. */
+const MORRO_BAY_CA_PARCELS_URL =
+  "https://services.arcgis.com/rKG38ry4c8XnLWyS/arcgis/rest/services/Parcels/FeatureServer/4/query";
+const MORRO_BAY_CA_OUT_FIELDS =
+  "APN,PARCEL_APN,PROP_ADDRE,PROP_CITY,PROP_ZIP,OWNER_NAME,ASSESSED_V,SALE_DATE,SALE_PRICE,YEAR_BUILT,LIVING_SF,ACRES,LANDUSEDES,LEGAL_DESC,STREET_NUM,STREET_NAM";
+
+function morroBayCaScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "ASSESSED_V")) ?? 0;
+}
+
+function morroBayCaMatchesStreet(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situs = String(readAttr(attrs, "PROP_ADDRE") ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+  if (!situs) return false;
+  if (numStr && !situs.startsWith(`${numStr} `)) return false;
+  if (stem && !situs.includes(stem.toUpperCase())) return false;
+  return true;
+}
+
+async function lookupMorroBayCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Morro Bay CA parcels (ASSESSED_V + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            MORRO_BAY_CA_PARCELS_URL,
+            `STREET_NUM='${numStr}' AND UPPER(STREET_NAM) LIKE '%${stem}%' AND PROP_CITY='MORRO BAY'`,
+            MORRO_BAY_CA_OUT_FIELDS,
+            morroBayCaScore,
+          )
+        : null;
+    if (attrs && !morroBayCaMatchesStreet(attrs, numStr, stem)) attrs = null;
+    if ((!attrs || morroBayCaScore(attrs) <= 0) && parts && stem) {
+      const byAddr = await queryArcgisWhereBest(
+        MORRO_BAY_CA_PARCELS_URL,
+        `UPPER(PROP_ADDRE) LIKE '${numStr} %${stem}%' AND PROP_CITY='MORRO BAY'`,
+        MORRO_BAY_CA_OUT_FIELDS,
+        morroBayCaScore,
+      );
+      if (byAddr && morroBayCaMatchesStreet(byAddr, numStr, stem)) attrs = byAddr;
+    }
+    if (!attrs || morroBayCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MORRO_BAY_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      const city = String(readAttr(pointAttrs ?? {}, "PROP_CITY") ?? "")
+        .trim()
+        .toUpperCase();
+      if (
+        pointAttrs &&
+        city === "MORRO BAY" &&
+        (!parts || morroBayCaMatchesStreet(pointAttrs, numStr, stem)) &&
+        morroBayCaScore(pointAttrs) > 0
+      ) {
+        attrs = pointAttrs;
+      } else if (
+        !attrs &&
+        pointAttrs &&
+        city === "MORRO BAY" &&
+        (!parts || morroBayCaMatchesStreet(pointAttrs, numStr, stem))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Morro Bay parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCEL_APN") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessed = num(readAttr(attrs, "ASSESSED_V"));
+    const situsStreet = readAttr(attrs, "PROP_ADDRE");
+    const zipRaw = readAttr(attrs, "PROP_ZIP");
+    const situs =
+      [
+        situsStreet != null && String(situsStreet).trim()
+          ? String(situsStreet).replace(/\s+/g, " ").trim()
+          : null,
+        "Morro Bay",
+        zipRaw != null && String(zipRaw).trim() ? String(zipRaw).trim() : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleDate = sanJoseCaDate(readAttr(attrs, "SALE_DATE"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "LIVING_SF"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "LANDUSEDES");
+    const legalRaw = readAttr(attrs, "LEGAL_DESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Luis Obispo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+            marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+            taxAmountUsd: null,
+            note:
+              assessed != null && assessed > 0
+                ? `Assessed value $${assessed.toLocaleString()} (Morro Bay).`
+                : "Morro Bay ASSESSED_V — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.morrobayca.gov/",
+        imapLabel: parcelId ? `Morro Bay APN ${parcelId}` : "Morro Bay parcels",
+        method:
+          "STREET_NUM+STREET_NAM then PROP_ADDRE and valued point on Morro Bay Parcels/FeatureServer/4. ASSESSED_V>0: 5,462 of 5,714. PROP_CITY is Morro Bay on 5,711 rows. IMPROVEMEN is not a dollar amount and is not used.",
+        disclaimer:
+          "Morro Bay ASSESSED_V is a Prop 13 assessed amount for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "City of Morro Bay parcel request failed",
+    };
+  }
+}
+
 /** Scotts Valley CA — public parcel viewer Land+Improvements+Adjusted_Net_Taxable_Value. */
 const SCOTTS_VALLEY_CA_PARCELS_URL =
   "https://services6.arcgis.com/B40wkQx76bHpW2GH/arcgis/rest/services/PUBLIC_Scotts_Valley_Parcel_Viewer_V26_06_15_WFL1/FeatureServer/3/query";
@@ -60866,6 +61262,69 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarinCa(input.lat, input.lng, input.address);
   }
 
+  // Peninsula fire-district extract before Sunnyvale/Santa Clara/Campbell.
+  // Cupertino points sit inside the Sunnyvale bbox and previously returned a Sunnyvale row.
+  const lahFireCity =
+    addr.includes("LOS ALTOS HILLS")
+      ? "LOS ALTOS HILLS"
+      : addr.includes("LOS ALTOS")
+        ? "LOS ALTOS"
+        : addr.includes("PALO ALTO") && !addr.includes("EAST PALO ALTO")
+          ? "PALO ALTO"
+          : addr.includes("MOUNTAIN VIEW")
+            ? "MOUNTAIN VIEW"
+            : addr.includes("CUPERTINO")
+              ? "CUPERTINO"
+              : addr.includes("STANFORD")
+                ? "STANFORD"
+                : addr.includes("PORTOLA VALLEY")
+                  ? "PORTOLA VALLEY"
+                  : null;
+  const lahFireCaHint =
+    input.regionCode === "CA" &&
+    (lahFireCity != null ||
+      /\b94022\b/.test(addr) ||
+      /\b94024\b/.test(addr) ||
+      /\b9430[1-6]\b/.test(addr) ||
+      /\b9404[0-3]\b/.test(addr) ||
+      /\b95014\b/.test(addr) ||
+      /\b94028\b/.test(addr));
+  if (lahFireCaHint) {
+    const lah = await lookupLahFireCa(
+      input.lat,
+      input.lng,
+      input.address,
+      lahFireCity,
+    );
+    if (lah.status === "ok" || lahFireCity != null) {
+      return lah;
+    }
+  }
+
+  // Morro Bay city extract. County SLO parcels remain APN/assmt-only.
+  const morroBayCaHint =
+    input.regionCode === "CA" &&
+    !addr.includes("LOS OSOS") &&
+    !addr.includes("CAYUCOS") &&
+    (addr.includes("MORRO BAY") ||
+      /\b93442\b/.test(addr) ||
+      /\b93443\b/.test(addr) ||
+      (input.lng >= -120.88 &&
+        input.lng <= -120.82 &&
+        input.lat >= 35.34 &&
+        input.lat <= 35.41));
+  if (morroBayCaHint) {
+    const morro = await lookupMorroBayCa(input.lat, input.lng, input.address);
+    if (
+      morro.status === "ok" ||
+      addr.includes("MORRO BAY") ||
+      /\b93442\b/.test(addr) ||
+      /\b93443\b/.test(addr)
+    ) {
+      return morro;
+    }
+  }
+
   // City of Santa Clara before any later bay catch-alls.
   const santaClaraCityCaHint =
     input.regionCode === "CA" &&
@@ -60891,6 +61350,11 @@ async function lookupParcelTaxAdapters(input: {
       /\b9408[5-9]\b/.test(addr) ||
       (!/\b9505[0-4]\b/.test(addr) &&
         !addr.includes("SANTA CLARA") &&
+        !addr.includes("CUPERTINO") &&
+        !addr.includes("MOUNTAIN VIEW") &&
+        !addr.includes("LOS ALTOS") &&
+        !/\b95014\b/.test(addr) &&
+        !/\b9404[0-3]\b/.test(addr) &&
         input.lng >= -122.06 &&
         input.lng <= -121.97 &&
         input.lat >= 37.33 &&
