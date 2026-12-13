@@ -5303,3 +5303,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline SEV disclosed as ~50% of true cash.
+
+## 2026-12-13 — DeKalb County GA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupDekalbGa` TOTAPR1 + CNTASSDVAL; Decatur/Doraville/Tucker routing before Fulton |
+
+### Data-sourcing methods
+- DeKalb GIS PropertyAppraisal Parcels_IASWorld FeatureServer/0 — ADDRESS_NUMBER+SITEADDRESS then envelope/point; TOTAPR1 appraisal, CNTASSDVAL 40%, owner. Sale $ N/A.
+- Smoke: 6106 Buford Highway, Doraville GA 30340 → PARCELID 06 248 01 003, TOTAPR1 $611,200, CNTASSDVAL $244,480, owner MATT AND RISA LLC. Cobb Marietta and Fulton Atlanta protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTAPR1; disclose 40% assessed CNTASSDVAL.
