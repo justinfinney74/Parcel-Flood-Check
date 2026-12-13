@@ -4759,3 +4759,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Shawano County GIS viewer.
+
+## 2026-12-13 — Iron County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupIronWi` statewide WI parcels CONAME=IRON; ESTFMKVALUE + CNTASSDVALUE; routing before Shawano |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='IRON' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 901 La Rue Ct, Hurley WI 54534 → PARCELID 236-0014-0000, ESTFMKVALUE $121,200, CNTASSDVALUE $87,800, owner BARRY R TRAPP; DEBBRA L TRAPP. Shawano Mills protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
