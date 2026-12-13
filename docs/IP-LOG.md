@@ -5099,3 +5099,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — Buffalo County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupBuffaloWi` statewide WI parcels CONAME=BUFFALO; ESTFMKVALUE + CNTASSDVALUE |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='BUFFALO' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 414 Vista Drive, Alma, WI 54610 → PARCELID 201-00562-0030, ESTFMKVALUE $265,100, CNTASSDVALUE $166,700, owner DAVIE A & LISA B MEIER. Pepin protect still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
