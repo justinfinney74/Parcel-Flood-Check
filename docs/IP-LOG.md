@@ -3424,3 +3424,15 @@ No formula change.
 ### Data-sourcing methods
 - CO_NO: Sumter=70, Highlands=38, Putnam=64, Levy=48, Franklin=29, Gadsden=30, Hardee=35, Hendry=36.
 - Smoke: Sumter **$410k**, Highlands **$170k**, Putnam Lane **$110k**, Levy **$153.2k**, Franklin **$264.6k**, Gadsden **$239.9k**, Hardee **$535k**, Hendry **$190k**, Wakulla **$219k**.
+
+## 2026-12-13 — smoke-markets hung-report retry + Charleston ENERGOV timeout
+
+### Original code
+| Path | Role |
+|------|------|
+| `scripts/smoke-markets.mjs` | Keep `AbortSignal.timeout(180_000)` on every `/api/report` and `/api/unlock`. On hung fetch (`TimeoutError` / abort / undici header-body-connect timeout) retry **once**, then continue the case loop so Charleston SC is never skipped without a retry. Unlock fetch errors fail that case and continue instead of aborting the suite. |
+| `src/lib/data/parcel-tax.ts` | `queryCharlestonScValuedNearPoint` caps each ENERGOV MapServer/4 attempt at 12s (`AbortSignal.timeout`) so a stalled `gisccapps.charlestoncounty.org` host cannot hold `/api/report` until the smoke 180s abort. |
+
+### Design note
+- CI at `c2d4ad9` still failed `SC Charleston: report fetch TimeoutError` after 180s on both Actions jobs because the first harden aborted and continued with **no retry**. Vercel preview stayed green.
+- Charleston public ENERGOV currently times out from this agent (0 bytes / 15s curl). Retry + adapter timeout keep the funnel moving without dropping the market.
