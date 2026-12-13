@@ -4623,3 +4623,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LIV: Hayes / Hitchcock / Kearney NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHayesNe` 085; `lookupHitchcockNe` 087; `lookupKearneyNe` 099 via shared statewide helper |
+
+### Data-sourcing methods
+- Hayes County NE (Hayes Center) — StatewideParcelsExternal County_ID=085.
+- Hitchcock County NE (Trenton / Stratton) — StatewideParcelsExternal County_ID=087.
+- Kearney County NE (Minden) — StatewideParcelsExternal County_ID=099. Kearney city remains Buffalo County.
+- SD/KS flagship GIS endpoints still HTTP 200; remaining-county hunt continues after NE FIPS close-out.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

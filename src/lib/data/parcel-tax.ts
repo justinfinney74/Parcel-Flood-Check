@@ -22371,6 +22371,57 @@ async function lookupHarlanNe(
   );
 }
 
+async function lookupHayesNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Hayes",
+      countyId: "085",
+      imapUrl: "https://www.hayescounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHitchcockNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Hitchcock",
+      countyId: "087",
+      imapUrl: "https://www.hitchcockcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupKearneyNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Kearney",
+      countyId: "099",
+      imapUrl: "https://www.kearneycounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -55397,6 +55448,49 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.11);
     if (harlanNeHint) {
       return lookupHarlanNe(input.lat, input.lng, input.address);
+    }
+    const hayesNeHint =
+      county.includes("HAYES") ||
+      addr.includes("HAYES CENTER") ||
+      addr.includes("PALISADE") ||
+      /\b6903[2]\b/.test(addr) ||
+      /\b6904[0]\b/.test(addr) ||
+      (input.lng >= -101.02 &&
+        input.lng <= -101.01 &&
+        input.lat >= 40.51 &&
+        input.lat <= 40.52);
+    if (hayesNeHint) {
+      return lookupHayesNe(input.lat, input.lng, input.address);
+    }
+    const hitchcockNeHint =
+      county.includes("HITCHCOCK") ||
+      addr.includes("TRENTON") ||
+      addr.includes("STRATTON") ||
+      addr.includes("CULBERTSON") ||
+      /\b6904[4]\b/.test(addr) ||
+      /\b6904[3]\b/.test(addr) ||
+      /\b6902[4]\b/.test(addr) ||
+      (input.lng >= -101.23 &&
+        input.lng <= -101.22 &&
+        input.lat >= 40.15 &&
+        input.lat <= 40.16);
+    if (hitchcockNeHint) {
+      return lookupHitchcockNe(input.lat, input.lng, input.address);
+    }
+    const kearneyNeHint =
+      county.includes("KEARNEY") ||
+      addr.includes("MINDEN") ||
+      addr.includes("AXTELL") ||
+      addr.includes("WILCOX") ||
+      /\b6895[9]\b/.test(addr) ||
+      /\b6892[4]\b/.test(addr) ||
+      /\b6898[2]\b/.test(addr) ||
+      (input.lng >= -98.96 &&
+        input.lng <= -98.95 &&
+        input.lat >= 40.49 &&
+        input.lat <= 40.50);
+    if (kearneyNeHint) {
+      return lookupKearneyNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
