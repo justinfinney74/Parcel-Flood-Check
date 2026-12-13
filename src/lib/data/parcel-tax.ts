@@ -60245,6 +60245,183 @@ function lincolnRiMatches(
   return true;
 }
 
+/** South Kingstown RI — Vision parcels TOTVAL + owner, as of 2022-11-18. */
+const SOUTH_KINGSTOWN_RI_PARCELS_URL =
+  "https://services2.arcgis.com/zDoaAaxknjHlpdti/arcgis/rest/services/VISION_Parcels/FeatureServer/0/query";
+const SOUTH_KINGSTOWN_RI_OUT_FIELDS =
+  "PARCCODE,LOCATION,ST_NUM,ST_NAME,OWNER_NAME,LANDVAL,BLDGVAL,TOTVAL,SALE_PRICE,SALDE_DATE,YRBUILT,LIVING_AREA,TAX_ACRES,LND_USE_DESC,ASOF";
+
+function southKingstownRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "TOTVAL")) ?? 0;
+}
+
+function southKingstownRiStem(address: string, partsName: string): string {
+  const street = address.split(",")[0]?.toUpperCase() ?? "";
+  if (/\bSOUTH\b/.test(street) && (partsName === "S" || partsName.startsWith("S "))) {
+    return "SOUTH";
+  }
+  if (/\bNORTH\b/.test(street) && (partsName === "N" || partsName.startsWith("N "))) {
+    return "NORTH";
+  }
+  if (/\bEAST\b/.test(street) && (partsName === "E" || partsName.startsWith("E "))) {
+    return "EAST";
+  }
+  if (/\bWEST\b/.test(street) && (partsName === "W" || partsName.startsWith("W "))) {
+    return "WEST";
+  }
+  return streetStem(partsName);
+}
+
+function southKingstownRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "ST_NUM") ?? "").trim();
+  const street = String(readAttr(attrs, "ST_NAME") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "LOCATION") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  return true;
+}
+
+async function lookupSouthKingstownRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of South Kingstown RI Vision parcels (TOTVAL + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts
+      ? southKingstownRiStem(address, parts.name).replace(/'/g, "''")
+      : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SOUTH_KINGSTOWN_RI_PARCELS_URL,
+            `ST_NUM='${numStr}' AND UPPER(ST_NAME) LIKE '%${stem}%'`,
+            SOUTH_KINGSTOWN_RI_OUT_FIELDS,
+            southKingstownRiScore,
+          )
+        : null;
+    if (attrs && !southKingstownRiMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SOUTH_KINGSTOWN_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || southKingstownRiMatches(pointAttrs, numStr, stem))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No South Kingstown RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCCODE");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "TOTVAL"));
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const bldg = num(readAttr(attrs, "BLDGVAL"));
+    const situs =
+      [readAttr(attrs, "LOCATION"), "South Kingstown", "RI"]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const yearBuilt = num(readAttr(attrs, "YRBUILT"));
+    const sqft = num(readAttr(attrs, "LIVING_AREA"));
+    const acres = num(readAttr(attrs, "TAX_ACRES"));
+    const landUseRaw = readAttr(attrs, "LND_USE_DESC");
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "SALDE_DATE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washington",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2022,
+        history: [
+          {
+            year: 2022,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (South Kingstown Vision, as of 2022-11-18).`
+                : "South Kingstown TOTVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.southkingstownri.gov/",
+        imapLabel: parcelId
+          ? `South Kingstown RI parcel ${parcelId}`
+          : "South Kingstown RI assessor",
+        method:
+          "Exact ST_NUM plus street stem, then point fallback only if situs matches. TOTVAL + OWNER_NAME. SALDE_DATE is epoch ms; SALE_PRICE is used only when greater than 0. TOTVAL>0 14,400 of 15,093. Extract as-of date is 2022-11-18.",
+        disclaimer:
+          "South Kingstown Vision values are public assessed amounts as of 2022-11-18 for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "South Kingstown RI parcel request failed",
+    };
+  }
+}
+
 async function lookupLincolnRi(
   lat: number,
   lng: number,
@@ -63466,7 +63643,7 @@ async function lookupParcelTaxAdapters(input: {
       const rich = await lookupRichmondRi(input.lat, input.lng, input.address);
       if (rich.status === "ok") return rich;
     }
-    return hop;
+    if (hopkintonRiNamed) return hop;
   }
   if (input.regionCode === "RI" && (richmondRiNamed || richmondRiBbox)) {
     const rich = await lookupRichmondRi(input.lat, input.lng, input.address);
@@ -63475,7 +63652,26 @@ async function lookupParcelTaxAdapters(input: {
       const hop = await lookupHopkintonRi(input.lat, input.lng, input.address);
       if (hop.status === "ok") return hop;
     }
-    return rich;
+    if (richmondRiNamed) return rich;
+  }
+
+  // South Kingstown RI before the Providence catch-all. Vision values are as of 2022-11-18.
+  const southKingstownRiHint =
+    input.regionCode === "RI" &&
+    !addr.includes("NARRAGANSETT") &&
+    (addr.includes("SOUTH KINGSTOWN") ||
+      addr.includes("WAKEFIELD") ||
+      addr.includes("PEACE DALE") ||
+      (addr.includes("KINGSTON") && !addr.includes("WEST KINGSTON")) ||
+      /\b02879\b/.test(addr) ||
+      /\b02881\b/.test(addr) ||
+      /\b02883\b/.test(addr) ||
+      (input.lng >= -71.63 &&
+        input.lng <= -71.45 &&
+        input.lat >= 41.36 &&
+        input.lat <= 41.53));
+  if (southKingstownRiHint) {
+    return lookupSouthKingstownRi(input.lat, input.lng, input.address);
   }
 
   // Lincoln RI before the Providence catch-all. Lincoln sits north of the Providence bbox.

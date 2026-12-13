@@ -4896,3 +4896,25 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; other RI towns without a reachable valued public layer; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — South Kingstown RI Vision parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSouthKingstownRi` public VISION_Parcels TOTVAL+OWNER_NAME |
+| `src/lib/data/parcel-tax.ts` | South Kingstown routing before the Providence catch-all; Richmond/Hopkinton bbox misses fall through |
+
+### Data-sourcing methods
+- Town of South Kingstown public `VISION_Parcels/FeatureServer/0` publishes TOTVAL, LANDVAL, BLDGVAL, OWNER_NAME, LOCATION, ST_NUM, ST_NAME, SALE_PRICE, SALDE_DATE, YRBUILT, LIVING_AREA, TAX_ACRES, LND_USE_DESC, and ASOF. Count 15,093. TOTVAL>0: 14,400. ASOF on sampled rows is 11/18/2022. Valuation year is recorded as 2022.
+- `parseStreetParts` abbreviates SOUTH to S and then strips the road suffix, so a normal street stem for `306 South Rd` becomes `S`. That stem matched `306 TWIN PENINSULA AVENUE`. South Kingstown lookup restores SOUTH/NORTH/EAST/WEST when the searched street uses the full direction word.
+- Address query requires exact ST_NUM and the restored stem. Point fallback is kept only when situs still matches. SALDE_DATE is epoch ms. SALE_PRICE is stored only when greater than 0.
+- Pawtucket `PA_PRA_CAMA` has assessed values but only 63 redevelopment-agency parcels, so it was not shipped as citywide coverage. South Kingstown SK_Parcels and Property_Data remain situs/owner only.
+
+### Samples
+- `306 South Rd, South Kingstown, RI 02879` → parcel 56-4:83 / 291600 / FARIA, ARTHUR C JR.
+- `221 Gardner Rd, South Kingstown, RI 02881` → parcel 1-3:4 / 637900.
+- Richmond, Hopkinton, Providence, and Lincoln samples still return their prior assessed values.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; Pawtucket citywide assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
