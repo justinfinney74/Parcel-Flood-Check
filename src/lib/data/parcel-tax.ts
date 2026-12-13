@@ -45989,14 +45989,26 @@ async function lookupLakeCa(
             lakeCaScore,
           )
         : null;
+    const lakeMatches = (row: Record<string, unknown>): boolean => {
+      const situsNum = String(readAttr(row, "SITUSNUM") ?? "").trim();
+      const street = String(readAttr(row, "SITUSSTR") ?? "").toUpperCase();
+      const full = String(readAttr(row, "SITUSFULL") ?? readAttr(row, "SITUS1") ?? "").toUpperCase();
+      if (numStr && situsNum !== numStr) return false;
+      if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+        return false;
+      }
+      return true;
+    };
+    if (attrs && !lakeMatches(attrs)) attrs = null;
     if (!attrs || lakeCaScore(attrs) <= 0) {
       const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         LAKE_CA_PARCELS_URL,
         lat,
         lng,
       );
-      if (pointAttrs && lakeCaScore(pointAttrs) > 0) attrs = pointAttrs;
-      else if (!attrs) attrs = pointAttrs;
+      if (pointAttrs && (!parts || lakeMatches(pointAttrs))) {
+        if (lakeCaScore(pointAttrs) > 0 || !attrs) attrs = pointAttrs;
+      }
     }
     if (!attrs) {
       return {
@@ -49930,6 +49942,209 @@ async function lookupHumboldtCa(
         e instanceof Error
           ? e.message
           : "Humboldt County CA parcel request failed",
+    };
+  }
+}
+
+/** Mendocino County CA — public parcel extract LANDV+IMPV + owner. */
+const MENDOCINO_CA_PARCELS_URL =
+  "https://services2.arcgis.com/iq8zYa0SRsvIFFKz/arcgis/rest/services/Mendocino_County_Parcels/FeatureServer/0/query";
+const MENDOCINO_CA_OUT_FIELDS =
+  "APN,APNFULL,OWNER,SITUS_ADD,SITUS_NO,SITUS_ST,SITUS_CTY,SITUS_ZIP,LANDV,IMPV,TREEV,TRAN_DATE,ACRES,CLASS_CD,GEN_PLAN";
+
+const MENDOCINO_CA_CITIES = [
+  "FORT BRAGG",
+  "POINT ARENA",
+  "REDWOOD VALLEY",
+  "POTTER VALLEY",
+  "LAYTONVILLE",
+  "WILLITS",
+  "UKIAH",
+  "MENDOCINO",
+  "BOONVILLE",
+  "HOPLAND",
+  "COVELO",
+  "GUALALA",
+  "ALBION",
+  "CASPAR",
+  "PHILO",
+  "ELK",
+];
+
+function mendocinoCaCity(address: string): string | null {
+  const addr = address.toUpperCase();
+  return MENDOCINO_CA_CITIES.find((city) => addr.includes(city)) ?? null;
+}
+
+function mendocinoCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LANDV")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPV")) ?? 0;
+  return land + impr;
+}
+
+function mendocinoCaDate(raw: unknown): string | null {
+  const text = raw != null ? String(raw).trim() : "";
+  const m = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return null;
+  const month = m[1].padStart(2, "0");
+  const day = m[2].padStart(2, "0");
+  return `${m[3]}-${month}-${day}`;
+}
+
+function mendocinoCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+  city: string | null,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SITUS_NO") ?? "").trim();
+  const street = String(readAttr(attrs, "SITUS_ST") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "SITUS_ADD") ?? "").toUpperCase();
+  const place = String(readAttr(attrs, "SITUS_CTY") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  if (city && place !== city) return false;
+  return true;
+}
+
+async function lookupMendocinoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Mendocino County CA parcels (LANDV+IMPV + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    const city = mendocinoCaCity(address);
+    let attrs: Record<string, unknown> | null = null;
+    if (parts && stem) {
+      const cityClause = city
+        ? ` AND UPPER(SITUS_CTY)='${city.replace(/'/g, "''")}'`
+        : "";
+      attrs = await queryArcgisWhereBest(
+        MENDOCINO_CA_PARCELS_URL,
+        `SITUS_NO='${numStr}' AND (UPPER(SITUS_ST) LIKE '%${stem}%' OR UPPER(SITUS_ADD) LIKE '%${stem}%')${cityClause}`,
+        MENDOCINO_CA_OUT_FIELDS,
+        mendocinoCaScore,
+      );
+      if (attrs && !mendocinoCaMatches(attrs, numStr, stem, city)) attrs = null;
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MENDOCINO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || mendocinoCaMatches(pointAttrs, numStr, stem, city))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mendocino County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APNFULL") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDV"));
+    const impr = num(readAttr(attrs, "IMPV"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [
+        readAttr(attrs, "SITUS_ADD"),
+        readAttr(attrs, "SITUS_CTY"),
+        readAttr(attrs, "SITUS_ZIP"),
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWNER");
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw =
+      readAttr(attrs, "GEN_PLAN") ?? readAttr(attrs, "CLASS_CD");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mendocino",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Mendocino assessed).`
+                : "Mendocino LANDV+IMPV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: mendocinoCaDate(readAttr(attrs, "TRAN_DATE")),
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mendocinocounty.gov/government/assessor-county-clerk-recorder",
+        imapLabel: parcelId
+          ? `Mendocino APN ${parcelId}`
+          : "Mendocino County Assessor",
+        method:
+          "Exact SITUS_NO plus street stem, city-filtered when the address names a Mendocino city, then point fallback only if situs matches. LANDV+IMPV + OWNER. TRAN_DATE is the transfer date; sale price is not on the extract. LANDV>0 55,468 of 61,930.",
+        disclaimer:
+          "Mendocino LANDV/IMPV are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Mendocino County CA parcel request failed",
     };
   }
 }
@@ -61403,6 +61618,38 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.55));
   if (turlockCaHint) {
     return lookupTurlockCa(input.lat, input.lng, input.address);
+  }
+
+  // Mendocino before Lake: eastern county parcels sit west of the Lake bbox, and county GIS host DNS still fails.
+  const mendocinoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MENDOCINO") ||
+      addr.includes("UKIAH") ||
+      addr.includes("FORT BRAGG") ||
+      addr.includes("WILLITS") ||
+      addr.includes("POINT ARENA") ||
+      addr.includes("MENDOCINO") ||
+      addr.includes("BOONVILLE") ||
+      addr.includes("HOPLAND") ||
+      addr.includes("COVELO") ||
+      addr.includes("LAYTONVILLE") ||
+      addr.includes("GUALALA") ||
+      /\b95482\b/.test(addr) ||
+      /\b95437\b/.test(addr) ||
+      /\b95490\b/.test(addr) ||
+      /\b95460\b/.test(addr) ||
+      /\b95488\b/.test(addr) ||
+      /\b95415\b/.test(addr) ||
+      /\b95449\b/.test(addr) ||
+      /\b95428\b/.test(addr) ||
+      /\b95454\b/.test(addr) ||
+      /\b95445\b/.test(addr) ||
+      (input.lng >= -123.95 &&
+        input.lng <= -123.12 &&
+        input.lat >= 38.75 &&
+        input.lat <= 40.05));
+  if (mendocinoCaHint) {
+    return lookupMendocinoCa(input.lat, input.lng, input.address);
   }
 
   // Lake before Sonoma: Lakeport/Clearlake 95422–95464 share the 954xx belt.

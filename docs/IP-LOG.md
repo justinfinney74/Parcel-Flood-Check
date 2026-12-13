@@ -4802,3 +4802,28 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City 403; San Mateo countywide LANDVALUE missing; downtown Palo Alto/Mountain View/Cupertino outside the fire-district extract; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mendocino host unreachable; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Mendocino County assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMendocinoCa` public Mendocino_County_Parcels LANDV+IMPV+OWNER |
+| `src/lib/data/parcel-tax.ts` | Mendocino routing before Lake; Lake point fallback requires situs match |
+
+### Data-sourcing methods
+- Public AGOL `services2.arcgis.com/iq8zYa0SRsvIFFKz/.../Mendocino_County_Parcels/FeatureServer/0` publishes LANDV, IMPV, OWNER, SITUS_ADD, SITUS_NO, SITUS_ST, SITUS_CTY, ACRES, CLASS_CD, and TRAN_DATE. Count 61,930. LANDV>0: 55,468. Valued city counts include Ukiah 8,826, Willits 9,418, Fort Bragg 6,035, Mendocino 1,538, and Point Arena 634.
+- Official county host `gis.mendocinocounty.org` still fails DNS from this VM. County `Parcels_Public_` on `services5.arcgis.com/8y4r60VTvWj2wnDH` remains situs/APN only and was not used for values.
+- Address query requires exact SITUS_NO and street stem, plus SITUS_CTY when the address names a Mendocino city. Point fallback is kept only when situs still matches. TRAN_DATE is M/D/YYYY. Sale price is not on the extract.
+- Mendocino bbox east edge is -123.12 so Lakeport stays on the Lake adapter. Lake `255 N Main St` has NETVAL 0; the previous point fallback returned `175 SECOND ST`. Lake point fallback now requires SITUSNUM and street match, so that sample stays on APN 02540201.
+- Foster CAMA search hit is Foster, Rhode Island, not Foster City CA, and was not wired in this step. Palo Alto city GIS fails Node TLS verification. San Mateo county parcels remain situs-only. City of Ventura OpenData_Base_Parcels is APN-only. Cupertino public parcel layer is APN/use only.
+
+### Samples
+- `1430 N State St, Ukiah, CA 95482` → APN 1701402000 / 606990 / JIVAN HOSPITALITY INC / transfer 2008-09-25.
+- `1200 Vichy Springs Rd, Ukiah, CA 95482` → APN 1791410300 / 172292.
+- `719 West St, Fort Bragg, CA 95437` → APN 0080410500 / 230186.
+- `27150 Tuck Pl, Willits, CA 95490` → APN 0973240701 / 371000.
+- Lakeport `1520 Soda Bay Rd` → 72534. Lakeport `255 N Main St` stays on that situs.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Foster RI still falls through the Providence RI catch-all; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
