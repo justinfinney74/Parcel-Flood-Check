@@ -65,7 +65,7 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | Worker | bcId | Status | Coverage |
 |--------|------|--------|----------|
 | Hunt remaining market layers | `bc-8514ec9d-e853-5060-a4e4-87330399f79f` | **in_progress** (fresh restart 2026-12-11; prior `bc-a69fc8ab-…` abandoned) | Open-web GIS hunt: Escambia myescambia + Monroe Current_Parcels wired; Douglas NE owner/legal deepen; CO OIT Public Parcels for 17 missing counties. Baker/Seminole still FL statewide-only (no county FS). |
-| PR3 remaining market hunt | `bc-35deeb19-e7ec-5d5c-841e-84fe6dbc05ee` | **in_progress** | Sidecar on `cursor/market-layers-escambia-monroe-232d`. Smoke timeout/retry already on tip `ea274fe`. Wired Orange/Alameda/San Joaquin CA + Anderson SC MRKT_VALUE. |
+| PR3 remaining market hunt | `bc-35deeb19-e7ec-5d5c-841e-84fe6dbc05ee` | **in_progress** | Sidecar on `cursor/market-layers-escambia-monroe-232d`. Tip pulled `dd5b48b`. Wired Merced sumTotal, Tulare countywide LAND_VAL+IMP_VAL, Santa Cruz city AdjustedNetValue. |
 | Hunt remaining market layers (old) | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** | Superseded by fresh run above. |
 | Hunt remaining 10 markets | `bc-de56e32d-febc-5a02-93e0-17fa6852f295` | **done** | Assessor/market-layer remaining-markets hunt finished. |
 | Hunt remaining-9 evac layers | (finished) | **done** | Local-evac remaining-9 permanently documented-none; do not re-hunt. |
@@ -235,3 +235,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-11** — Wired Pickens SC (Energov ACTUALVAL/LOCADD/NAME1). Merced Assessment_Parcels still APN-only; Camden/Alleghany/Knox/Sac still blocked.
 - **2026-12-13** — Smoke harden already on PR #3 (`ea274fe`: 180s timeout + catch + retry). Wired Orange CA LegalLots LandVal+ImprovedVal, Alameda Land+Imps+TotalNetValue, San Joaquin LAND_VALUE+IMPROVEMENT_VALUE, Anderson SC Address_Viewer MRKT_VALUE (host no longer 500). Camden/Alleghany PARVAL still empty; Knox 403; Sac assessed REST still missing; Merced still APN-only.
 - **2026-12-13** — Wired Santa Barbara Assessor_Parcels_Public1 Net_AV, Butte Base_Parcels Ttl_Vl/owner, Imperial Land+Imp_, Lake LAND+NETVAL, Tehama LandValue+StructureV, Del Norte TotalAsses. Humboldt still no assessed $; Camden/Alleghany/Knox/Sac/Merced unchanged.
+- **2026-12-13** — Retry unblock: wired **Merced** Value_by_FeeParcel sumTotal (address FeeParcel join), **Tulare countywide** Public_Parcels LAND_VAL+IMP_VAL, **Santa Cruz city** Basemap AdjustedNetValue/owner. Camden/Alleghany PARVAL still empty; Knox KGIS 401 and IMPACT COUNTY_ID=47 count 0; Sac/Humboldt/Ventura/San Mateo/Marin county assessed REST still missing.

@@ -46306,6 +46306,527 @@ async function lookupDelNorteCa(
   }
 }
 
+/** Merced County CA — AGOL Value_by_FeeParcel sumTotal + county address join. */
+const MERCED_CA_VALUES_URL =
+  "https://services6.arcgis.com/LYh3hRvKq5ASgAVM/arcgis/rest/services/Value_by_FeeParcel/FeatureServer/96/query";
+const MERCED_CA_ADDRESS_URL =
+  "https://services6.arcgis.com/LYh3hRvKq5ASgAVM/arcgis/rest/services/Addresses_for_Countywide_FeeParcel_Evaluation_Analysis/FeatureServer/1/query";
+const MERCED_CA_ADDRESS_FIELDS =
+  "add_number,lst_name,fullrdname,post_comm,post_code,lat,long,FeeParcel,APN,sumTotal,sumSecure,sumUnsecure";
+const MERCED_CA_VALUE_FIELDS = "FeeParcel,sumTotal,sumSecure,sumUnsecure";
+
+function mercedCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "sumTotal")) ?? 0;
+  const secure = num(readAttr(attrs, "sumSecure")) ?? 0;
+  const unsecure = num(readAttr(attrs, "sumUnsecure")) ?? 0;
+  return Math.max(tot, secure + unsecure);
+}
+
+async function lookupMercedCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Merced County CA Value_by_FeeParcel (sumTotal + address FeeParcel join)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            MERCED_CA_ADDRESS_URL,
+            `add_number=${Number(parts.num)} AND UPPER(lst_name) LIKE '%${stem}%'`,
+            MERCED_CA_ADDRESS_FIELDS,
+            mercedCaScore,
+          )
+        : null;
+    if ((!attrs || mercedCaScore(attrs) <= 0) && parts && stem) {
+      const fallback = await queryArcgisWhereBest(
+        MERCED_CA_ADDRESS_URL,
+        `add_number=${Number(parts.num)} AND UPPER(fullrdname) LIKE '%${stem}%'`,
+        MERCED_CA_ADDRESS_FIELDS,
+        mercedCaScore,
+      );
+      if (fallback && mercedCaScore(fallback) > mercedCaScore(attrs ?? {})) {
+        attrs = fallback;
+      }
+    }
+    const fee =
+      attrs && readAttr(attrs, "FeeParcel") != null
+        ? String(readAttr(attrs, "FeeParcel")).replace(/'/g, "''")
+        : "";
+    if (fee && (!attrs || mercedCaScore(attrs) <= 0)) {
+      const valued = await queryArcgisWhereBest(
+        MERCED_CA_VALUES_URL,
+        `FeeParcel='${fee}'`,
+        MERCED_CA_VALUE_FIELDS,
+        mercedCaScore,
+      );
+      if (valued) attrs = { ...(attrs ?? {}), ...valued };
+    }
+    if (!attrs || mercedCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MERCED_CA_VALUES_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && mercedCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Merced County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "FeeParcel") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const tot = num(readAttr(attrs, "sumTotal"));
+    const secure = num(readAttr(attrs, "sumSecure"));
+    const unsecure = num(readAttr(attrs, "sumUnsecure"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : secure != null || unsecure != null
+          ? (secure ?? 0) + (unsecure ?? 0)
+          : null;
+    const streetNum = readAttr(attrs, "add_number");
+    const road =
+      readAttr(attrs, "fullrdname") ?? readAttr(attrs, "lst_name");
+    const city = readAttr(attrs, "post_comm");
+    const zip = readAttr(attrs, "post_code");
+    const situs =
+      [
+        [
+          streetNum != null ? String(streetNum).trim() : numStr,
+          road != null ? String(road).trim() : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        [city, zip]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Merced",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null && assessedUsd > 0
+                ? `Secure $${secure?.toLocaleString() ?? "—"} · unsecure $${unsecure?.toLocaleString() ?? "—"} · total $${assessedUsd.toLocaleString()} (Merced assessed).`
+                : "Merced sumTotal — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.countyofmerced.com/1504/Assessor",
+        imapLabel: parcelId
+          ? `Merced FeeParcel ${parcelId}`
+          : "Merced County Assessor",
+        method:
+          "Address add_number+lst_name then FeeParcel/point on Value_by_FeeParcel/96 — sumTotal (~86k). Owner name not on extract.",
+        disclaimer:
+          "Merced sumTotal is a Prop 13 assessed roll amount for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Merced County CA parcel request failed",
+    };
+  }
+}
+
+/** Tulare County CA — Public_Parcels LAND_VAL+IMP_VAL with t07 address APN join. */
+const TULARE_CA_PARCELS_URL =
+  "https://services2.arcgis.com/bYBANhmQGwSSLC0l/arcgis/rest/services/Public_Parcels/FeatureServer/0/query";
+const TULARE_CA_ADDRESS_URL =
+  "https://services2.arcgis.com/bYBANhmQGwSSLC0l/arcgis/rest/services/t07_Addresses/FeatureServer/0/query";
+const TULARE_CA_OUT_FIELDS =
+  "APN,APN_TXT,LAND_VAL,IMP_VAL,PP_VAL,LEGAL,USEDSCRP,Sacres_asr,Sacres_gis,DOC_DATE,DOC_NUMB,PSTLZIP5";
+
+function tulareCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND_VAL")) ?? 0;
+  const impr = num(readAttr(attrs, "IMP_VAL")) ?? 0;
+  return land + impr;
+}
+
+async function queryTulareCaByAddress(
+  address: string,
+): Promise<{ attrs: Record<string, unknown>; situs: string | null } | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = streetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUrl = new URL(TULARE_CA_ADDRESS_URL);
+  addrUrl.searchParams.set(
+    "where",
+    `UPPER(o_Address) LIKE '${String(parts.num).replace(/'/g, "''")}%${stem}%'`,
+  );
+  addrUrl.searchParams.set(
+    "outFields",
+    "o_Address,o_City,o_ZIP5,APN_Dash,Xdd_Long,Ydd_Lati",
+  );
+  addrUrl.searchParams.set("returnGeometry", "false");
+  addrUrl.searchParams.set("resultRecordCount", "5");
+  addrUrl.searchParams.set("f", "json");
+  try {
+    const res = await fetch(addrUrl.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const hit = json.features?.[0]?.attributes;
+    if (!hit) return null;
+    const apnDash = readAttr(hit, "APN_Dash");
+    const apn =
+      apnDash != null ? String(apnDash).replace(/\D/g, "") : "";
+    if (!apn) return null;
+    const parcel = await queryArcgisWhereBest(
+      TULARE_CA_PARCELS_URL,
+      `APN_TXT='${apn}'`,
+      TULARE_CA_OUT_FIELDS,
+      tulareCaScore,
+    );
+    if (!parcel) return null;
+    const situs = [
+      readAttr(hit, "o_Address"),
+      readAttr(hit, "o_City"),
+      readAttr(hit, "o_ZIP5"),
+    ]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    return { attrs: parcel, situs: situs || null };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupTulareCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Tulare County CA Public_Parcels (LAND_VAL+IMP_VAL) + t07 address APN join";
+  try {
+    const joined = await queryTulareCaByAddress(address);
+    let attrs = joined?.attrs ?? null;
+    if (!attrs || tulareCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        TULARE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && tulareCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tulare County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_TXT") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "IMP_VAL"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const acres =
+      num(readAttr(attrs, "Sacres_asr")) ?? num(readAttr(attrs, "Sacres_gis"));
+    const landUseRaw = readAttr(attrs, "USEDSCRP");
+    const legalRaw = readAttr(attrs, "LEGAL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tulare",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: joined?.situs ?? null,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Tulare assessed).`
+                : "Tulare LAND_VAL+IMP_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook:
+          readAttr(attrs, "DOC_NUMB") != null
+            ? String(readAttr(attrs, "DOC_NUMB")).trim()
+            : null,
+        deedPage: null,
+        imapUrl: "https://tularecounty.ca.gov/assessor/",
+        imapLabel: parcelId
+          ? `Tulare APN ${parcelId}`
+          : "Tulare County Assessor",
+        method:
+          "t07 o_Address → APN_Dash then Public_Parcels APN_TXT; point fallback. LAND_VAL+IMP_VAL (~158k). Visalia city extract still preferred when the city hint matches.",
+        disclaimer:
+          "Tulare LAND_VAL/IMP_VAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Owner name is not on the public parcel extract (TITLE is tenure, not owner).",
+        ownerName: null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Tulare County CA parcel request failed",
+    };
+  }
+}
+
+/** City of Santa Cruz CA — Basemap Assessors Parcels Land+Improvements+AdjustedNetValue. */
+const SANTA_CRUZ_CITY_CA_PARCELS_URL =
+  "https://vwgisportal2.santacruzca.gov/arcgis/rest/services/Basemap/MapServer/9/query";
+const SANTA_CRUZ_CITY_CA_OUT_FIELDS =
+  "APN,ParcelNumber,Address,PrimaryOwner,Land,Improvements,AdjustedNetValue,BldgYearBuilt,BldgMainArea,Acres,UseCode,TaxYear,SiteCity,Zipcode,ExemptionAmount";
+
+function santaCruzCityCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "AdjustedNetValue")) ?? 0;
+  const land = num(readAttr(attrs, "Land")) ?? 0;
+  const impr = num(readAttr(attrs, "Improvements")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupSantaCruzCityCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Santa Cruz CA Basemap Assessors Parcels (Land+Improvements+AdjustedNetValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SANTA_CRUZ_CITY_CA_PARCELS_URL,
+            `UPPER(Address) LIKE '${numStr}%${stem}%'`,
+            SANTA_CRUZ_CITY_CA_OUT_FIELDS,
+            santaCruzCityCaScore,
+          )
+        : null;
+    if (!attrs || santaCruzCityCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SANTA_CRUZ_CITY_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && santaCruzCityCaScore(pointAttrs) > 0) {
+        attrs = pointAttrs;
+      } else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Santa Cruz parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN") ?? readAttr(attrs, "ParcelNumber");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Improvements"));
+    const net = num(readAttr(attrs, "AdjustedNetValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const street = readAttr(attrs, "Address");
+    const city = readAttr(attrs, "SiteCity");
+    const zip = readAttr(attrs, "Zipcode");
+    const situs =
+      [
+        street != null ? String(street).trim() : "",
+        [city, zip]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "PrimaryOwner");
+    const yearBuilt = num(readAttr(attrs, "BldgYearBuilt"));
+    const sqft = num(readAttr(attrs, "BldgMainArea"));
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "UseCode");
+    const taxYear = num(readAttr(attrs, "TaxYear"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Cruz",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear,
+        history: [
+          {
+            year: taxYear,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Santa Cruz city assessed).`
+                : "Santa Cruz city AdjustedNetValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cityofsantacruz.com/",
+        imapLabel: parcelId
+          ? `Santa Cruz APN ${parcelId}`
+          : "City of Santa Cruz Assessor map",
+        method:
+          "Address then valued point on city Basemap/MapServer/9 — Land+Improvements+AdjustedNetValue (~26k). City extract only; county Assessor_Parcels remain value-less.",
+        disclaimer:
+          "Santa Cruz city Land/Improvements/AdjustedNetValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Santa Cruz parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -55874,6 +56395,19 @@ async function lookupParcelTaxAdapters(input: {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
 
+  // City of Santa Cruz before Monterey: 95060–95065 / city bbox sit on the 36.9x coast.
+  const santaCruzCityCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SANTA CRUZ") ||
+      /\b9506[0-5]\b/.test(addr) ||
+      (input.lng >= -122.09 &&
+        input.lng <= -121.96 &&
+        input.lat >= 36.93 &&
+        input.lat <= 37.03));
+  if (santaCruzCityCaHint) {
+    return lookupSantaCruzCityCa(input.lat, input.lng, input.address);
+  }
+
   const montereyCaHint =
     input.regionCode === "CA" &&
     (county.includes("MONTEREY") ||
@@ -56061,6 +56595,67 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.4));
   if (visaliaCaHint) {
     return lookupVisaliaCa(input.lat, input.lng, input.address);
+  }
+
+  // Tulare countywide after Visalia city extract; before Fresno bbox (Porterville/Tulare sit inside Fresno lat/lng).
+  const tulareCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("TULARE") ||
+      addr.includes("TULARE") ||
+      addr.includes("PORTERVILLE") ||
+      addr.includes("LINDSAY") ||
+      addr.includes("DINUBA") ||
+      addr.includes("EXETER") ||
+      addr.includes("FARMERSVILLE") ||
+      addr.includes("WOODLAKE") ||
+      addr.includes("SPRINGVILLE") ||
+      addr.includes("STRATHMORE") ||
+      /\b9321[89]\b/.test(addr) ||
+      /\b9322[13]\b/.test(addr) ||
+      /\b9323[5]\b/.test(addr) ||
+      /\b9324[47]\b/.test(addr) ||
+      /\b9325[6-8]\b/.test(addr) ||
+      /\b9326[15]\b/.test(addr) ||
+      /\b9327[0-9]\b/.test(addr) ||
+      /\b9328[6]\b/.test(addr) ||
+      /\b9329[0-2]\b/.test(addr) ||
+      (input.lng >= -119.4 &&
+        input.lng <= -118.3 &&
+        input.lat >= 35.75 &&
+        input.lat <= 36.55));
+  if (tulareCaHint) {
+    return lookupTulareCa(input.lat, input.lng, input.address);
+  }
+
+  // Merced before Fresno/Madera: Los Banos/Atwater/Merced city 936/953 belt.
+  const mercedCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MERCED") ||
+      addr.includes("MERCED") ||
+      addr.includes("ATWATER") ||
+      addr.includes("LOS BANOS") ||
+      addr.includes("LIVINGSTON") ||
+      addr.includes("GUSTINE") ||
+      addr.includes("DOS PALOS") ||
+      addr.includes("WINTON") ||
+      addr.includes("DELHI") ||
+      addr.includes("HILMAR") ||
+      /\b9530[1]\b/.test(addr) ||
+      /\b9531[25]\b/.test(addr) ||
+      /\b9532[24]\b/.test(addr) ||
+      /\b9533[34]\b/.test(addr) ||
+      /\b9534[01348]\b/.test(addr) ||
+      /\b9536[59]\b/.test(addr) ||
+      /\b9538[8]\b/.test(addr) ||
+      /\b9362[0]\b/.test(addr) ||
+      /\b9363[5]\b/.test(addr) ||
+      /\b9366[15]\b/.test(addr) ||
+      (input.lng >= -121.15 &&
+        input.lng <= -120.0 &&
+        input.lat >= 36.7 &&
+        input.lat <= 37.55));
+  if (mercedCaHint) {
+    return lookupMercedCa(input.lat, input.lng, input.address);
   }
 
   // Madera before Fresno bbox: Oakhurst/Chowchilla must not hit Fresno catch-all.

@@ -4399,3 +4399,28 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced asse
 ### Design note
 - PR #3 CI at `896c780` failed both Actions jobs on `SC Charleston: report fetch TimeoutError` after retry. Vercel stayed green.
 - Cap keeps the funnel moving without dropping the Charleston market.
+
+## 2026-12-13 — Merced sumTotal, Tulare countywide, Santa Cruz city assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMercedCa` Value_by_FeeParcel/96 sumTotal via county address FeeParcel join |
+| `src/lib/data/parcel-tax.ts` | `lookupTulareCa` Public_Parcels LAND_VAL+IMP_VAL + t07_Addresses APN join |
+| `src/lib/data/parcel-tax.ts` | `lookupSantaCruzCityCa` city Basemap/MapServer/9 Land+Improvements+AdjustedNetValue + PrimaryOwner |
+| `src/lib/data/parcel-tax.ts` | Routing: Santa Cruz city before Monterey; Tulare county after Visalia and before Fresno; Merced before Madera/Fresno |
+
+### Data-sourcing methods
+- **Merced:** prior Assessment_Parcels / FeeParcel valuation layers were APN-only. Alternate public AGOL `services6.arcgis.com/LYh3hRvKq5ASgAVM/.../Value_by_FeeParcel/FeatureServer/96` publishes `sumTotal`/`sumSecure`/`sumUnsecure` (~86k sumTotal>0). Address points `Addresses_for_Countywide_FeeParcel_Evaluation_Analysis/FeatureServer/1` join `add_number`+`lst_name` to FeeParcel and often already carry `sumTotal`. Point fallback on the value polygons.
+- **Tulare countywide:** `services2.arcgis.com/bYBANhmQGwSSLC0l/.../Public_Parcels/FeatureServer/0` LAND_VAL+IMP_VAL (~158k LAND_VAL>0). No situs on the parcel layer. `t07_Addresses` `o_Address` → `APN_Dash` digits → `APN_TXT`. Visalia city extract stays first for Visalia hints.
+- **Santa Cruz city:** county Assessor_Parcels still lack values. City `vwgisportal2.santacruzca.gov/.../Basemap/MapServer/9` Address + PrimaryOwner + AdjustedNetValue (~26k). City-scoped (95060–95065).
+- Gap hunt retry: Camden OneMap PARVAL still 0; Alleghany PARVAL still null; Knox KGIS still 401 and TN IMPACT COUNTY_ID=47 count 0; Sacramento AGOL Parcels still no assessed $; Ventura SDs/Parcels L_V/I_V still HTTP 500 on where/point; Humboldt county parcels still situs-only; San Mateo public FeatureServers still APN/situs (Geocortex lists LANDVALUE but native FS does not); Marin county BaseMap still owner/situs only.
+
+### Samples
+- Merced `678 W 18th St` → FeeParcel 031133018000 sumTotal 31719345.
+- Tulare `33312 Globe Dr` Springville → LAND 85198 + IMP 202255 = 287453.
+- Santa Cruz city `410 High St` → AdjustedNetValue 719602 / owner SCHNEIDER ERIC S/M.
+- Visalia `220 N Santa Fe St` still routes to the city extract.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt assessed $; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin county values not on BaseMap.
