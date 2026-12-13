@@ -5218,3 +5218,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline FCV; disclose LIMNET.
+
+## 2026-12-13 — Washoe County NV parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWashoeNv` TOTALAPR + TOTALASS + SALEPRICE; Reno/Sparks routing before Clark |
+
+### Data-sourcing methods
+- WashoeGIS/Parcels FeatureServer/0 — STREETNUM+STREET then envelope/point; TOTALAPR headline, TOTALASS, last sale date/price, owner. 
+- Smoke: 3950 Kings Row, Reno NV 89503 → PIN 001-030-01, TOTALAPR $239,435, TOTALASS $83,802, owner GARY J MEYER et al, sale $142,500 on 06/22/1998. Clark Las Vegas protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTALAPR; disclose 35% assessed TOTALASS.
