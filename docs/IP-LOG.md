@@ -5473,3 +5473,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Gwinnett TOTVAL1; disclose derived 40% assessed.
+
+## 2026-12-13 — Jefferson Parish LA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJeffersonLa` LANDMARKET + IMPROVEM_2 market and ASSESSED_V; Metairie/Kenner/Gretna routing before Orleans |
+
+### Data-sourcing methods
+- Jefferson Parish PAO_MAP_2025 FeatureServer/72 Parcel Ownership — ADDRESSNUM+ADDRESSSTR then envelope/point; market reconstructed as LANDMARKET + IMPROVEM_2 (LA 10% assessment), ASSESSED_V assessed, owner, legal, book/page.
+- Smoke: 46 Gretna Blvd, Gretna LA 70053 → PARCELNUMB 10 0000333, market $115,000, ASSESSED_V $11,500, owner LE BLANC,PEGGY L. Orleans Perdido and East Baton Rouge protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Jefferson market; disclose ASSESSED_V.
