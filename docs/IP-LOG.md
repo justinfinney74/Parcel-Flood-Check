@@ -3629,3 +3629,16 @@ No formula change.
 - Flagler PA FeatureServer stores `situs_street=MOODY BLVD` and `situs_street_prefx=E`; `1769 E Moody Blvd, Bunnell` is the county commission parcel, not `1769 N CENTRAL AVE` in Flagler Beach.
 - DeSoto Health/12 publishes `201 OAK ST W` for the searched `201 E Oak`; same-direction ranking prefers Oak St E neighbors when the east-side house is unpublished.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — House-only situs and condo-unit tie break
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | House-only FDOR hits no longer short-circuit on JV order; spatial swap keeps the higher-JV civic parcel (Mayo courthouse). Equal house deltas prefer a situs without a trailing unit (`1100 SHORELINE DR` over `1100 SHORELINE DR 109`). FL_Parcels envelope stems use `fdorStreetStem` |
+
+### Data-sourcing methods
+- Santa Rosa Health/56 publishes both `1100 SHORELINE DR` and unit rows; unpublished `1070 Shoreline` now lands on the building situs.
+- Lafayette Health/32 has two house-only `120` county parcels; higher JV keeps the 1.00-acre courthouse record.
+- Taylor Health/61 Steinhatchee geocode misses the `1209` polygons, so the countywide house-only match remains the public fallback.
+- Public GIS only; no MLS.

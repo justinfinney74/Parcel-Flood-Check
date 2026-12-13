@@ -12343,14 +12343,7 @@ async function queryFlParcelsEnvelope(input: {
   if (county) clauses.push(`CountyName='${county}'`);
   const stemVariants = parts
     ? fdorStreetStemVariants(
-        (
-          parts.name
-            .split(/\s+/)
-            .filter(Boolean)
-            .find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ??
-          parts.name.split(/\s+/)[0] ??
-          parts.name
-        ).replace(/'/g, "''"),
+        fdorStreetStem(parts.name).replace(/'/g, "''"),
       )
     : [null];
   for (const stem of stemVariants) {
@@ -12697,13 +12690,20 @@ function fdorHouseDelta(attrs: Record<string, unknown>, house: string): number {
   return Math.abs(Number(m[1]) - Number(house));
 }
 
+function fdorUnitTail(phy: string): boolean {
+  return /\s\d+[A-Z]?$/.test(phy.trim()) && !/^\d+$/.test(phy.trim());
+}
+
 function fdorBetterSitus(
-  next: { score: number; delta: number },
-  best: { score: number; delta: number } | null,
+  next: { score: number; delta: number; unit?: boolean },
+  best: { score: number; delta: number; unit?: boolean } | null,
 ): boolean {
   if (!best) return true;
   if (next.score < best.score) return true;
-  return next.score === best.score && next.delta < best.delta;
+  if (next.score !== best.score) return false;
+  if (next.delta < best.delta) return true;
+  if (next.delta !== best.delta) return false;
+  return Boolean(best.unit) && !next.unit;
 }
 
 function fdorStreetHints(name: string): {
@@ -12779,6 +12779,9 @@ function fdorSitusScore(
   if (housePrefix && stemHit && dirHit && cityOk) return 2;
   if (housePrefix && stemHit && dirHit) return 3;
   if (houseOnly && cityOk) return 4;
+  // Rural extracts that publish only a house number: keep the geocode-neighborhood
+  // house when the countywide `PHY_ADDR1='1209'` hit is a different parcel.
+  if (/^\d+$/.test(phy) && cityOk) return 10;
   // Same-street neighbor beats a house-number hit on a different street
   // (1290 South Blvd vs 1290 Hampshire Blvd).
   if (stemHit && dirHit && suffixHit && cityOk) return 5;
@@ -12837,7 +12840,7 @@ async function queryFdorCadastralByAddress(
       ];
     }),
   ];
-  let best: { attrs: Record<string, unknown>; score: number; delta: number } | null = null;
+  let best: { attrs: Record<string, unknown>; score: number; delta: number; unit?: boolean } | null = null;
   for (const where of queries) {
     const url = new URL(queryUrl);
     url.searchParams.set("where", where);
@@ -12870,12 +12873,13 @@ async function queryFdorCadastralByAddress(
           zip,
         );
         const delta = fdorHouseDelta(feat.attributes, parts.num);
-        if (fdorBetterSitus({ score, delta }, best)) {
-          best = { attrs: feat.attributes, score, delta };
+        const unit = fdorUnitTail(String(readAttr(feat.attributes, "PHY_ADDR1") ?? ""));
+        if (fdorBetterSitus({ score, delta, unit }, best)) {
+          best = { attrs: feat.attributes, score, delta, unit };
         }
       }
       if (best && best.score <= 2) return best.attrs;
-      if (best && best.score <= 5 && best.delta === 0) return best.attrs;
+      // House-only extracts (`PHY_ADDR1='1209'`) must not short-circuit on JV order.
     } catch {
       continue;
     }
@@ -12895,7 +12899,7 @@ async function queryFdorEnvelopeBestSitus(
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
   const zip = fdorZipFromAddress(address);
-  let best: { attrs: Record<string, unknown>; score: number; delta: number } | null = null;
+  let best: { attrs: Record<string, unknown>; score: number; delta: number; unit?: boolean } | null = null;
   for (const pad of [0.0005, 0.001, 0.002]) {
     const url = new URL(queryUrl);
     url.searchParams.set(
@@ -12930,17 +12934,17 @@ async function queryFdorEnvelopeBestSitus(
           zip,
         );
         const houseDelta = fdorHouseDelta(feat.attributes, parts.num);
-        if (fdorBetterSitus({ score, delta: houseDelta }, best)) {
-          best = { attrs: feat.attributes, score, delta: houseDelta };
+        const unit = fdorUnitTail(String(readAttr(feat.attributes, "PHY_ADDR1") ?? ""));
+        if (fdorBetterSitus({ score, delta: houseDelta, unit }, best)) {
+          best = { attrs: feat.attributes, score, delta: houseDelta, unit };
         }
       }
       if (best && best.score <= 3) return best.attrs;
-      if (best && best.score <= 5 && best.delta === 0) return best.attrs;
     } catch {
       continue;
     }
   }
-  return best && best.score < 40 ? best.attrs : null;
+  return best && best.score <= 10 ? best.attrs : null;
 }
 
 async function lookupFdorCadastralCounty(input: {
@@ -13011,6 +13015,10 @@ async function lookupFdorCadastralCounty(input: {
       : (await byAddress()) || (await bySpatial());
     const parts = parseStreetParts(input.address);
     const house = parts?.num ?? null;
+    const houseOnlySitus = (a: Record<string, unknown> | null) => {
+      const phy = String(readAttr(a ?? {}, "PHY_ADDR1") ?? "").trim();
+      return Boolean(house && phy === house);
+    };
     const situsHouse = (a: Record<string, unknown> | null) => {
       const phy = String(readAttr(a ?? {}, "PHY_ADDR1") ?? "").trim();
       const m = phy.match(/^(\d+)\b/);
@@ -13044,6 +13052,20 @@ async function lookupFdorCadastralCounty(input: {
         fdorHouseDelta(ranked, parts.num) < fdorHouseDelta(current, parts.num)
       );
     };
+    if (houseOnlySitus(attrs)) {
+      const spatial = await bySpatial();
+      const currentJv = num(readAttr(attrs ?? {}, "JV")) ?? 0;
+      const spatialJv = num(readAttr(spatial ?? {}, "JV")) ?? 0;
+      // Keep the higher-JV house-only civic parcel when the geocode lands on a
+      // smaller same-number neighbor (Mayo 120 courthouse vs 0.75-acre county lot).
+      if (
+        spatial &&
+        situsHouse(spatial) === house &&
+        spatialJv >= currentJv
+      ) {
+        attrs = spatial;
+      }
+    }
     if (weakHit(attrs)) {
       const ranked =
         (await byAddress()) ||
