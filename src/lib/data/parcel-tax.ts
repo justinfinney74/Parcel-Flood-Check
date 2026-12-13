@@ -48888,6 +48888,164 @@ async function lookupKentMi(
   }
 }
 
+/** Pima County AZ regional parcels — FCV + LIMNET. */
+const PIMA_AZ_PARCELS_URL =
+  "https://gisdata.pima.gov/arcgis1/rest/services/GISOpenData/LandRecords/MapServer/12/query";
+const PIMA_AZ_OUT_FIELDS =
+  "PARCEL,ADDRESS_OL,MAIL1,MAIL2,FCV,LIMNET,TAXYR,PARCEL_USE,LEGAL1,GISACRES";
+
+async function queryPimaAzByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!street || street.length < 5) return null;
+  const safe = street.replace(/'/g, "''");
+  const url = new URL(PIMA_AZ_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `FCV>0 AND UPPER(ADDRESS_OL) LIKE '${safe}%'`,
+  );
+  url.searchParams.set("outFields", PIMA_AZ_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPimaAz(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Pima County AZ Parcels Regional (FCV + LIMNET)";
+  try {
+    const attrs =
+      (await queryPimaAzByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PIMA_AZ_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PIMA_AZ_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(PIMA_AZ_PARCELS_URL, lat, lng));
+    const fcv = attrs ? num(readAttr(attrs, "FCV")) : null;
+    if (!attrs || fcv == null || fcv <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pima County AZ parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCEL");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS_OL");
+    const marketUsd = Math.round(fcv);
+    const limited = num(readAttr(attrs, "LIMNET"));
+    const assessedUsd =
+      limited != null && limited > 0 ? Math.round(limited) : marketUsd;
+    const owner1 = readAttr(attrs, "MAIL1");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? String(owner1).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TAXYR"));
+    const acres = num(readAttr(attrs, "GISACRES"));
+    const use = readAttr(attrs, "PARCEL_USE");
+    const legal = readAttr(attrs, "LEGAL1");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "pima-az-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Pima County MAIL1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Pima",
+        regionCode: "AZ",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? `${String(site).replace(/\s+/g, " ").trim()}, AZ` : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Pima FCV (full cash value) headline; LIMNET is limited/taxable value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? `Use ${String(use).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.asr.pima.gov/",
+        imapLabel: idStr ? `Pima County parcel ${idStr}` : "Pima County Assessor",
+        method:
+          "ADDRESS_OL then envelope/point on Pima LandRecords MapServer/12 (FCV + LIMNET).",
+        disclaimer:
+          "Pima County FCV/LIMNET are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Pima County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Pima County AZ parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63897,6 +64055,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 36.3));
   if (nashvilleHint) {
     return lookupNashvilleDavidson(input.lat, input.lng, input.address);
+  }
+
+  // Pima (Tucson) before Maricopa.
+  const pimaAzHint =
+    input.regionCode === "AZ" &&
+    (county.includes("PIMA") ||
+      addr.includes("TUCSON") ||
+      addr.includes("ORO VALLEY") ||
+      addr.includes("MARANA") ||
+      addr.includes("SAHUARITA") ||
+      /\b857[0-9]{2}\b/.test(addr) ||
+      /\b856[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -111.5 &&
+        input.lng <= -110.4 &&
+        input.lat >= 31.7 &&
+        input.lat <= 32.55 &&
+        !county.includes("MARICOPA") &&
+        !addr.includes("PHOENIX")));
+  if (pimaAzHint) {
+    return lookupPimaAz(input.lat, input.lng, input.address);
   }
 
   const maricopaHint =
