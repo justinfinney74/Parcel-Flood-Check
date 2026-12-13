@@ -59883,6 +59883,170 @@ async function queryProvidenceRiByAddress(
   return ranked[0]?.r ?? null;
 }
 
+/** Foster RI — public CAMA view PRC_TTL_ASSESS + owner/sale. */
+const FOSTER_RI_PARCELS_URL =
+  "https://services3.arcgis.com/8RrO0ekquQVFmkUS/arcgis/rest/services/CAMA_2025_w_9_16_2025_data_view_layer/FeatureServer/11/query";
+const FOSTER_RI_OUT_FIELDS =
+  "parcel_id,REM_PRCL_LOCN_NUM_CHAR,REM_PRCL_LOCN_STREET,REM_PRCL_LOCN_CITY,REM_PRCL_LOCN_ZIP,OWN_NAME1,PRC_TTL_ASSESS,PRC_TTL_ASSESS_LND,PRC_TTL_ASSESS_BLDG,SLH_PRICE,SLH_RECORD_DATE,VNS_AYB,PRC_LIVING_GBA,LND_USE_DESC,PRC_TTL_LND_AREA_ACRES";
+
+function fosterRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "PRC_TTL_ASSESS")) ?? 0;
+}
+
+function fosterRiDate(raw: unknown): string | null {
+  const serial = num(raw);
+  if (serial == null || serial < 20000) return null;
+  const ms = Date.UTC(1899, 11, 30) + serial * 86_400_000;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function fosterRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "REM_PRCL_LOCN_NUM_CHAR") ?? "").trim();
+  const street = String(readAttr(attrs, "REM_PRCL_LOCN_STREET") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr && !situsNum.startsWith(`${numStr} `)) return false;
+  if (stem && !street.includes(stem.toUpperCase())) return false;
+  return true;
+}
+
+async function lookupFosterRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Foster RI CAMA 2025 (PRC_TTL_ASSESS + owner/sale)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            FOSTER_RI_PARCELS_URL,
+            `REM_PRCL_LOCN_NUM_CHAR='${numStr}' AND UPPER(REM_PRCL_LOCN_STREET) LIKE '%${stem}%'`,
+            FOSTER_RI_OUT_FIELDS,
+            fosterRiScore,
+          )
+        : null;
+    if (attrs && !fosterRiMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        FOSTER_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || fosterRiMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Foster RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "parcel_id");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "PRC_TTL_ASSESS"));
+    const land = num(readAttr(attrs, "PRC_TTL_ASSESS_LND"));
+    const bldg = num(readAttr(attrs, "PRC_TTL_ASSESS_BLDG"));
+    const situs =
+      [
+        [
+          readAttr(attrs, "REM_PRCL_LOCN_NUM_CHAR"),
+          readAttr(attrs, "REM_PRCL_LOCN_STREET"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        readAttr(attrs, "REM_PRCL_LOCN_CITY"),
+        readAttr(attrs, "REM_PRCL_LOCN_ZIP"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWN_NAME1");
+    const salePrice = num(readAttr(attrs, "SLH_PRICE"));
+    const yearBuilt = num(readAttr(attrs, "VNS_AYB"));
+    const sqft = num(readAttr(attrs, "PRC_LIVING_GBA"));
+    const acres = num(readAttr(attrs, "PRC_TTL_LND_AREA_ACRES"));
+    const landUseRaw = readAttr(attrs, "LND_USE_DESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Providence",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2025,
+        history: [
+          {
+            year: 2025,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Foster RI assessed).`
+                : "Foster RI PRC_TTL_ASSESS — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: fosterRiDate(readAttr(attrs, "SLH_RECORD_DATE")),
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fosterri.gov/",
+        imapLabel: parcelId ? `Foster RI parcel ${parcelId}` : "Foster RI assessor",
+        method:
+          "Exact REM_PRCL_LOCN_NUM_CHAR plus street stem, then point fallback only if situs matches. PRC_TTL_ASSESS + OWN_NAME1. SLH_PRICE and Excel-serial SLH_RECORD_DATE when present. PRC_TTL_ASSESS>0 2,312 of 2,375.",
+        disclaimer:
+          "Foster RI assessed values are public CAMA amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Foster RI parcel request failed",
+    };
+  }
+}
+
 async function lookupProvidenceRi(
   lat: number,
   lng: number,
@@ -62816,6 +62980,19 @@ async function lookupParcelTaxAdapters(input: {
     // Kent is the live DE flagship; other DE counties fall through to Kent spatial only when hinted,
     // else still attempt Kent address match for Dover-area samples.
     return lookupKentDe(input.lat, input.lng, input.address);
+  }
+
+  // Foster RI before the Providence catch-all. This CAMA extract is Foster, Rhode Island.
+  const fosterRiHint =
+    input.regionCode === "RI" &&
+    (addr.includes("FOSTER") ||
+      /\b02825\b/.test(addr) ||
+      (input.lng >= -71.80 &&
+        input.lng <= -71.66 &&
+        input.lat >= 41.72 &&
+        input.lat <= 41.86));
+  if (fosterRiHint) {
+    return lookupFosterRi(input.lat, input.lng, input.address);
   }
 
   const providenceRiHint =

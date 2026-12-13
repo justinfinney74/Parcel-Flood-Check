@@ -4827,3 +4827,24 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Foster RI still falls through the Providence RI catch-all; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Foster RI CAMA assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFosterRi` public CAMA_2025 view PRC_TTL_ASSESS+OWN_NAME1+SLH_PRICE |
+| `src/lib/data/parcel-tax.ts` | Foster RI routing before the Providence RI catch-all |
+
+### Data-sourcing methods
+- Public AGOL `CAMA_2025_w_9_16_2025_data_view_layer/FeatureServer/11` publishes PRC_TTL_ASSESS, land/building assessed amounts, OWN_NAME1, situs number/street/city/zip, SLH_PRICE, SLH_RECORD_DATE, VNS_AYB, and living area. Count 2,375. PRC_TTL_ASSESS>0: 2,312. Sampled city values are FOSTER, zip 02825. This is Foster, Rhode Island, not Foster City, California.
+- Address query requires exact house number and street stem. Point fallback is kept only when situs still matches. SLH_RECORD_DATE is an Excel serial date.
+- Routing uses Foster, zip 02825, or the Foster bbox. Providence `1 Kennedy Plaza` still returns the Providence roll.
+
+### Samples
+- `189 Hartford Pike, Foster, RI 02825` → parcel 17/0085-B / assessed 585300 / owner JOHN PAUL PROPERTIES, LLC / sale 470000 on 2019-04-01.
+- `67 Gene Allen Rd, Foster, RI 02825` → parcel 18/0023 / assessed 709900.
+- Providence `1 Kennedy Plaza` still returns assessed 2013700.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
