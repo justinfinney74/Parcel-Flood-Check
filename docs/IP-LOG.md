@@ -4252,3 +4252,25 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave32: Dallas·Jackson·Mills·Muscatine·Cerro Gordo IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Five more Iowa county wrappers on the shared helper; Dallas before Polk; Jackson IA only on `regionCode === "IA"`; Muscatine house-number + street split. |
+
+### Data-sourcing methods
+- **Dallas IA** `Public/Parcels` FeatureServer/0 — FullSitus LIKE → FullTotalValue + OwnerName. Routed before the Polk fallback so Waukee/Adel/Perry stay off Des Moines.
+- **Jackson IA** AGO parcels/0 — location LIKE → value_ + DEEDHOLD.
+- **Mills IA** AGO parcels/0 — Location LIKE → Value_ + DeedHold.
+- **Muscatine IA** MAGIC Countywide_ParcelLayers/44 — HOUSENUM + ADDRESS → NetValue + DEEDHLDR + SLSAMT.
+- **Cerro Gordo IA** Tax_Parcels_Feature_Service/0 — Tyler_FullSitus LIKE → Tyler_AssessedTotalValue + Tyler_OwnerName.
+- Address matches prefer the requested city and street direction so Jackson `128 N MAIN` Maquoketa beats `128 E MAIN` Springbrook.
+- Smokes: Adel 5th → $84.4k; Waukee 6th → $319.5k; Maquoketa Main → $174k; Malvern Main → $88.5k; Muscatine Wellington → $96.5k; Mason City Federal → $110.7k. Des Moines stayed on Polk; Cedar Rapids stayed on Linn.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

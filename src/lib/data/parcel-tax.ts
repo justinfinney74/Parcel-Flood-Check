@@ -42334,6 +42334,8 @@ type IaCountyParcelConfig = {
   imapUrl: string;
   outFields: string;
   addressField: string;
+  /** When the layer stores house number separately from the street name. */
+  houseNumberField?: string;
   idField: string;
   ownerFields: string[];
   legalField?: string;
@@ -42426,10 +42428,10 @@ async function queryIaCountyByAddress(
   const stem = (tokens[0] || "").replace(/'/g, "''");
   if (!stem || stem.length < 2) return null;
   const url = new URL(cfg.url);
-  url.searchParams.set(
-    "where",
-    `UPPER(${cfg.addressField}) LIKE '${parts.num} %${stem}%'`,
-  );
+  const where = cfg.houseNumberField
+    ? `UPPER(${cfg.houseNumberField}) LIKE '%${parts.num}%' AND UPPER(${cfg.addressField}) LIKE '%${stem}%'`
+    : `UPPER(${cfg.addressField}) LIKE '${parts.num} %${stem}%'`;
+  url.searchParams.set("where", where);
   url.searchParams.set("outFields", cfg.outFields);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -42447,24 +42449,54 @@ async function queryIaCountyByAddress(
     if (json.error) return null;
     const feats = json.features ?? [];
     const tokenMatch = (attrs: Record<string, unknown>) => {
-      const site = String(readAttr(attrs, cfg.addressField) ?? "")
+      const street = String(readAttr(attrs, cfg.addressField) ?? "")
         .toUpperCase()
         .replace(/[^A-Z0-9]+/g, " ")
         .trim();
+      const house = cfg.houseNumberField
+        ? String(readAttr(attrs, cfg.houseNumberField) ?? "")
+            .toUpperCase()
+            .replace(/[^A-Z0-9]+/g, " ")
+            .trim()
+        : "";
+      const site = house ? `${house} ${street}`.trim() : street;
       if (!site.startsWith(`${parts.num} `) && site !== parts.num) return false;
       const tokens = site.split(" ").filter(Boolean);
       // Whole-token stem so 6TH does not match 26TH.
       return tokens.includes(stem);
     };
-    const valued = feats.filter((f) => {
-      const v = iaParcelValues(f.attributes, cfg);
-      return (
-        tokenMatch(f.attributes) &&
-        (v.assessedUsd != null || v.marketUsd != null)
-      );
-    });
+    const cityHint = address
+      .split(",")
+      .slice(1)
+      .join(" ")
+      .toUpperCase();
+    const dirHint = (parts.name.match(/\b(N|S|E|W|NE|NW|SE|SW)\b/) || [])[0];
+    const score = (attrs: Record<string, unknown>) => {
+      const street = String(readAttr(attrs, cfg.addressField) ?? "").toUpperCase();
+      const house = cfg.houseNumberField
+        ? String(readAttr(attrs, cfg.houseNumberField) ?? "").toUpperCase()
+        : "";
+      const site = `${house} ${street}`.toUpperCase();
+      const { city } = iaCityZipParts(attrs, cfg);
+      let n = 0;
+      if (city && cityHint.includes(city.toUpperCase())) n += 4;
+      if (dirHint && new RegExp(`\\b${dirHint}\\b`).test(site)) n += 2;
+      if (site.includes(stem)) n += 1;
+      return n;
+    };
+    const valued = feats
+      .filter((f) => {
+        const v = iaParcelValues(f.attributes, cfg);
+        return (
+          tokenMatch(f.attributes) &&
+          (v.assessedUsd != null || v.marketUsd != null)
+        );
+      })
+      .sort((a, b) => score(b.attributes) - score(a.attributes));
     if (valued[0]) return valued[0].attributes;
-    const numbered = feats.filter((f) => tokenMatch(f.attributes));
+    const numbered = feats
+      .filter((f) => tokenMatch(f.attributes))
+      .sort((a, b) => score(b.attributes) - score(a.attributes));
     return numbered[0]?.attributes ?? null;
   } catch {
     return null;
@@ -42516,7 +42548,14 @@ async function lookupIaCountyParcels(
     const pid = readAttr(attrs, cfg.idField);
     const idStr =
       pid != null && String(pid).trim() ? String(pid).trim() : null;
-    const site = readAttr(attrs, cfg.addressField);
+    const street = readAttr(attrs, cfg.addressField);
+    const house = cfg.houseNumberField
+      ? readAttr(attrs, cfg.houseNumberField)
+      : null;
+    const site =
+      house != null && String(house).trim() && street != null
+        ? `${String(house).trim()} ${String(street).trim()}`
+        : street;
     const { city, zip } = iaCityZipParts(attrs, cfg);
     const yearRaw = cfg.yearField ? readAttr(attrs, cfg.yearField) : null;
     const yearNum = num(yearRaw);
@@ -42753,6 +42792,123 @@ async function lookupMarshallIa(
     assessedField: "assessed_value",
     marketField: "asr_assessed_value",
     taxableField: "taxable_value",
+  });
+}
+
+/** ---- Wave32: Dallas·Jackson·Mills·Muscatine·Cerro Gordo IA ---- */
+
+async function lookupDallasIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Dallas",
+    url: "https://gis.dallascountyiowa.gov/arcgis/rest/services/Public/Parcels/FeatureServer/0/query",
+    source: "Dallas County IA Public parcels (FullTotalValue)",
+    imapUrl: "https://www.dallascountyiowa.gov/",
+    outFields:
+      "PARCELID,FullSitus,SitusCityName,SitusPostalCode,Legal,OwnerName,FullTotalValue,FullLandValue,FullBuildingValue,FullDwellingValue,TaxYear",
+    addressField: "FullSitus",
+    idField: "PARCELID",
+    ownerFields: ["OwnerName"],
+    legalField: "Legal",
+    cityField: "SitusCityName",
+    zipField: "SitusPostalCode",
+    assessedField: "FullTotalValue",
+    marketField: "FullTotalValue",
+    yearField: "TaxYear",
+  });
+}
+
+async function lookupJacksonIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Jackson",
+    url: "https://services9.arcgis.com/MwhmgVod3RReV4Us/arcgis/rest/services/Parcels/FeatureServer/0/query",
+    source: "Jackson County IA parcels (value_)",
+    imapUrl: "https://www.jacksoncounty.iowa.gov/",
+    outFields:
+      "PIN,location,streetnum,streetname,city,value_,DEEDHOLD,legaldesc",
+    addressField: "location",
+    idField: "PIN",
+    ownerFields: ["DEEDHOLD"],
+    legalField: "legaldesc",
+    cityField: "city",
+    assessedField: "value_",
+    marketField: "value_",
+  });
+}
+
+async function lookupMillsIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Mills",
+    url: "https://services1.arcgis.com/20XE3PmEegLQbaze/ArcGIS/rest/services/Parcels/FeatureServer/0/query",
+    source: "Mills County IA parcels (Value_)",
+    imapUrl: "https://www.millscoia.us/",
+    outFields: "PIN,Location,Streetnum,Streetname,City,Value_,DeedHold,LegalDesc",
+    addressField: "Location",
+    idField: "PIN",
+    ownerFields: ["DeedHold"],
+    legalField: "LegalDesc",
+    cityField: "City",
+    assessedField: "Value_",
+    marketField: "Value_",
+  });
+}
+
+async function lookupMuscatineIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Muscatine",
+    url: "https://magic-gis.com/arcgis/rest/services/MAGIC_Landbase/Countywide_ParcelLayers/FeatureServer/44/query",
+    source: "Muscatine County IA MAGIC parcels (NetValue)",
+    imapUrl: "https://www.muscatineiowa.gov/",
+    outFields:
+      "PIN,HOUSENUM,ADDRESS,NetValue,DEEDHLDR,LEGAL,SLSAMT,SLSDATE,MailCity",
+    addressField: "ADDRESS",
+    houseNumberField: "HOUSENUM",
+    idField: "PIN",
+    ownerFields: ["DEEDHLDR"],
+    legalField: "LEGAL",
+    cityField: "MailCity",
+    assessedField: "NetValue",
+    marketField: "NetValue",
+    salePriceField: "SLSAMT",
+    saleDateField: "SLSDATE",
+  });
+}
+
+async function lookupCerroGordoIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Cerro Gordo",
+    url: "https://services7.arcgis.com/qyyoWTywHfayX67L/arcgis/rest/services/Tax_Parcels_Feature_Service/FeatureServer/0/query",
+    source: "Cerro Gordo County IA tax parcels (Tyler_AssessedTotalValue)",
+    imapUrl: "https://www.cgcounty.org/",
+    outFields:
+      "PARCELID,Tyler_FullSitus,Tyler_SitusCityName,Tyler_SitusPostalCode,Tyler_Legal,Tyler_OwnerName,Tyler_AssessedTotalValue,Tyler_AssessedLandValue,Tyler_AssessedDwellingValue,Tyler_AssessedBuildingValue",
+    addressField: "Tyler_FullSitus",
+    idField: "PARCELID",
+    ownerFields: ["Tyler_OwnerName"],
+    legalField: "Tyler_Legal",
+    cityField: "Tyler_SitusCityName",
+    zipField: "Tyler_SitusPostalCode",
+    assessedField: "Tyler_AssessedTotalValue",
+    marketField: "Tyler_AssessedTotalValue",
   });
 }
 
@@ -53439,6 +53595,82 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.12);
     if (marshallIaHint) {
       return lookupMarshallIa(input.lat, input.lng, input.address);
+    }
+
+    // Dallas (Waukee / Adel / Perry) before Polk — west Des Moines metro.
+    const dallasIaHint =
+      county.includes("DALLAS") ||
+      addr.includes("WAUKEE") ||
+      addr.includes("ADEL") ||
+      addr.includes("PERRY") ||
+      addr.includes("DALLAS CENTER") ||
+      /\b50263\b/.test(addr) ||
+      /\b50003\b/.test(addr) ||
+      /\b50220\b/.test(addr) ||
+      (input.lng >= -94.15 &&
+        input.lng <= -93.78 &&
+        input.lat >= 41.5 &&
+        input.lat <= 41.85 &&
+        !addr.includes("DES MOINES") &&
+        !county.includes("POLK"));
+    if (dallasIaHint) {
+      return lookupDallasIa(input.lat, input.lng, input.address);
+    }
+
+    // Jackson IA (Maquoketa) — regionCode IA so Jackson WI stays on V1200.
+    const jacksonIaHint =
+      (county.includes("JACKSON") && input.regionCode === "IA") ||
+      addr.includes("MAQUOKETA") ||
+      /\b52060\b/.test(addr) ||
+      (input.lng >= -90.85 &&
+        input.lng <= -90.5 &&
+        input.lat >= 42.02 &&
+        input.lat <= 42.15);
+    if (jacksonIaHint) {
+      return lookupJacksonIa(input.lat, input.lng, input.address);
+    }
+
+    // Mills (Glenwood / Malvern) — southwest IA.
+    const millsIaHint =
+      county.includes("MILLS") ||
+      addr.includes("GLENWOOD") ||
+      addr.includes("MALVERN") ||
+      /\b51534\b/.test(addr) ||
+      /\b51551\b/.test(addr) ||
+      (input.lng >= -95.9 &&
+        input.lng <= -95.55 &&
+        input.lat >= 40.95 &&
+        input.lat <= 41.15);
+    if (millsIaHint) {
+      return lookupMillsIa(input.lat, input.lng, input.address);
+    }
+
+    // Muscatine — southeast IA Mississippi.
+    const muscatineIaHint =
+      county.includes("MUSCATINE") ||
+      addr.includes("MUSCATINE") ||
+      /\b52761\b/.test(addr) ||
+      (input.lng >= -91.15 &&
+        input.lng <= -90.9 &&
+        input.lat >= 41.38 &&
+        input.lat <= 41.48);
+    if (muscatineIaHint) {
+      return lookupMuscatineIa(input.lat, input.lng, input.address);
+    }
+
+    // Cerro Gordo (Mason City / Clear Lake) — north-central IA.
+    const cerroGordoIaHint =
+      county.includes("CERRO GORDO") ||
+      addr.includes("MASON CITY") ||
+      addr.includes("CLEAR LAKE") ||
+      /\b50401\b/.test(addr) ||
+      /\b50428\b/.test(addr) ||
+      (input.lng >= -93.35 &&
+        input.lng <= -93.1 &&
+        input.lat >= 43.1 &&
+        input.lat <= 43.2);
+    if (cerroGordoIaHint) {
+      return lookupCerroGordoIa(input.lat, input.lng, input.address);
     }
 
     // Johnson (Iowa City / Coralville / North Liberty) before Polk — eastern corridor.
