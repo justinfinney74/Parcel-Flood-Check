@@ -3391,3 +3391,20 @@ No formula change.
 - Mount Dora now Lake: `1487 East First Ave` legal MOUNT DORA LAKE FRANKLIN PARK; `1515 Summit Ave` **$205k**.
 - Winter Park `1371 Lyndale Blvd` Orange **$1.3M**; Palmetto `2705 E 6th Ave` **$95k**; Dunedin `1462 Fairway Dr` **$175k**.
 - `npm run build` green.
+
+## 2026-12-13 — Remaining FL county situs ranking
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Street-stem ranking that skips leading direction tokens; Pinellas/Orange/Charlotte hit ranking; reject mismatched county/Health situs so a neighbor parcel is not shown as the searched address |
+
+### Data-sourcing methods
+- Same remaining-county GIS + Health EHWATER extracts. Pinellas/Charlotte/Orange first-token stems (`W`, `S`) previously matched unrelated high-value parcels. Health envelope fallbacks no longer fill a different house/street/city.
+- Unpublished civic samples now disclose a miss instead of a neighbor owner. County coverage still uses exact residential samples.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- Exact remaining samples still green: Dunedin Fairway **$175k**; Indian Rocks `528 20th Ave` **$900k**; Port Charlotte Tamiami **$750k**; Winter Park Lyndale **$1.3M**; Palmetto E 6th **$95k**; North Port Justica **$248k**; Mount Dora Summit **$205k**.
+- Mismatched civic hits now unavailable: Dunedin `401 Main`, Punta Gorda `326 W Marion`, Winter Park `101 S Park`, Palmetto `401 8th Ave W`.
+- `npm run build` green.

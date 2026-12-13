@@ -619,6 +619,74 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   return { num: m[1], name };
 }
 
+function remainingFlStreetStem(name: string): string {
+  const tokens = name.split(/\s+/).filter(Boolean);
+  return (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? name
+  );
+}
+
+function remainingFlCityFromAddress(address: string): string | null {
+  const city = (address.split(",")[1] || "")
+    .toUpperCase()
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return city || null;
+}
+
+function scoreRemainingFlCountySitus(
+  situs: string,
+  address: string,
+): number {
+  const parts = parseStreetParts(address);
+  const text = situs.toUpperCase().replace(/\s+/g, " ").trim();
+  if (!parts || !text) return 0;
+  let score = 0;
+  const tokens = text.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (tokens[0] === parts.num || tokens[0] === parts.num.padStart(5, "0")) {
+    score += 8;
+  }
+  const stem = remainingFlStreetStem(parts.name);
+  if (stem && tokens.includes(stem)) score += 6;
+  for (const t of parts.name.split(/\s+/).filter(Boolean)) {
+    if (t.length > 1 && tokens.includes(t)) score += 2;
+  }
+  const city = remainingFlCityFromAddress(address);
+  if (city && text.includes(city)) score += 8;
+  return score;
+}
+
+function pickBestRemainingFlCountyHit(
+  rows: Array<Record<string, unknown>>,
+  address: string,
+  situsOf: (row: Record<string, unknown>) => string,
+): Record<string, unknown> | null {
+  if (!rows.length) return null;
+  const ranked = [...rows].sort(
+    (a, b) =>
+      scoreRemainingFlCountySitus(situsOf(b), address) -
+      scoreRemainingFlCountySitus(situsOf(a), address),
+  );
+  const best = ranked[0];
+  if (!best) return null;
+  if (scoreRemainingFlCountySitus(situsOf(best), address) < 14) return null;
+  return best;
+}
+
+function remainingFlCountyHitLooksOff(
+  situs: string | null | undefined,
+  address: string,
+): boolean {
+  if (!situs) return true;
+  return remainingFlSitusLooksOff(
+    { situsAddress: situs } as ParcelTaxRecord,
+    address,
+    remainingFlCityFromAddress(address),
+  );
+}
+
 async function queryHcadByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
@@ -12049,13 +12117,17 @@ async function queryPinellasByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'`;
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
+  const city = remainingFlCityFromAddress(address);
+  const cityClause = city
+    ? ` AND UPPER(FULLADDRESS) LIKE '%${city.replace(/'/g, "''")}%'`
+    : "";
+  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '% ${stem}%'${cityClause}`;
   const url = new URL(PINELLAS_PARCEL_JOIN_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", PINELLAS_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("orderByFields", "JUST_MARKET_VALUE DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -12063,7 +12135,25 @@ async function queryPinellasByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  const rows = (json.features ?? []).map((f) => f.attributes);
+  const best = pickBestRemainingFlCountyHit(rows, address, (row) =>
+    String(readAttr(row, "FULLADDRESS") ?? ""),
+  );
+  if (best || !city) return best;
+  url.searchParams.set(
+    "where",
+    `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '% ${stem}%'`,
+  );
+  const retry = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!retry.ok) return null;
+  const retryJson = (await retry.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return pickBestRemainingFlCountyHit(
+    (retryJson.features ?? []).map((f) => f.attributes),
+    address,
+    (row) => String(readAttr(row, "FULLADDRESS") ?? ""),
+  );
 }
 
 async function lookupPinellas(
@@ -12082,6 +12172,17 @@ async function lookupPinellas(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Pinellas County parcel matched this address/point.",
+      };
+    }
+    const pinellasSitus =
+      readAttr(attrs, "FULLADDRESS") != null
+        ? String(readAttr(attrs, "FULLADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(pinellasSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -12376,13 +12477,17 @@ async function queryOrangeFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`;
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
+  const city = remainingFlCityFromAddress(address);
+  const cityClause = city
+    ? ` AND UPPER(SITUS) LIKE '%${city.replace(/'/g, "''")}%'`
+    : "";
+  const where = `UPPER(SITUS) LIKE '${parts.num} %${stem}%'${cityClause}`;
   const url = new URL(ORANGE_FL_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", ORANGE_FL_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("orderByFields", "LAND_MKT DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -12390,19 +12495,22 @@ async function queryOrangeFlByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  const feats = json.features ?? [];
-  if (!feats.length) return null;
-  const want = `${parts.num} ${stem}`.toUpperCase();
-  const ranked = [...feats].sort((a, b) => {
-    const sa = String(a.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    const sb = String(b.attributes.SITUS ?? "")
-      .toUpperCase()
-      .replace(/\s+/g, " ");
-    return (sa.startsWith(want) ? 0 : 1) - (sb.startsWith(want) ? 0 : 1);
-  });
-  return ranked[0]?.attributes ?? null;
+  const rows = (json.features ?? []).map((f) => f.attributes);
+  const best = pickBestRemainingFlCountyHit(rows, address, (row) =>
+    String(readAttr(row, "SITUS") ?? ""),
+  );
+  if (best || !city) return best;
+  url.searchParams.set("where", `UPPER(SITUS) LIKE '${parts.num} %${stem}%'`);
+  const retry = await fetch(url.toString(), { next: { revalidate: 86400 } });
+  if (!retry.ok) return null;
+  const retryJson = (await retry.json()) as {
+    features?: Array<{ attributes: Record<string, unknown> }>;
+  };
+  return pickBestRemainingFlCountyHit(
+    (retryJson.features ?? []).map((f) => f.attributes),
+    address,
+    (row) => String(readAttr(row, "SITUS") ?? ""),
+  );
 }
 
 async function lookupOrangeFl(
@@ -12420,6 +12528,17 @@ async function lookupOrangeFl(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Orange County FL parcel matched this address/point.",
+      };
+    }
+    const orangeSitus =
+      readAttr(attrs, "SITUS") != null
+        ? String(readAttr(attrs, "SITUS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(orangeSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -13203,7 +13322,10 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     n === "BAY PINES" ||
     n === "PINELLAS PARK" ||
     n === "SAFETY HARBOR" ||
-    n === "OLDSMAR"
+    n === "OLDSMAR" ||
+    n === "INDIAN ROCKS BEACH" ||
+    n === "MADEIRA BEACH" ||
+    n === "TREASURE ISLAND"
   ) {
     return "PINELLAS";
   }
@@ -13368,13 +13490,13 @@ async function queryRemainingFlHealthAttrs(
     const nums = [parts.num, parts.num.padStart(5, "0")];
     for (const numTok of [...new Set(nums)]) {
       const exact = await queryFlHealthFeatures(spec.layerId, {
-        where: `PHY_ADDR1 LIKE '${numTok} ${stem}%'`,
+        where: `PHY_ADDR1 LIKE '${numTok} ${stem}%' OR PHY_ADDR1 LIKE '${numTok} %${stem}%'`,
         resultRecordCount: "8",
       });
       hits.push(...exact);
       if (hits.length) break;
       const rows = await queryFlHealthFeatures(spec.layerId, {
-        where: `PHY_ADDR1 LIKE '${numTok} %${stem}%'`,
+        where: `PHY_ADDR1 LIKE '${numTok} %' AND PHY_ADDR1 LIKE '%${stem}%'`,
         resultRecordCount: "8",
       });
       hits.push(...rows);
@@ -13403,6 +13525,7 @@ async function queryRemainingFlHealthAttrs(
         .filter(Boolean)
         .find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? parts.name
     : "";
+  const city = remainingFlCityFromAddress(address);
   const exact = guarded.filter((attrs) => {
     if (!parts || !stem) return false;
     const situs = String(readAttr(attrs, "PHY_ADDR1") ?? "")
@@ -13411,16 +13534,26 @@ async function queryRemainingFlHealthAttrs(
       .trim();
     const tokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
     const house = tokens[0] ?? "";
-    return (
+    const houseStemOk =
       (house === parts.num || house === parts.num.padStart(5, "0")) &&
-      tokens.includes(stem)
+      tokens.includes(stem);
+    if (!houseStemOk) return false;
+    if (!city) return true;
+    const phyCity = String(readAttr(attrs, "PHY_CITY") ?? "")
+      .toUpperCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    return (
+      !phyCity ||
+      phyCity.includes(city) ||
+      city.includes(phyCity)
     );
   });
-  const pool = exact.length ? exact : guarded;
-  pool.sort(
+  if (!exact.length) return null;
+  exact.sort(
     (a, b) => scoreFlHealthSitus(b, address) - scoreFlHealthSitus(a, address),
   );
-  return pool[0] ?? null;
+  return exact[0] ?? null;
 }
 
 function remainingFlHealthRecord(
@@ -13675,6 +13808,11 @@ async function deepenRemainingFlHealth(
   );
   if (!attrs) return result;
   const health = remainingFlHealthRecord(spec, attrs);
+  if (
+    remainingFlSitusLooksOff(health, input.address, input.countyHint)
+  ) {
+    return result;
+  }
   if (!result.data) {
     return {
       status: "ok",
@@ -18781,22 +18919,33 @@ async function queryCharlotteFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const stem = remainingFlStreetStem(parts.name).replace(/'/g, "''");
   const where = `streetnumber='${parts.num}' AND UPPER(propertyaddress) LIKE '%${stem}%'`;
   const url = new URL(CHARLOTTE_PARCELS_URL);
   url.searchParams.set("where", where);
   // Layer rejects curated outFields lists; use *.
   url.searchParams.set("outFields", "*");
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "totvalue DESC");
+  url.searchParams.set("resultRecordCount", "12");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
   if (!res.ok) return null;
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  return pickBestRemainingFlCountyHit(
+    (json.features ?? []).map((f) => f.attributes),
+    address,
+    (row) =>
+      [
+        readAttr(row, "FullPropertyAddress"),
+        readAttr(row, "streetnumber"),
+        readAttr(row, "propertyaddress"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" "),
+  );
 }
 
 async function lookupCharlotteFl(
@@ -18815,6 +18964,24 @@ async function lookupCharlotteFl(
         lng,
       ));
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Charlotte County parcel matched this address/point.",
+      };
+    }
+    const charlotteSitus =
+      (readAttr(attrs, "FullPropertyAddress") != null
+        ? String(readAttr(attrs, "FullPropertyAddress")).replace(/\s+/g, " ").trim()
+        : "") ||
+      [
+        readAttr(attrs, "streetnumber"),
+        readAttr(attrs, "propertyaddress"),
+      ]
+        .map((x) => (x != null ? String(x).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(" ");
+    if (remainingFlCountyHitLooksOff(charlotteSitus, address)) {
       return {
         status: "unavailable",
         source,
@@ -32918,6 +33085,18 @@ async function lookupManatee(
       (await queryArcGisPoint<Record<string, unknown>>(MANATEE_PARCELS_URL, lat, lng));
 
     if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Manatee County parcel matched this address/point.",
+      };
+    }
+
+    const manateeSitus =
+      readAttr(attrs, "PRIMARY_ADDRESS") != null
+        ? String(readAttr(attrs, "PRIMARY_ADDRESS")).replace(/\s+/g, " ").trim()
+        : null;
+    if (remainingFlCountyHitLooksOff(manateeSitus, address)) {
       return {
         status: "unavailable",
         source,
