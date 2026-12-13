@@ -42117,21 +42117,64 @@ const MONTEREY_CA_PARCELS_URL =
 const MONTEREY_CA_OUT_FIELDS =
   "APN,APN_FORMAT,Land_Value,Improved_Value,Assessee,SitusNum,Situs_Dirx,Situs_St,SitusApt,F_Situs2,A_Street,EffYear,Land_Use_Code,Land_Use,Land";
 
+const MONTEREY_CA_CITIES = [
+  "PACIFIC GROVE",
+  "PEBBLE BEACH",
+  "CARMEL VALLEY",
+  "DEL REY OAKS",
+  "KING CITY",
+  "CASTROVILLE",
+  "PRUNEDALE",
+  "GREENFIELD",
+  "SPRECKELS",
+  "GONZALES",
+  "SOLEDAD",
+  "SALINAS",
+  "SEASIDE",
+  "MARINA",
+  "CARMEL",
+  "MONTEREY",
+  "SAND CITY",
+];
+
+function montereyCaCity(address: string): string | null {
+  const addr = address.toUpperCase();
+  return MONTEREY_CA_CITIES.find((city) => addr.includes(city)) ?? null;
+}
+
+function montereyCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+  city: string | null,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SitusNum") ?? "").trim();
+  const street = String(readAttr(attrs, "Situs_St") ?? "").toUpperCase();
+  const place = String(readAttr(attrs, "F_Situs2") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase())) return false;
+  if (city && !place.includes(city)) return false;
+  return true;
+}
+
 async function queryMontereyCaByAddress(
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const stem = streetStem(parts.name).replace(/'/g, "''");
   if (!stem) return null;
   const numStr = String(parts.num).replace(/'/g, "''");
-  const where = `SitusNum LIKE '${numStr}%' AND UPPER(Situs_St) LIKE '%${stem}%'`;
+  const city = montereyCaCity(address);
+  const cityClause = city
+    ? ` AND UPPER(F_Situs2) LIKE '%${city.replace(/'/g, "''")}%'`
+    : "";
+  const where = `SitusNum='${numStr}' AND UPPER(Situs_St) LIKE '%${stem}%'${cityClause}`;
   const url = new URL(MONTEREY_CA_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", MONTEREY_CA_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "Improved_Value DESC");
   url.searchParams.set("f", "json");
   try {
     const res = await fetch(url.toString(), {
@@ -42144,24 +42187,14 @@ async function queryMontereyCaByAddress(
       error?: unknown;
     };
     if (json.error) return null;
-    const feats = json.features ?? [];
-    if (!feats.length) return null;
-    let best = feats[0]?.attributes ?? null;
-    let bestVal =
-      (num(readAttr(best ?? {}, "Land_Value")) ?? 0) +
-      (num(readAttr(best ?? {}, "Improved_Value")) ?? 0);
-    for (const f of feats.slice(1)) {
-      const attrs = f.attributes;
-      if (!attrs) continue;
-      const v =
-        (num(readAttr(attrs, "Land_Value")) ?? 0) +
-        (num(readAttr(attrs, "Improved_Value")) ?? 0);
-      if (v > bestVal) {
-        best = attrs;
-        bestVal = v;
-      }
-    }
-    return best;
+    const matches = (json.features ?? [])
+      .map((f) => f.attributes)
+      .filter((attrs): attrs is Record<string, unknown> =>
+        Boolean(attrs && montereyCaMatches(attrs, numStr, stem, city)),
+      );
+    if (!matches.length) return null;
+    if (matches.length > 1 && !city) return null;
+    return matches[0] ?? null;
   } catch {
     return null;
   }
@@ -42175,13 +42208,24 @@ async function lookupMontereyCa(
   const source =
     "Monterey County CA Parcels (AGOL Monterey_County_Parcels Land_Value+Improved_Value)";
   try {
-    const attrs =
-      (await queryMontereyCaByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name) : "";
+    const numStr = parts ? String(parts.num) : "";
+    const city = montereyCaCity(address);
+    let attrs = await queryMontereyCaByAddress(address);
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         MONTEREY_CA_PARCELS_URL,
         lat,
         lng,
-      ));
+      );
+      if (
+        pointAttrs &&
+        (!parts || montereyCaMatches(pointAttrs, numStr, stem, city))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
     if (!attrs) {
       return {
         status: "unavailable",
@@ -42290,7 +42334,7 @@ async function lookupMontereyCa(
           ? `Monterey APN ${parcelId}`
           : "Monterey County Assessor",
         method:
-          "SitusNum+Situs_St then point on Monterey_County_Parcels — Land_Value+Improved_Value + Assessee. Sale $ not on extract.",
+          "Exact SitusNum+Situs_St, city-filtered when the address names a Monterey city, then point fallback only if situs matches. Land_Value+Improved_Value + Assessee. Sale $ not on extract.",
         disclaimer:
           "Monterey assessed land/improvement values are educational public records — not a listing price or insurance quote.",
         ownerName: owner,

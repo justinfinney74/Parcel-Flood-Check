@@ -4754,3 +4754,25 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query 500; San Mateo countywide LANDVALUE not on public FS; Foster City 403; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; downtown Palo Alto, Mountain View, and Cupertino still outside the fire-district extract; Templeton/Atascadero/Pismo Beach assessed REST missing from this VM; Gilroy; San Benito TLS timeout; Watsonville downtown; Mendocino host unreachable; Kings countywide / Mono / Lassen assessed REST missing.
+
+## 2026-12-13 — Monterey County exact situs and city matching
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Monterey address query now requires exact `SitusNum` and optional `F_Situs2` city filter |
+
+### Data-sourcing methods
+- Monterey County public AGOL `Monterey_County_Parcels` FeatureServer/0 still supplies Land_Value, Improved_Value, Assessee, SitusNum, Situs_St, and F_Situs2. The prior address query used `SitusNum LIKE 'num%'` and the highest land+improvement among the first matches. That returned `127 GRAND AVE` for Pacific Grove `600 Pine Ave`, and Pebble Beach `3008 FOREST WAY` for Pacific Grove `300 Forest Ave`, because stem FOREST matched FOREST WAY.
+- Address lookup now queries `SitusNum='num' AND UPPER(Situs_St) LIKE '%stem%'`, and adds `UPPER(F_Situs2) LIKE '%CITY%'` when the searched address names a Monterey city. Multiple matches without a named city return unavailable. Point fallback is kept only when the parcel situs number, street stem, and named city still match.
+- Pacific Grove has no exact `300 Forest` parcel on this layer, so that sample is now unavailable instead of a Pebble Beach mismatch.
+
+### Samples
+- `605 Pine Ave, Pacific Grove, CA 93950` → APN 006-474-002-000 land+improvement 1749832 / situs 605 PINE AVE, PACIFIC GROVE CA.
+- `801 Lighthouse Ave, Pacific Grove, CA 93950` → APN 006-312-011-000 / 1312373.
+- `801 Lighthouse Ave, Monterey, CA 93940` → APN 001-074-006-000 / 1217139.
+- `20180 Spence Rd, Salinas, CA 93908` → APN 137-121-006-000 / 5668117.
+- `300 Forest Ave, Pacific Grove` is unavailable. Morro Bay and Los Altos samples still return their prior assessed values.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query failures; Foster City 403; San Mateo countywide LANDVALUE missing; downtown Palo Alto/Mountain View/Cupertino outside the fire-district extract; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mendocino host unreachable.
