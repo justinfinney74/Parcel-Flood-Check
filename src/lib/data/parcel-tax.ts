@@ -50237,6 +50237,104 @@ async function lookupOutagamieWi(
   });
 }
 
+/** ---- Wave22: Eau Claire·La Crosse·Marathon·St. Croix·Jefferson·Manitowoc WI ---- */
+
+async function lookupEauClaireWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Eau Claire",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Eau Claire County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.eauclairecounty.gov/",
+    coname: "EAU CLAIRE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupLaCrosseWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "La Crosse",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "La Crosse County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.lacrossecounty.org/",
+    coname: "LA CROSSE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupMarathonWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Marathon",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Marathon County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.marathoncounty.gov/",
+    coname: "MARATHON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupStCroixWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "St. Croix",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "St. Croix County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.sccwi.gov/",
+    coname: "ST CROIX",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupJeffersonWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Jefferson",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Jefferson County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.jeffersoncountywi.gov/",
+    coname: "JEFFERSON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupManitowocWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Manitowoc",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Manitowoc County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.manitowoccountywi.gov/",
+    coname: "MANITOWOC",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57067,6 +57165,29 @@ async function lookupParcelTaxAdapters(input: {
     );
   }
 
+  // Marathon (Wausau / Schofield / Mosinee) before Wood — north-central WI.
+  const marathonWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("MARATHON") ||
+      /\bWAUSAU\b/.test(addr) ||
+      addr.includes("SCHOFIELD") ||
+      addr.includes("MOSINEE") ||
+      addr.includes("RIB MOUNTAIN") ||
+      addr.includes("KRONENWETTER") ||
+      /\b54401\b/.test(addr) ||
+      /\b54403\b/.test(addr) ||
+      /\b54455\b/.test(addr) ||
+      /\b54476\b/.test(addr) ||
+      (input.lng >= -90.15 &&
+        input.lng <= -89.4 &&
+        input.lat >= 44.78 &&
+        input.lat <= 45.2 &&
+        !county.includes("WOOD") &&
+        !county.includes("LINCOLN")));
+  if (marathonWiHint) {
+    return lookupMarathonWi(input.lat, input.lng, input.address);
+  }
+
   // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.
   const woodWiHint =
     input.regionCode === "WI" &&
@@ -57100,6 +57221,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.9));
   if (fondDuLacWiHint) {
     return lookupFondDuLacWi(input.lat, input.lng, input.address);
+  }
+
+  // Jefferson WI (Jefferson / Fort Atkinson / Lake Mills) before Dodge/Rock/Walworth.
+  const jeffersonWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("JEFFERSON") && !county.includes("JEFFERSON DAVIS")) ||
+      addr.includes("FORT ATKINSON") ||
+      addr.includes("LAKE MILLS") ||
+      addr.includes("JOHNSON CREEK") ||
+      (addr.includes("JEFFERSON") && /\b53549\b/.test(addr)) ||
+      (addr.includes("WATERTOWN") && county.includes("JEFFERSON")) ||
+      /\b53538\b/.test(addr) ||
+      /\b53549\b/.test(addr) ||
+      /\b53551\b/.test(addr) ||
+      (input.lng >= -89.05 &&
+        input.lng <= -88.55 &&
+        input.lat >= 42.88 &&
+        input.lat <= 43.2 &&
+        !county.includes("DANE") &&
+        !county.includes("DODGE") &&
+        !county.includes("WALWORTH") &&
+        !county.includes("ROCK")));
+  if (jeffersonWiHint) {
+    return lookupJeffersonWi(input.lat, input.lng, input.address);
   }
 
   // Dodge (Beaver Dam / Waupun / Mayville) before Dane/Rock — between Madison and Fond du Lac.
@@ -57251,6 +57396,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWinnebagoWi(input.lat, input.lng, input.address);
   }
 
+  // Manitowoc / Two Rivers before Sheboygan — lakeshore north of Sheboygan.
+  const manitowocWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("MANITOWOC") ||
+      addr.includes("MANITOWOC") ||
+      addr.includes("TWO RIVERS") ||
+      /\b54220\b/.test(addr) ||
+      /\b54241\b/.test(addr) ||
+      (input.lng >= -87.9 &&
+        input.lng <= -87.5 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.3 &&
+        !county.includes("SHEBOYGAN") &&
+        !county.includes("BROWN")));
+  if (manitowocWiHint) {
+    return lookupManitowocWi(input.lat, input.lng, input.address);
+  }
+
   // Sheboygan before Ozaukee — lakeshore north of Port Washington.
   const sheboyganWiHint =
     input.regionCode === "WI" &&
@@ -57267,6 +57430,65 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.85));
   if (sheboyganWiHint) {
     return lookupSheboyganWi(input.lat, input.lng, input.address);
+  }
+
+  // St. Croix (Hudson / New Richmond) before Eau Claire — far-west Twin Cities spillover.
+  const stCroixWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("ST. CROIX") ||
+      county.includes("ST CROIX") ||
+      county.includes("SAINT CROIX")) ||
+      addr.includes("NEW RICHMOND") ||
+      (/\bHUDSON\b/.test(addr) && (/\b54016\b/.test(addr) || county.includes("CROIX"))) ||
+      (addr.includes("SOMERSET") && (/\b54025\b/.test(addr) || county.includes("CROIX"))) ||
+      /\b54016\b/.test(addr) ||
+      /\b54017\b/.test(addr) ||
+      /\b54022\b/.test(addr) ||
+      /\b54082\b/.test(addr) ||
+      (input.lng >= -92.85 &&
+        input.lng <= -92.15 &&
+        input.lat >= 44.8 &&
+        input.lat <= 45.2 &&
+        !county.includes("PIERCE") &&
+        !county.includes("POLK")));
+  if (stCroixWiHint) {
+    return lookupStCroixWi(input.lat, input.lng, input.address);
+  }
+
+  // Eau Claire / Altoona before Wood — west-central Chippewa Valley.
+  const eauClaireWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("EAU CLAIRE") || county.includes("EAUCLAIRE")) ||
+      addr.includes("EAU CLAIRE") ||
+      (addr.includes("ALTOONA") && (/\b54720\b/.test(addr) || county.includes("EAU CLAIRE"))) ||
+      /\b54701\b/.test(addr) ||
+      /\b54703\b/.test(addr) ||
+      (input.lng >= -91.7 &&
+        input.lng <= -91.2 &&
+        input.lat >= 44.65 &&
+        input.lat <= 44.92 &&
+        !county.includes("CHIPPEWA") &&
+        !county.includes("DUNN")));
+  if (eauClaireWiHint) {
+    return lookupEauClaireWi(input.lat, input.lng, input.address);
+  }
+
+  // La Crosse / Onalaska before Dane — western WI Mississippi River.
+  const laCrosseWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("LA CROSSE") || county.includes("LACROSSE")) ||
+      addr.includes("LA CROSSE") ||
+      addr.includes("ONALASKA") ||
+      (addr.includes("HOLMEN") && (/\b54636\b/.test(addr) || county.includes("LA CROSSE"))) ||
+      /\b54601\b/.test(addr) ||
+      /\b54603\b/.test(addr) ||
+      /\b54650\b/.test(addr) ||
+      (input.lng >= -91.3 &&
+        input.lng <= -90.95 &&
+        input.lat >= 43.7 &&
+        input.lat <= 44.05));
+  if (laCrosseWiHint) {
+    return lookupLaCrosseWi(input.lat, input.lng, input.address);
   }
 
   // Kenosha before Racine — WI/IL line lakeshore.
