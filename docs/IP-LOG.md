@@ -5730,3 +5730,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Chesapeake ASMT_TOTAL.
+
+## 2026-12-13 — Robertson County TN parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRobertsonTn` appraisal + assessment; Springfield routing before Sumner |
+
+### Data-sourcing methods
+- APSU RobertsonGIS MapServer/3 — situs stored as street then house number. Headline appraisal; assessedUsd is assessment. Tax year 2027. Owner, sale price/date, deed, year built, living area. The `zip` field is owner mailing ZIP and is not used as situs ZIP.
+- Smoke: 4043 Sugar Land Dr → gislink 074001 00100, appraisal **$627,100**, assessed $156,775, owner ROBERT CLEAR RECLAMATION LP. Sumner Portland and Nashville protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Robertson appraisal; disclose Tennessee assessed fraction.
