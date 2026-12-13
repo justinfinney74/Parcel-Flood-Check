@@ -49225,6 +49225,171 @@ async function lookupWashoeNv(
   }
 }
 
+/** Cobb County GA tax assessor parcels — FMV_TOTAL + ASV_TOTAL. */
+const COBB_GA_PARCELS_URL =
+  "https://gis.cobbcounty.gov/gisserver/rest/services/tax/taxassessorsdaily/MapServer/0/query";
+const COBB_GA_OUT_FIELDS =
+  "PIN,PARID,SITUS_ADDR,ST_NUMBER,OWNER_NAM1,OWNER_NAM2,FMV_LAND,FMV_BLDG,FMV_TOTAL,ASV_LAND,ASV_BLDG,ASV_TOTAL,ACRES,CLASS";
+
+async function queryCobbGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(COBB_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ST_NUMBER=${parts.num} AND UPPER(SITUS_ADDR) LIKE '%${stem}%' AND FMV_TOTAL>0`,
+  );
+  url.searchParams.set("outFields", COBB_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupCobbGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Cobb County GA Tax Assessor parcels (FMV_TOTAL + ASV_TOTAL)";
+  try {
+    const attrs =
+      (await queryCobbGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        COBB_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: COBB_GA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(COBB_GA_PARCELS_URL, lat, lng));
+    const fmv = attrs ? num(readAttr(attrs, "FMV_TOTAL")) : null;
+    if (!attrs || fmv == null || fmv <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Cobb County GA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITUS_ADDR");
+    const marketUsd = Math.round(fmv);
+    const asv = num(readAttr(attrs, "ASV_TOTAL"));
+    const assessedUsd = asv != null && asv > 0 ? Math.round(asv) : marketUsd;
+    const owner1 = readAttr(attrs, "OWNER_NAM1");
+    const owner2 = readAttr(attrs, "OWNER_NAM2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACRES"));
+    const cls = readAttr(attrs, "CLASS");
+    const land = num(readAttr(attrs, "FMV_LAND"));
+    const bldg = num(readAttr(attrs, "FMV_BLDG"));
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "cobb-ga-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Cobb OWNER_NAM1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Cobb",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? `${String(site).replace(/\s+/g, " ").trim()}, GA` : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `FMV land $${land?.toLocaleString() ?? "—"} · bldg $${bldg?.toLocaleString() ?? "—"} (Cobb FMV_TOTAL).`
+                : "Cobb FMV_TOTAL — educational fair market value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: cls != null ? `Class ${String(cls).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cobbassessor.org/",
+        imapLabel: idStr ? `Cobb County parcel ${idStr}` : "Cobb County Tax Assessor",
+        method:
+          "ST_NUMBER+SITUS_ADDR then envelope/point on taxassessorsdaily MapServer/0 (FMV_TOTAL + ASV_TOTAL).",
+        disclaimer:
+          "Cobb County FMV/assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Cobb County Board of Tax Assessors.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Cobb County GA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64973,6 +65138,35 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 32.3));
   if (chathamHint) {
     return lookupChathamGa(input.lat, input.lng, input.address);
+  }
+
+  // Cobb (Marietta / Smyrna / Kennesaw) before Fulton.
+  const cobbGaHint =
+    input.regionCode === "GA" &&
+    (county.includes("COBB") ||
+      addr.includes("MARIETTA") ||
+      addr.includes("SMYRNA") ||
+      addr.includes("KENNESAW") ||
+      addr.includes("ACWORTH") ||
+      addr.includes("POWDER SPRINGS") ||
+      addr.includes("AUSTELL") ||
+      /\b3000[0-9]\b/.test(addr) ||
+      /\b3006[0-9]\b/.test(addr) ||
+      /\b3008[0-2]\b/.test(addr) ||
+      /\b3010[1-2]\b/.test(addr) ||
+      /\b30106\b/.test(addr) ||
+      /\b30144\b/.test(addr) ||
+      /\b30152\b/.test(addr) ||
+      /\b30168\b/.test(addr) ||
+      (input.lng >= -84.85 &&
+        input.lng <= -84.4 &&
+        input.lat >= 33.8 &&
+        input.lat <= 34.15 &&
+        !county.includes("FULTON") &&
+        !county.includes("CHEROKEE") &&
+        !addr.includes("ATLANTA")));
+  if (cobbGaHint) {
+    return lookupCobbGa(input.lat, input.lng, input.address);
   }
 
   const fultonHint =
