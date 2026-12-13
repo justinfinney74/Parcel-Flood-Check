@@ -4661,3 +4661,40 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LVI: Saline / Sheridan / Sherman NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSalineNe` 151; `lookupSheridanNe` 161; `lookupShermanNe` 163 via shared statewide helper; Sherman routed before Loup so Loup City stays Sherman |
+
+### Data-sourcing methods
+- Saline County NE (Crete / Wilber) — StatewideParcelsExternal County_ID=151.
+- Sheridan County NE (Rushville / Gordon) — StatewideParcelsExternal County_ID=161.
+- Sherman County NE (Loup City) — StatewideParcelsExternal County_ID=163.
+- SD/KS flagship GIS endpoints still HTTP 200; remaining-county hunt continues after NE FIPS close-out.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LVII: Sioux / Wheeler NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSiouxNe` 165; `lookupWheelerNe` 183 via shared statewide helper |
+
+### Data-sourcing methods
+- Sioux County NE (Harrison) — StatewideParcelsExternal County_ID=165.
+- Wheeler County NE (Bartlett) — StatewideParcelsExternal County_ID=183.
+- Remaining unwired NE FIPS after this batch: none (93/93). SD/KS retry queued next.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

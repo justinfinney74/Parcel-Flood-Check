@@ -22473,6 +22473,91 @@ async function lookupPerkinsNe(
   );
 }
 
+async function lookupSalineNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Saline",
+      countyId: "151",
+      imapUrl: "https://www.salinecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupSheridanNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Sheridan",
+      countyId: "161",
+      imapUrl: "https://www.sheridancounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupShermanNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Sherman",
+      countyId: "163",
+      imapUrl: "https://www.shermancounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupSiouxNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Sioux",
+      countyId: "165",
+      imapUrl: "https://www.siouxcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupWheelerNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Wheeler",
+      countyId: "183",
+      imapUrl: "https://www.wheelercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -55269,6 +55354,21 @@ async function lookupParcelTaxAdapters(input: {
     if (blaineNeHint) {
       return lookupBlaineNe(input.lat, input.lng, input.address);
     }
+    const shermanNeHint =
+      county.includes("SHERMAN") ||
+      addr.includes("LOUP CITY") ||
+      addr.includes("LITCHFIELD") ||
+      addr.includes("ASHTON") ||
+      /\b6885[3]\b/.test(addr) ||
+      /\b6885[2]\b/.test(addr) ||
+      /\b6881[7]\b/.test(addr) ||
+      (input.lng >= -98.98 &&
+        input.lng <= -98.97 &&
+        input.lat >= 41.28 &&
+        input.lat <= 41.29);
+    if (shermanNeHint) {
+      return lookupShermanNe(input.lat, input.lng, input.address);
+    }
     const loupNeHint =
       county.includes("LOUP") ||
       (addr.includes("TAYLOR") && addr.includes(", NE")) ||
@@ -55585,6 +55685,63 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 41.67);
     if (morrillNeHint) {
       return lookupMorrillNe(input.lat, input.lng, input.address);
+    }
+    const salineNeHint =
+      county.includes("SALINE") ||
+      addr.includes("CRETE") ||
+      addr.includes("WILBER") ||
+      addr.includes("FRIEND") ||
+      addr.includes("DORCHESTER") ||
+      /\b6833[3]\b/.test(addr) ||
+      /\b6846[5]\b/.test(addr) ||
+      /\b6835[9]\b/.test(addr) ||
+      /\b6834[3]\b/.test(addr) ||
+      (input.lng >= -96.97 &&
+        input.lng <= -96.96 &&
+        input.lat >= 40.62 &&
+        input.lat <= 40.63);
+    if (salineNeHint) {
+      return lookupSalineNe(input.lat, input.lng, input.address);
+    }
+    const sheridanNeHint =
+      county.includes("SHERIDAN") ||
+      addr.includes("RUSHVILLE") ||
+      addr.includes("GORDON") ||
+      addr.includes("HAY SPRINGS") ||
+      /\b6936[0]\b/.test(addr) ||
+      /\b6934[3]\b/.test(addr) ||
+      /\b6934[7]\b/.test(addr) ||
+      (input.lng >= -102.47 &&
+        input.lng <= -102.46 &&
+        input.lat >= 42.71 &&
+        input.lat <= 42.72);
+    if (sheridanNeHint) {
+      return lookupSheridanNe(input.lat, input.lng, input.address);
+    }
+    const siouxNeHint =
+      county.includes("SIOUX") ||
+      /\bHARRISON,\s*NE\b/.test(addr) ||
+      addr.includes("HARRISON, NE") ||
+      /\b6934[6]\b/.test(addr) ||
+      (input.lng >= -103.89 &&
+        input.lng <= -103.88 &&
+        input.lat >= 42.68 &&
+        input.lat <= 42.69);
+    if (siouxNeHint) {
+      return lookupSiouxNe(input.lat, input.lng, input.address);
+    }
+    const wheelerNeHint =
+      county.includes("WHEELER") ||
+      addr.includes("BARTLETT") ||
+      addr.includes("ERICSON") ||
+      /\b6862[2]\b/.test(addr) ||
+      /\b6863[7]\b/.test(addr) ||
+      (input.lng >= -98.56 &&
+        input.lng <= -98.55 &&
+        input.lat >= 41.88 &&
+        input.lat <= 41.89);
+    if (wheelerNeHint) {
+      return lookupWheelerNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
