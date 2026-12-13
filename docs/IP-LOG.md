@@ -4138,3 +4138,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave26: Juneau·Vernon·Trempealeau·Shawano·Green Lake·Waushara WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Juneau/Vernon before Monroe; Waushara before Waupaca; Green Lake before Fond du Lac; Shawano before Brown; Trempealeau before Eau Claire |
+
+### Data-sourcing methods
+- **Juneau / Vernon / Trempealeau / Shawano / Green Lake / Waushara WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Green Lake routing uses city/ZIP and stays distinct from Green County. Oneida/Marinette/Oconto/Florence/Forest were skipped because the nationwide/Oconto stack already values them.
+- Smokes: Mauston Division → $173k / $217k; Viroqua Main → $204k / $203k; Arcadia Fox → $165k / $166k; Shawano Mills → $188k / $220k; Green Lake Illinois Ave → $220k / $210k; Wautoma Fair → $102k / $170k. Water Street did not geocode; Illinois Ave did.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
