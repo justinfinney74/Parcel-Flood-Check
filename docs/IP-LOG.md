@@ -3586,3 +3586,18 @@ No formula change.
 - Madison Health EHWATER/38 publishes `112/125 SW RANGE AVE` but not `108 SW RANGE AVE`; ranking prefers that street over `VACANT SE AMMONS AVE`.
 - Belle Glade Health/49 publishes Martin Luther King Blvd parcels; the searched `110` house is unpublished, so same-street ranking is the public fallback.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Closest same-street house when exact situs is unpublished
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | FDOR ranking tie-breaks equal scores by house-number distance; weak hits (wrong street or house) rerank even when the geocode house matched a different street. Volusia and Pinellas address queries skip direction tokens and fall back to the closest published house on the searched street |
+
+### Data-sourcing methods
+- Putnam Health/53 has `514 REID ST` but not `515`; ranking keeps Palatka on Reid rather than a farther Reid house.
+- Pinellas Parcel_JOIN has Cleveland St parcels in Clearwater but not `1001 Cleveland`; closest Cleveland house is preferred over a Drew St point hit.
+- Volusia Open Data `ADRSTR` stems on `GRAVES`/`NOVA` instead of leading `E`/`S`.
+- `parseStreetParts` abbreviates South→S; FDOR variants and token hits also accept `SOUTH`/`NORTH`/`EAST`/`WEST` so Chipley `1290 South Blvd` stays on South Blvd (`1299 SOUTH BLVD`) instead of `1290 HAMPSHIRE BLVD`.
+- Same-street neighbor scores beat a house-number hit on a different street.
+- Public GIS only; no MLS.

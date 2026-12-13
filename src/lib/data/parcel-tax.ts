@@ -11727,21 +11727,40 @@ async function queryPinellasByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'`;
-  const url = new URL(PINELLAS_PARCEL_JOIN_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", PINELLAS_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
-  url.searchParams.set("orderByFields", "JUST_MARKET_VALUE DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const city = fdorCityFromAddress(address);
+  const cityClause = city ? ` AND UPPER(SITE_CITY) LIKE '${city.replace(/'/g, "''")}%'` : "";
+  const queries = [
+    `SITE_ADDRESS_NUM=${parts.num} AND UPPER(FULLADDRESS) LIKE '%${stem}%'${cityClause}`,
+    `UPPER(FULLADDRESS) LIKE '%${stem}%'${cityClause}`,
+  ];
+  let bestAttrs: Record<string, unknown> | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const where of queries) {
+    const url = new URL(PINELLAS_PARCEL_JOIN_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", PINELLAS_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    for (const feat of json.features ?? []) {
+      const numRaw = String(feat.attributes.SITE_ADDRESS_NUM ?? "");
+      const m = numRaw.match(/(\d+)/);
+      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
+      if (delta < bestDelta) {
+        bestAttrs = feat.attributes;
+        bestDelta = delta;
+      }
+    }
+    if (bestAttrs && bestDelta === 0) return bestAttrs;
+  }
+  return bestAttrs;
 }
 
 async function lookupPinellas(
@@ -11752,13 +11771,21 @@ async function lookupPinellas(
   const source =
     "Pinellas Parcel_JOIN + Parcel_2022 sale slots (public ArcGIS Online)";
   try {
+    const byAddress = await queryPinellasByAddress(address);
+    const point = await queryArcGisPoint<Record<string, unknown>>(
+      PINELLAS_PARCEL_JOIN_URL,
+      lat,
+      lng,
+    );
+    const parts = parseStreetParts(address);
+    const stem = parts ? fdorStreetStem(parts.name) : "";
+    const pointSitus = point
+      ? String(readAttr(point, "FULLADDRESS") ?? "").toUpperCase()
+      : "";
     const attrs =
-      (await queryPinellasByAddress(address)) ||
-      (await queryArcGisPoint<Record<string, unknown>>(
-        PINELLAS_PARCEL_JOIN_URL,
-        lat,
-        lng,
-      ));
+      byAddress ||
+      (stem && pointSitus.includes(stem) ? point : null) ||
+      point;
     if (!attrs) {
       return {
         status: "unavailable",
@@ -12558,6 +12585,13 @@ function fdorStreetStemVariants(stem: string): string[] {
     Object.entries(ordinalToWord).map(([ord, word]) => [word, ord]),
   );
   const out = [raw];
+  const dirWord: Record<string, string> = {
+    N: "NORTH",
+    S: "SOUTH",
+    E: "EAST",
+    W: "WEST",
+  };
+  if (dirWord[raw]) out.push(dirWord[raw]);
   if (ordinalToWord[raw]) out.push(ordinalToWord[raw]);
   if (wordToOrdinal[raw]) out.push(wordToOrdinal[raw]);
   // Rural FDOR extracts often store "25 SW 1 ST" / "12 SE 1 ST" without the ordinal suffix.
@@ -12649,6 +12683,22 @@ function fdorStreetStem(name: string): string {
   return tokens.find((t) => !skip.test(t)) ?? tokens[0] ?? name;
 }
 
+function fdorHouseDelta(attrs: Record<string, unknown>, house: string): number {
+  const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "").trim();
+  const m = phy.match(/^(\d+)\b/);
+  if (!m) return 99_999;
+  return Math.abs(Number(m[1]) - Number(house));
+}
+
+function fdorBetterSitus(
+  next: { score: number; delta: number },
+  best: { score: number; delta: number } | null,
+): boolean {
+  if (!best) return true;
+  if (next.score < best.score) return true;
+  return next.score === best.score && next.delta < best.delta;
+}
+
 function fdorStreetHints(name: string): {
   dirs: string[];
   suffix: string | null;
@@ -12666,7 +12716,17 @@ function fdorStreetHints(name: string): {
 function fdorTokenHit(phy: string, token: string): boolean {
   if (!token) return false;
   const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(phy);
+  if (new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(phy)) return true;
+  const dirWord: Record<string, string> = {
+    N: "NORTH",
+    S: "SOUTH",
+    E: "EAST",
+    W: "WEST",
+  };
+  const word = dirWord[token];
+  if (!word) return false;
+  const wordEsc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)${wordEsc}(?:\\s|$)`).test(phy);
 }
 
 function fdorSitusScore(
@@ -12706,12 +12766,13 @@ function fdorSitusScore(
   if (housePrefix && stemHit && cityOk) return 2;
   if (housePrefix && stemHit) return 3;
   if (houseOnly && cityOk) return 4;
-  if (housePrefix && cityOk) return 5;
-  if (housePrefix) return 6;
-  // Same-street neighbor: keep direction/suffix so Avenue E beats Avenue D.
-  if (stemHit && dirHit && suffixHit && cityOk) return 6;
-  if (stemHit && cityOk) return 7;
-  if (stemHit) return 8;
+  // Same-street neighbor beats a house-number hit on a different street
+  // (1290 South Blvd vs 1290 Hampshire Blvd).
+  if (stemHit && dirHit && suffixHit && cityOk) return 5;
+  if (stemHit && cityOk) return 6;
+  if (stemHit) return 7;
+  if (housePrefix && cityOk) return 8;
+  if (housePrefix) return 9;
   return 50;
 }
 
@@ -12753,8 +12814,17 @@ async function queryFdorCadastralByAddress(
     // Some rural Health extracts publish house number only (e.g. PHY_ADDR1='224').
     `${filterClause}${cityClause}PHY_ADDR1 = '${parts.num}'`,
     `${filterClause}PHY_ADDR1 = '${parts.num}'`,
+    // Exact house unpublished: keep the searched street (South Blvd, Waukesha).
+    // Prefer nearby house prefixes so JV ordering cannot hide 1299 behind far high-value hits.
+    ...variants.flatMap((variant) => {
+      const prefix = parts.num.slice(0, Math.max(1, parts.num.length - 1));
+      return [
+        `${filterClause}${cityClause}PHY_ADDR1 LIKE '${prefix}%${variant}%'`,
+        `${filterClause}${cityClause}PHY_ADDR1 LIKE '%${variant}%'`,
+      ];
+    }),
   ];
-  let best: { attrs: Record<string, unknown>; score: number } | null = null;
+  let best: { attrs: Record<string, unknown>; score: number; delta: number } | null = null;
   for (const where of queries) {
     const url = new URL(queryUrl);
     url.searchParams.set("where", where);
@@ -12763,7 +12833,7 @@ async function queryFdorCadastralByAddress(
       opts?.outFields ?? fdorOutFieldsForUrl(queryUrl),
     );
     url.searchParams.set("returnGeometry", "false");
-    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("resultRecordCount", "20");
     url.searchParams.set("orderByFields", "JV DESC");
     url.searchParams.set("f", "json");
     try {
@@ -12786,11 +12856,13 @@ async function queryFdorCadastralByAddress(
           fdorStreetLine(address),
           zip,
         );
-        if (!best || score < best.score) {
-          best = { attrs: feat.attributes, score };
+        const delta = fdorHouseDelta(feat.attributes, parts.num);
+        if (fdorBetterSitus({ score, delta }, best)) {
+          best = { attrs: feat.attributes, score, delta };
         }
       }
       if (best && best.score <= 2) return best.attrs;
+      if (best && best.score <= 5 && best.delta === 0) return best.attrs;
     } catch {
       continue;
     }
@@ -12810,12 +12882,12 @@ async function queryFdorEnvelopeBestSitus(
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
   const zip = fdorZipFromAddress(address);
-  let best: { attrs: Record<string, unknown>; score: number } | null = null;
-  for (const delta of [0.0005, 0.001, 0.002]) {
+  let best: { attrs: Record<string, unknown>; score: number; delta: number } | null = null;
+  for (const pad of [0.0005, 0.001, 0.002]) {
     const url = new URL(queryUrl);
     url.searchParams.set(
       "geometry",
-      `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`,
+      `${lng - pad},${lat - pad},${lng + pad},${lat + pad}`,
     );
     url.searchParams.set("geometryType", "esriGeometryEnvelope");
     url.searchParams.set("inSR", "4326");
@@ -12844,9 +12916,13 @@ async function queryFdorEnvelopeBestSitus(
           fdorStreetLine(address),
           zip,
         );
-        if (!best || score < best.score) best = { attrs: feat.attributes, score };
+        const houseDelta = fdorHouseDelta(feat.attributes, parts.num);
+        if (fdorBetterSitus({ score, delta: houseDelta }, best)) {
+          best = { attrs: feat.attributes, score, delta: houseDelta };
+        }
       }
       if (best && best.score <= 3) return best.attrs;
+      if (best && best.score <= 5 && best.delta === 0) return best.attrs;
     } catch {
       continue;
     }
@@ -12940,26 +13016,42 @@ async function lookupFdorCadastralCounty(input: {
         fdorZipFromAddress(input.address),
       );
     };
-    if (house && attrs && situsHouse(attrs) !== house) {
+    const weakHit = (a: Record<string, unknown> | null) =>
+      Boolean(house && a && (situsHouse(a) !== house || scoreAttrs(a) > 2));
+    const closerHit = (
+      ranked: Record<string, unknown> | null,
+      current: Record<string, unknown> | null,
+    ) => {
+      if (!ranked || !current || !parts) return false;
+      const rankedScore = scoreAttrs(ranked);
+      const currentScore = scoreAttrs(current);
+      if (rankedScore < currentScore) return true;
+      return (
+        rankedScore === currentScore &&
+        fdorHouseDelta(ranked, parts.num) < fdorHouseDelta(current, parts.num)
+      );
+    };
+    if (weakHit(attrs)) {
       const ranked =
         (await byAddress()) ||
         (await byEnvelopeSitus()) ||
         null;
-      if (ranked && situsHouse(ranked) === house) attrs = ranked;
-      else if (ranked && scoreAttrs(ranked) < scoreAttrs(attrs)) attrs = ranked;
+      if (ranked && situsHouse(ranked) === house && scoreAttrs(ranked) <= 2) {
+        attrs = ranked;
+      } else if (closerHit(ranked, attrs)) attrs = ranked;
     }
     if (!isUsableFdorHit(attrs)) {
       const alt = preferSpatial ? await byAddress() : await bySpatial();
       if (isUsableFdorHit(alt)) attrs = alt;
     }
-    if (house && attrs && situsHouse(attrs) !== house) {
+    if (weakHit(attrs)) {
       const ranked = await byEnvelopeSitus();
-      if (ranked && isUsableFdorHit(ranked) && situsHouse(ranked) === house) {
+      if (ranked && isUsableFdorHit(ranked) && situsHouse(ranked) === house && scoreAttrs(ranked) <= 2) {
         attrs = ranked;
       } else if (ranked && isUsableFdorHit(ranked)) {
         const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "").trim();
         if (!phy || phy === "0" || phy === ".") attrs = ranked;
-        else if (scoreAttrs(ranked) < scoreAttrs(attrs)) attrs = ranked;
+        else if (closerHit(ranked, attrs)) attrs = ranked;
       }
     }
     if (!isUsableFdorHit(attrs)) {
@@ -13212,21 +13304,40 @@ async function queryVolusiaByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'`;
-  const url = new URL(VOLUSIA_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", VOLUSIA_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "TOTJUST DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const city = fdorCityFromAddress(address);
+  const cityClause = city ? ` AND UPPER(CITYNAME) LIKE '${city.replace(/'/g, "''")}%'` : "";
+  const queries = [
+    `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`,
+    `UPPER(ADRSTR) LIKE '%${stem}%'${cityClause}`,
+  ];
+  let bestAttrs: Record<string, unknown> | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  for (const where of queries) {
+    const url = new URL(VOLUSIA_PARCELS_URL);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", VOLUSIA_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    for (const feat of json.features ?? []) {
+      const addr = String(feat.attributes.ADDRFULL ?? feat.attributes.ADRNO ?? "");
+      const m = addr.match(/(\d+)/);
+      const delta = m ? Math.abs(Number(m[1]) - Number(parts.num)) : 99_999;
+      if (delta < bestDelta) {
+        bestAttrs = feat.attributes;
+        bestDelta = delta;
+      }
+    }
+    if (bestAttrs && bestDelta === 0) return bestAttrs;
+  }
+  return bestAttrs;
 }
 
 async function lookupVolusia(
