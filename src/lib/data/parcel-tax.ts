@@ -50105,6 +50105,182 @@ async function lookupDekalbGa(
   }
 }
 
+/** St. Louis County MO Parcels_WGS84 — TOTAPVAL + TOTASSMT. */
+const STLOUIS_MO_PARCELS_URL =
+  "https://maps.stlouisco.com/hosting/rest/services/Maps/Parcels_WGS84_Pictometry/FeatureServer/4/query";
+const STLOUIS_MO_OUT_FIELDS =
+  "LOCATOR,OWNER_NAME,PROP_ADRNUM,PROP_ADD,PROP_ZIP,TOTAPVAL,TOTASSMT,APPLANDVAL,APPIMPVAL,YEARBLT,ACRES,PROPCLASS,SUBDIVISION";
+
+async function queryStLouisMoByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(STLOUIS_MO_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `PROP_ADRNUM='${parts.num.replace(/'/g, "''")}' AND UPPER(PROP_ADD) LIKE '%${stem}%' AND TOTAPVAL>0`,
+  );
+  url.searchParams.set("outFields", STLOUIS_MO_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupStLouisMo(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "St. Louis County MO parcels (TOTAPVAL + TOTASSMT)";
+  try {
+    const attrs =
+      (await queryStLouisMoByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        STLOUIS_MO_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: STLOUIS_MO_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        STLOUIS_MO_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const apr = attrs ? num(readAttr(attrs, "TOTAPVAL")) : null;
+    if (!attrs || apr == null || apr <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No St. Louis County MO parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "LOCATOR");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_ADD");
+    const zip = readAttr(attrs, "PROP_ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `MO ${String(zip).trim().slice(0, 5)}` : "MO",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(apr);
+    const assd = num(readAttr(attrs, "TOTASSMT"));
+    const assessedUsd = assd != null && assd > 0 ? Math.round(assd) : marketUsd;
+    const land = num(readAttr(attrs, "APPLANDVAL"));
+    const impr = num(readAttr(attrs, "APPIMPVAL"));
+    const owner =
+      readAttr(attrs, "OWNER_NAME") != null &&
+      String(readAttr(attrs, "OWNER_NAME")).trim().length >= 2
+        ? String(readAttr(attrs, "OWNER_NAME")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const yb = num(readAttr(attrs, "YEARBLT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const cls = readAttr(attrs, "PROPCLASS");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "stlouis-mo-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "St. Louis County OWNER_NAME",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "St. Louis",
+        regionCode: "MO",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Appraised land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (St. Louis County TOTAPVAL). Assessed TOTASSMT is a fraction of appraisal.`
+                : "St. Louis County TOTAPVAL — educational appraisal; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: cls != null ? `Class ${String(cls).trim()}` : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://revenue.stlouisco.com/ias/",
+        imapLabel: idStr
+          ? `St. Louis County parcel ${idStr}`
+          : "St. Louis County Assessor",
+        method:
+          "PROP_ADRNUM+PROP_ADD then envelope/point on Parcels_WGS84_Pictometry FeatureServer/4 (TOTAPVAL + TOTASSMT).",
+        disclaimer:
+          "St. Louis County appraisal/assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the St. Louis County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "SUBDIVISION") != null
+            ? String(readAttr(attrs, "SUBDIVISION")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "St. Louis County MO parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62074,6 +62250,38 @@ async function lookupParcelTaxAdapters(input: {
     if (beltonMoHint) {
       return lookupBeltonMo(input.lat, input.lng, input.address);
     }
+  // St. Louis County (Florissant / Chesterfield / Clayton) before Jackson MO default.
+  const stLouisMoHint =
+    county.includes("ST LOUIS") ||
+    county.includes("SAINT LOUIS") ||
+    county.includes("ST. LOUIS") ||
+    addr.includes("FLORISSANT") ||
+    addr.includes("CHESTERFIELD") ||
+    addr.includes("CLAYTON") ||
+    addr.includes("KIRKWOOD") ||
+    addr.includes("WEBSTER GROVES") ||
+    addr.includes("UNIVERSITY CITY") ||
+    addr.includes("CREVE COEUR") ||
+    addr.includes("MARYLAND HEIGHTS") ||
+    addr.includes("BALLWIN") ||
+    addr.includes("HAZELWOOD") ||
+    addr.includes("FERGUSON") ||
+    addr.includes("SPANISH LAKE") ||
+    addr.includes("ST LOUIS COUNTY") ||
+    (/\b63[01][0-9]{2}\b/.test(addr) && !addr.includes("ST LOUIS, MO") && !addr.includes("ST. LOUIS, MO")) ||
+    (input.lng >= -90.75 &&
+      input.lng <= -90.32 &&
+      input.lat >= 38.4 &&
+      input.lat <= 38.85 &&
+      !county.includes("JACKSON") &&
+      !county.includes("ST CHARLES") &&
+      !addr.includes("KANSAS CITY") &&
+      !addr.includes("ST LOUIS, MO") &&
+      !addr.includes("ST. LOUIS, MO"));
+  if (stLouisMoHint) {
+    return lookupStLouisMo(input.lat, input.lng, input.address);
+  }
+
     return lookupJacksonMo(input.lat, input.lng, input.address);
   }
 
