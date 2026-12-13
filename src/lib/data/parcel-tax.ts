@@ -52150,6 +52150,195 @@ async function lookupContraCostaCa(
   }
 }
 
+/** Henrico County VA Tax Parcels + CAMA — land + improvements + last sale. */
+const HENRICO_VA_PARCELS_URL =
+  "https://portal.henrico.gov/mapping/rest/services/Layers/Tax_Parcels_and_CAMA_Data_External/FeatureServer/0/query";
+const HENRICO_VA_OUT_FIELDS =
+  "GPIN,FULL_ADDRESS,CITY,ZIP_CODE,LAND_VALUE_CURRENT,IMPROVEMENTS_VALUE_CURRENT,LAST_SALE_PRICE,LAST_SALE_DATE,YEAR_BUILT,SQFT_FINISHED,LEGAL_DESCRIPTION,DEED_BOOK,DEED_PAGE,USE_DESCRIPTION,PARCEL_ACREAGE,TAX_YEAR,HOUSE_NUMBER,ST_NAME";
+
+async function queryHenricoVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HENRICO_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(FULL_ADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", HENRICO_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    for (const f of feats) {
+      const land = num(readAttr(f.attributes, "LAND_VALUE_CURRENT")) ?? 0;
+      const impr = num(readAttr(f.attributes, "IMPROVEMENTS_VALUE_CURRENT")) ?? 0;
+      if (land + impr > 0) return f.attributes;
+    }
+    return feats[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHenricoVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Henrico County VA Tax Parcels and CAMA (land + improvements)";
+  try {
+    const attrs =
+      (await queryHenricoVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HENRICO_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HENRICO_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HENRICO_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const land = attrs ? num(readAttr(attrs, "LAND_VALUE_CURRENT")) : null;
+    const impr = attrs ? num(readAttr(attrs, "IMPROVEMENTS_VALUE_CURRENT")) : null;
+    const marketRaw = (land ?? 0) + (impr ?? 0);
+    if (!attrs || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Henrico County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "FULL_ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP_CODE");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).trim() : null,
+      zip != null ? String(zip).trim() : null,
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(marketRaw);
+    const salePrice = num(readAttr(attrs, "LAST_SALE_PRICE"));
+    const saleMs = num(readAttr(attrs, "LAST_SALE_DATE"));
+    const saleDate =
+      saleMs != null && saleMs > Date.UTC(1950, 0, 1)
+        ? new Date(saleMs).toISOString().slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "DEED_BOOK");
+    const page = readAttr(attrs, "DEED_PAGE");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "henrico-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: null,
+              deedRef,
+              source: "Henrico LAST_SALE_DATE / LAST_SALE_PRICE / DEED_BOOK-PAGE",
+            },
+          ]
+        : [];
+    const yb = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "SQFT_FINISHED"));
+    const acres = num(readAttr(attrs, "PARCEL_ACREAGE"));
+    const use = readAttr(attrs, "USE_DESCRIPTION");
+    const year = num(readAttr(attrs, "TAX_YEAR"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Henrico",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} (Henrico current assessed).`,
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://henrico.gov/realestate/",
+        imapLabel: idStr ? `Henrico County parcel ${idStr}` : "Henrico Real Estate",
+        method:
+          "FULL_ADDRESS then envelope/point on Tax_Parcels_and_CAMA_Data_External FeatureServer/0 (LAND_VALUE_CURRENT + IMPROVEMENTS_VALUE_CURRENT + last sale).",
+        disclaimer:
+          "Henrico County assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with Henrico Real Estate Assessment.",
+        ownerName: null,
+        legalDescription:
+          readAttr(attrs, "LEGAL_DESCRIPTION") != null
+            ? String(readAttr(attrs, "LEGAL_DESCRIPTION")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Henrico County VA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -63707,6 +63896,34 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Fairfax County VA before remaining VA skip. Alexandria already handled.
+  // Henrico before Fairfax/Virginia Beach remaining VA routing.
+  const henricoVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("HENRICO") ||
+      addr.includes("HENRICO") ||
+      addr.includes("GLEN ALLEN") ||
+      addr.includes("SHORT PUMP") ||
+      addr.includes("HIGHLAND SPRINGS") ||
+      addr.includes("SANDSTON") ||
+      addr.includes("VARINA") ||
+      /\b2322[0-9]\b/.test(addr) ||
+      /\b2323[0-9]\b/.test(addr) ||
+      /\b2329[4]\b/.test(addr) ||
+      /\b2305[89]\b/.test(addr) ||
+      /\b23060\b/.test(addr) ||
+      /\b23150\b/.test(addr) ||
+      (input.lng >= -77.7 &&
+        input.lng <= -77.2 &&
+        input.lat >= 37.4 &&
+        input.lat <= 37.75 &&
+        !county.includes("RICHMOND") &&
+        !county.includes("HANOVER") &&
+        !county.includes("CHESTERFIELD") &&
+        !addr.includes("RICHMOND")));
+  if (henricoVaHint) {
+    return lookupHenricoVa(input.lat, input.lng, input.address);
+  }
+
   const fairfaxVaHint =
     input.regionCode === "VA" &&
     (county.includes("FAIRFAX") ||
