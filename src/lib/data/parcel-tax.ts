@@ -54081,6 +54081,185 @@ async function lookupYorkVa(
 }
 
 
+/** Chesapeake VA parcels — ASMT_TOTAL. */
+const CHESAPEAKE_VA_PARCELS_URL =
+  "https://gis.cityofchesapeake.net/mapping/rest/services/Common_Layers/Parcels/MapServer/0/query";
+const CHESAPEAKE_VA_OUT_FIELDS =
+  "MAP_PARCEL,PARNO,ADDRESS,ADDRESSZIP,OWNER,ASMT_LD,ASMT_BL,ASMT_TOTAL,CONSIDERATION,TRANSFER,DEEDBK,DEEDPG,CALCACREAGE,LEGAL,PROPCLASS";
+
+async function queryChesapeakeVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CHESAPEAKE_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num}%${stem}%' AND ASMT_TOTAL>0`,
+  );
+  url.searchParams.set("outFields", CHESAPEAKE_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupChesapeakeVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Chesapeake VA parcels (ASMT_TOTAL)";
+  try {
+    const attrs =
+      (await queryChesapeakeVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CHESAPEAKE_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CHESAPEAKE_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CHESAPEAKE_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "ASMT_TOTAL")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Chesapeake VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "MAP_PARCEL") ?? readAttr(attrs, "PARNO");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const zip = readAttr(attrs, "ADDRESSZIP");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "OWNER") != null &&
+      String(readAttr(attrs, "OWNER")).trim().length >= 2
+        ? String(readAttr(attrs, "OWNER")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "CONSIDERATION"));
+    const saleRaw = readAttr(attrs, "TRANSFER");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DEEDBK");
+    const page = readAttr(attrs, "DEEDPG");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "chesapeake-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Chesapeake TRANSFER / CONSIDERATION / deed",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "CALCACREAGE"));
+    const use = readAttr(attrs, "PROPCLASS");
+    const legal = readAttr(attrs, "LEGAL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Chesapeake",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, CHESAPEAKE, VA${
+                zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""
+              }`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Chesapeake ASMT_TOTAL — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.cityofchesapeake.net/government/city-departments/departments/Real-Estate-Assessor.htm",
+        imapLabel: idStr
+          ? `Chesapeake parcel ${idStr}`
+          : "Chesapeake Real Estate Assessor",
+        method:
+          "Address then envelope/point on Common_Layers/Parcels MapServer/0 (ASMT_TOTAL + sale).",
+        disclaimer:
+          "Chesapeake assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Chesapeake Real Estate Assessor.",
+        ownerName: owner,
+        legalDescription:
+          legal != null ? String(legal).trim() : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Chesapeake VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -65871,6 +66050,29 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("WILLIAMSBURG CITY")));
   if (jamesCityVaHint) {
     return lookupJamesCityVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Chesapeake VA before Virginia Beach. Independent city.
+  const chesapeakeVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("CHESAPEAKE") ||
+      addr.includes("CHESAPEAKE") ||
+      /\b2332[0-5]\b/.test(addr) ||
+      (input.lng >= -76.45 &&
+        input.lng <= -76.05 &&
+        input.lat >= 36.55 &&
+        input.lat <= 36.85 &&
+        !county.includes("VIRGINIA BEACH") &&
+        !county.includes("NORFOLK") &&
+        !county.includes("PORTSMOUTH") &&
+        !county.includes("SUFFOLK") &&
+        !addr.includes("VIRGINIA BEACH") &&
+        !addr.includes("NORFOLK") &&
+        !addr.includes("PORTSMOUTH") &&
+        !addr.includes("SUFFOLK")));
+  if (chesapeakeVaHint) {
+    return lookupChesapeakeVa(input.lat, input.lng, input.address);
   }
 
 

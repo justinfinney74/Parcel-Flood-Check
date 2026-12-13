@@ -5713,3 +5713,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline York currTotalVal. Newport News and Hampton are not routed to this county layer.
+
+## 2026-12-13 — Chesapeake VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChesapeakeVa` ASMT_TOTAL + sale; Chesapeake routing before Virginia Beach |
+
+### Data-sourcing methods
+- Chesapeake Common_Layers/Parcels MapServer/0 — ADDRESS then envelope/point. ASMT_TOTAL, land/building assessments, owner, consideration, transfer date, deed book/page.
+- Smoke: 1320 Clearwater Ln → MAP_PARCEL 0618003002660, ASMT_TOTAL **$620,700**, owner ALLEN WILLIAM R & ELIZABETH M TRUSTEES. Virginia Beach and York protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Chesapeake ASMT_TOTAL.
