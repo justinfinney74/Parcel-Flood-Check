@@ -4707,6 +4707,8 @@ No formula change.
 - Shawnee AppraisalDataPro TOTVAL, Sedgwick parcels TotVal, Douglas KS Orion TotalValue, Riley TotalVal18 still live.
 - Johnson County KS AIMS `ParcelValue` FeatureServer still HTTP 200 but current extract is Macon/Bibb GA situs and Georgia geometry — Overland Park address/envelope miss. AIMS Property MapServer is token-required (`Secure/Property`). Hub FreeData2 has no parcel values.
 - Sioux Falls city Property MapServer/1 is reachable with User-Agent (owner/address/TAG) but publishes no assessed values; city TAGs are absent from Minnehaha AssessedValues.
+- Elk County KS DASC ORKA `EK_Parcels` MapServer/0 publishes `FINALTOTAL`/`FINALLAND`/`FINALBUILDING`/`OWNER1`/`PROPERTYADDRESS`. Wired before Shawnee fallback.
+- Wyandotte UGMAPS parcels publish owner/situs only (no assessed-value fields).
 
 ### Premium / scoring
 No formula change.

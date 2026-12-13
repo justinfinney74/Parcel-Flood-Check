@@ -48480,6 +48480,168 @@ function lincolnQualified(
   return readAttr(attrs, `Parcel.${key}`) ?? readAttr(attrs, key);
 }
 
+/** Elk County KS ORKA EK_Parcels — FINALTOTAL + OWNER1. */
+const ELK_KS_PARCELS_URL =
+  "https://dascservices.kansasgis.org/arcgis/rest/services/ORKA/EK_Parcels/MapServer/0/query";
+const ELK_KS_OUT_FIELDS =
+  "KSPID,PROPERTYADDRESS,CITY,FINALTOTAL,FINALLAND,FINALBUILDING,OWNER1,LEGALDESCRIPTION,ACRES,QUICKREFID";
+
+async function queryElkKsByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ELK_KS_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `FINALTOTAL>0 AND UPPER(PROPERTYADDRESS) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", ELK_KS_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "FINALTOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupElkKs(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Elk County KS ORKA parcels (FINALTOTAL)";
+  try {
+    const attrs =
+      (await queryElkKsByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ELK_KS_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ELK_KS_OUT_FIELDS,
+          where: "FINALTOTAL>0",
+          resultRecordCount: 5,
+          orderByFields: "FINALTOTAL DESC",
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(ELK_KS_PARCELS_URL, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Elk County KS parcel matched this address/point.",
+      };
+    }
+    const market = num(readAttr(attrs, "FINALTOTAL"));
+    const land = num(readAttr(attrs, "FINALLAND"));
+    const bldg = num(readAttr(attrs, "FINALBUILDING"));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const pin = readAttr(attrs, "KSPID") ?? readAttr(attrs, "QUICKREFID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROPERTYADDRESS");
+    const ownerRaw = readAttr(attrs, "OWNER1");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const legalRaw = readAttr(attrs, "LEGALDESCRIPTION");
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const acres = num(readAttr(attrs, "ACRES"));
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd ? undefined : "Elk County KS parcel matched; FINALTOTAL unavailable.",
+      data: marketUsd
+        ? {
+            county: "Elk",
+            regionCode: "KS",
+            parcelId: idStr,
+            situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || bldg != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Elk FINALTOTAL).`
+                    : "Elk County KS FINALTOTAL — educational, not a listing price.",
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse: null,
+            yearBuilt: null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: null,
+            lastSaleDate: null,
+            deedBook: null,
+            deedPage: null,
+            imapUrl: "https://dascservices.kansasgis.org/arcgis/rest/services/ORKA/EK_Parcels/MapServer",
+            imapLabel: idStr ? `Elk KS ${idStr}` : "Elk County KS Appraiser",
+            method:
+              "PROPERTYADDRESS then envelope/point on DASC ORKA EK_Parcels (FINALTOTAL + OWNER1).",
+            disclaimer:
+              "Elk County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Elk County Appraiser.",
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: "elk-ks-owner",
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef: null,
+                    source: "Elk KS OWNER1",
+                  },
+                ]
+              : [],
+            priorSaleHistory: [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Elk County KS parcel request failed",
+    };
+  }
+}
+
 async function lookupLincolnSd(
   lat: number,
   lng: number,
@@ -54599,6 +54761,24 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.9);
     if (sedgwickKsHint) {
       return lookupSedgwickKs(input.lat, input.lng, input.address);
+    }
+    const elkKsHint =
+      county.includes("ELK") ||
+      addr.includes("HOWARD") ||
+      addr.includes("MOLINE") ||
+      addr.includes("LONGTON") ||
+      addr.includes("GRENOLA") ||
+      addr.includes("FALL RIVER") ||
+      /\b6734[9]\b/.test(addr) ||
+      /\b6735[2-3]\b/.test(addr) ||
+      /\b6734[6]\b/.test(addr) ||
+      /\b6704[7]\b/.test(addr) ||
+      (input.lng >= -96.27 &&
+        input.lng <= -96.25 &&
+        input.lat >= 37.46 &&
+        input.lat <= 37.48);
+    if (elkKsHint) {
+      return lookupElkKs(input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }
