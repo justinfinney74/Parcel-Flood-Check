@@ -3373,3 +3373,21 @@ No formula change.
 - City-hint remaining metros on `0c91f7e`: 21/21 counties, 0 route fails.
 - After this patch: Key Largo routes Monroe (`8 Golf Village Dr` **$195k**); Atlantic Beach Duval Health `825 Sailfish Dr` **$70k**; Largo Pinellas `11420 Cimarron Cir` **$225k**; Key West `1009 Whitehead St` **$456k**.
 - `npm run build` green.
+
+## 2026-12-13 — North Port / Mount Dora remaining-metro routing
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Sarasota routing for North Port / Venice ZIPs and bbox; Lake `32756/32757` Mount Dora ahead of Orange `32757`; situs city/direction mismatch flags for Health merge |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. North Port previously skipped when geocode city was blank because Sarasota matching only used `3423x` and a tight bbox. Health MapServer/57 plus Sarasota ParcelHosted now return North Port owner/legal/sale.
+- Mount Dora `32757` previously matched Orange’s `32757` ZIP band when geocode city was blank. Lake now owns that ZIP.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- North Port `1667 Justica St` Sarasota owner JONES SEAN R sale **$248k**.
+- Mount Dora now Lake: `1487 East First Ave` legal MOUNT DORA LAKE FRANKLIN PARK; `1515 Summit Ave` **$205k**.
+- Winter Park `1371 Lyndale Blvd` Orange **$1.3M**; Palmetto `2705 E 6th Ave` **$95k**; Dunedin `1462 Fairway Dr` **$175k**.
+- `npm run build` green.
