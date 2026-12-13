@@ -5147,3 +5147,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LXXXI: Montgomery KS building area and class
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared Kansas value lookup maps optional `livingAreaField` and `landUseField`. Montgomery Schneider parcels now map `BuildingSqFt` and `Class`. |
+
+### Data-sourcing methods
+- Montgomery County KS Schneider `MontgomeryCountyKS_WFS` already supplied `Value`, `SalePrice`, and `YearBuilt`. This pass maps unused `BuildingSqFt` and `Class`. Sampled `BuildingSqFt` values stay well below lot area, so they are treated as building area rather than lot square feet.
+- Harvey `SQ_FT`, Atchison `SqFt`, and Clark `TotalSqft` track lot area on sampled rows and are not mapped as living area.
+- Smoke: `1701 W Main St, Independence, KS` Value 134430, BuildingSqFt 1986, sale 188000, TNA PROPERTIES. `1704 W Main St, Independence, KS` Value 118110, BuildingSqFt 2860. Jefferson and Omaha protect lookups stayed on the prior parcels.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

@@ -51189,6 +51189,8 @@ type KsValueCounty = {
   pageField?: string;
   acresField?: string;
   yearBuiltField?: string;
+  livingAreaField?: string;
+  landUseField?: string;
   extraWhere?: string;
   outFields: string;
   sourceLabel: string;
@@ -51296,6 +51298,10 @@ async function lookupKsValueCounty(
     const yearBuilt = cfg.yearBuiltField
       ? num(readAttr(attrs, cfg.yearBuiltField))
       : null;
+    const livingArea = cfg.livingAreaField
+      ? num(readAttr(attrs, cfg.livingAreaField))
+      : null;
+    const landUseRaw = cfg.landUseField ? readAttr(attrs, cfg.landUseField) : null;
     return {
       status: marketUsd ? "ok" : "unavailable",
       source,
@@ -51329,10 +51335,14 @@ async function lookupKsValueCounty(
               },
             ],
             acres: acres != null && acres > 0 ? acres : null,
-            landUse: null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
             yearBuilt:
               yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
-            livingAreaSqft: null,
+            livingAreaSqft:
+              livingArea != null && livingArea > 0 ? Math.round(livingArea) : null,
             lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
             lastSaleDate: saleDate,
             deedBook,
@@ -51930,8 +51940,10 @@ const MONTGOMERY_KS: KsValueCounty = {
   pageField: "Page",
   acresField: "GIS_Acres",
   yearBuiltField: "YearBuilt",
+  livingAreaField: "BuildingSqFt",
+  landUseField: "Class",
   outFields:
-    "ParcelID,KSPID,Situs,SitusCity,OwnerName,LegalDesc,Value,SalePrice,SaleDate,Book,Page,GIS_Acres,YearBuilt",
+    "ParcelID,KSPID,Situs,SitusCity,OwnerName,LegalDesc,Value,SalePrice,SaleDate,Book,Page,GIS_Acres,YearBuilt,BuildingSqFt,Class",
   sourceLabel: "Montgomery County KS Schneider parcels (Value)",
 };
 
