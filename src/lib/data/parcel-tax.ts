@@ -50470,6 +50470,180 @@ async function lookupScottIa(
   }
 }
 
+/** Lancaster County / Lincoln NE TaxParcels — CNTASSDVAL. */
+const LANCASTER_NE_PARCELS_URL =
+  "https://gis.lincoln.ne.gov/public/rest/services/Assessor/TaxParcels/FeatureServer/0/query";
+const LANCASTER_NE_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,CNTASSDVAL,CNTTXBLVAL,RESYRBLT,RESFLRAREA,PRPRTYDSCRP,CLASSDSCRP,USEDSCRP,GIS_AREA";
+
+async function queryLancasterNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LANCASTER_NE_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num} %${stem}%' AND CNTASSDVAL>0`,
+  );
+  url.searchParams.set("outFields", LANCASTER_NE_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLancasterNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lancaster County NE TaxParcels (CNTASSDVAL)";
+  try {
+    const attrs =
+      (await queryLancasterNeByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LANCASTER_NE_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LANCASTER_NE_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LANCASTER_NE_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const assd = attrs ? num(readAttr(attrs, "CNTASSDVAL")) : null;
+    if (!attrs || assd == null || assd <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lancaster County NE parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const marketUsd = Math.round(assd);
+    const taxable = num(readAttr(attrs, "CNTTXBLVAL"));
+    const owner1 = readAttr(attrs, "OWNERNME1");
+    const owner2 = readAttr(attrs, "OWNERNME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const yb = num(readAttr(attrs, "RESYRBLT"));
+    const sqft = num(readAttr(attrs, "RESFLRAREA"));
+    const use = readAttr(attrs, "USEDSCRP") ?? readAttr(attrs, "CLASSDSCRP");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "lancaster-ne-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lancaster OWNERNME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lancaster",
+        regionCode: "NE",
+        parcelId: idStr,
+        situsAddress:
+          site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+        assessedUsd: marketUsd,
+        taxableUsd:
+          taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd:
+              taxable != null && taxable > 0 ? Math.round(taxable) : marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Lancaster CNTASSDVAL — educational current assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://orion.lancaster.ne.gov/",
+        imapLabel: idStr
+          ? `Lancaster County parcel ${idStr}`
+          : "Lancaster County Assessor",
+        method:
+          "SITEADDRESS then envelope/point on Lancaster TaxParcels FeatureServer/0 (CNTASSDVAL).",
+        disclaimer:
+          "Lancaster County assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Lancaster County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          readAttr(attrs, "PRPRTYDSCRP") != null
+            ? String(readAttr(attrs, "PRPRTYDSCRP")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Lancaster County NE parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62539,6 +62713,27 @@ async function lookupParcelTaxAdapters(input: {
       return lookupSedgwickKs(input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
+  }
+
+  // Lancaster / Lincoln NE before Douglas Omaha default.
+  const lancasterNeHint =
+    input.regionCode === "NE" &&
+    (county.includes("LANCASTER") ||
+      addr.includes("LINCOLN") ||
+      addr.includes("WAVERLY") ||
+      addr.includes("HICKMAN") ||
+      addr.includes("FIRTH") ||
+      /\b685[0-9]{2}\b/.test(addr) ||
+      /\b68462\b/.test(addr) ||
+      /\b68336\b/.test(addr) ||
+      (input.lng >= -97.0 &&
+        input.lng <= -96.45 &&
+        input.lat >= 40.55 &&
+        input.lat <= 41.05 &&
+        !county.includes("DOUGLAS") &&
+        !addr.includes("OMAHA")));
+  if (lancasterNeHint) {
+    return lookupLancasterNe(input.lat, input.lng, input.address);
   }
 
   if (input.regionCode === "NE") {
