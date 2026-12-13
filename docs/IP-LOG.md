@@ -4581,3 +4581,28 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt ou
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Scotts Valley/Aptos assessed REST missing; Mendocino unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
+
+## 2026-12-13 — Scotts Valley, Hanford, and San Bruno city assessed unlocks
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupScottsValleyCa` public parcel viewer Land+Improvements+Adjusted_Net_Taxable_Value |
+| `src/lib/data/parcel-tax.ts` | `lookupHanfordCa` EnerGov LAND_VAL+STRUCT_VAL+NET_VAL/owner/sale date |
+| `src/lib/data/parcel-tax.ts` | `lookupSanBrunoCa` ParcelsWeb LandValue+ImprovementValue+NetValue/owner/sale |
+| `src/lib/data/parcel-tax.ts` | Routing: Scotts Valley before Santa Cruz city; San Bruno after SF; Hanford before Fresno bbox |
+
+### Data-sourcing methods
+- Scotts Valley public AGOL `PUBLIC_Scotts_Valley_Parcel_Viewer_V26_06_15_WFL1` Parcel Data/3 publishes Land+Improvements+Adjusted_Net_Taxable_Value+PrimaryOwner. Address layer/1 joins SITNUMBER+SITSTREET to APNNODASH. Land>0: 5,125 of 5,471.
+- Hanford `City_of_Hanford_EnerGov_WFL1/FeatureServer/7` publishes LAND_VAL+STRUCT_VAL+NET_VAL+OWNER_NAME+DOC_DATE. STREET_NBR is space-padded. Land>0: 19,015 of 19,101. Assessed uses land+structure(+grow/fixed); taxable uses NET_VAL. Kings County Parcel_view remains acreage-only. Fresno bbox previously stole Hanford `803 W Julia Way`.
+- San Bruno city `Parcels/FeatureServer/0` ParcelsWeb publishes LandValue+ImprovementValue+NetValue+Owner1+LastSaleAmount. Land>0: 14,070 of 14,623. San Mateo County ACRE/Common FeatureServers still omit LANDVALUE.
+- Gap hunt: Gilroy `Parcels_view` situs/year only. CDTFA `*_Roll_Year` services remain BOE TRA/change polygons. SLO County parcels APN/assmt only. Marin BaseMap still owner/situs. Alpine 22/23 public update situs-only. Amador RestrictedLandValue only. Siskiyou/Stanislaus/Sutter/Yuba/Mendocino/Mono/Lassen public parcels still lack assessed $. Watsonville portal search returns solution templates, no TaxParcel service. Arcata Parcel_Public owner/situs only.
+
+### Samples
+- Scotts Valley `225 Mt Hermon Rd` → APN 021-021-28 Adjusted_Net_Taxable_Value 3677616 / owner SPRING LAKES PARK.
+- Hanford `803 W Julia Way` → APN 007420019000 land 72828 + structure 190081 = 262909 / net 119636 / owner KLEINKNECHT, CHRISTOPHER A. No longer Fresno.
+- San Bruno `1900 Jenevein Ave` → APN 020212140 NetValue 1300000 / owner LEI YUN / LI XUERONG / last sale 1600000.
+- Santa Cruz `410 High St` and San Francisco city hall still route to prior adapters.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.

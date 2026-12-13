@@ -47184,6 +47184,529 @@ async function lookupSloCityCa(
   }
 }
 
+/** Scotts Valley CA — public parcel viewer Land+Improvements+Adjusted_Net_Taxable_Value. */
+const SCOTTS_VALLEY_CA_PARCELS_URL =
+  "https://services6.arcgis.com/B40wkQx76bHpW2GH/arcgis/rest/services/PUBLIC_Scotts_Valley_Parcel_Viewer_V26_06_15_WFL1/FeatureServer/3/query";
+const SCOTTS_VALLEY_CA_ADDRESS_URL =
+  "https://services6.arcgis.com/B40wkQx76bHpW2GH/arcgis/rest/services/PUBLIC_Scotts_Valley_Parcel_Viewer_V26_06_15_WFL1/FeatureServer/1/query";
+const SCOTTS_VALLEY_CA_OUT_FIELDS =
+  "APN,APNNODASH,PrimaryOwner,Land,Improvements,Adjusted_Net_Taxable_Value,TaxYear,BldgYearBuilt,BldgMainArea,ACRES,UseCode,City";
+
+function scottsValleyCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "Adjusted_Net_Taxable_Value")) ?? 0;
+  const land = num(readAttr(attrs, "Land")) ?? 0;
+  const impr = num(readAttr(attrs, "Improvements")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupScottsValleyCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Scotts Valley CA Parcel Viewer (Land+Improvements+Adjusted_Net_Taxable_Value)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs: Record<string, unknown> | null = null;
+    let situsFromAddress: string | null = null;
+    if (parts && stem) {
+      const addrHit = await queryArcgisWhereBest(
+        SCOTTS_VALLEY_CA_ADDRESS_URL,
+        `SITNUMBER='${numStr}' AND UPPER(SITSTREET) LIKE '%${stem}%'`,
+        "APNNODASH,ADDRESS,SITCITY,SITZIP",
+        () => 1,
+      );
+      const apn = addrHit ? readAttr(addrHit, "APNNODASH") : null;
+      if (apn != null && String(apn).trim()) {
+        const apnEsc = String(apn).trim().replace(/'/g, "''");
+        attrs = await queryArcgisWhereBest(
+          SCOTTS_VALLEY_CA_PARCELS_URL,
+          `APNNODASH='${apnEsc}'`,
+          SCOTTS_VALLEY_CA_OUT_FIELDS,
+          scottsValleyCaScore,
+        );
+        const addrText = readAttr(addrHit ?? {}, "ADDRESS");
+        situsFromAddress =
+          addrText != null && String(addrText).trim()
+            ? String(addrText).replace(/\s+/g, " ").trim()
+            : null;
+      }
+    }
+    if (!attrs || scottsValleyCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SCOTTS_VALLEY_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && scottsValleyCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Scotts Valley parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN") ?? readAttr(attrs, "APNNODASH");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Improvements"));
+    const net = num(readAttr(attrs, "Adjusted_Net_Taxable_Value"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const city = readAttr(attrs, "City");
+    const situs =
+      [
+        situsFromAddress,
+        city != null ? String(city).trim() : "Scotts Valley",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "PrimaryOwner");
+    const yearBuilt = num(readAttr(attrs, "BldgYearBuilt"));
+    const sqft = num(readAttr(attrs, "BldgMainArea"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "UseCode");
+    const taxYear = num(readAttr(attrs, "TaxYear"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Cruz",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: taxYear,
+        history: [
+          {
+            year: taxYear,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Scotts Valley assessed).`
+                : "Scotts Valley Adjusted_Net_Taxable_Value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.scottsvalley.gov/",
+        imapLabel: parcelId
+          ? `Scotts Valley APN ${parcelId}`
+          : "Scotts Valley parcel viewer",
+        method:
+          "Address APN join then valued point on public Scotts Valley Parcel Viewer — Land+Improvements+Adjusted_Net_Taxable_Value (~5.1k Land>0). City extract; Santa Cruz County parcels remain value-less.",
+        disclaimer:
+          "Scotts Valley Land/Improvements/Adjusted_Net_Taxable_Value are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Scotts Valley parcel request failed",
+    };
+  }
+}
+
+/** Hanford CA — EnerGov Hanford Parcels LAND_VAL+STRUCT_VAL+NET_VAL. */
+const HANFORD_CA_PARCELS_URL =
+  "https://services3.arcgis.com/xJA6NTvwhTUZnE2Z/arcgis/rest/services/City_of_Hanford_EnerGov_WFL1/FeatureServer/7/query";
+const HANFORD_CA_OUT_FIELDS =
+  "APN,OWNER_NAME,STREET_NBR,STREET_DIR,STREET_NAM,STREET_TYP,SPACE_APT,COMMUNITY,LAND_VAL,STRUCT_VAL,GROW_VAL,FIXED_VAL,NET_VAL,SALE_PRICE,DOC_DATE,YR_BUILT,TOT_LIV_SP,ACRES,USE_CODE";
+
+function hanfordCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND_VAL")) ?? 0;
+  const impr = num(readAttr(attrs, "STRUCT_VAL")) ?? 0;
+  const net = num(readAttr(attrs, "NET_VAL")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+function hanfordCaDate(raw: unknown): string | null {
+  const ms = num(raw);
+  if (ms == null || ms < Date.UTC(1950, 0, 1)) return null;
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+async function lookupHanfordCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Hanford CA EnerGov Parcels (LAND_VAL+STRUCT_VAL+NET_VAL)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            HANFORD_CA_PARCELS_URL,
+            `STREET_NBR LIKE '%${numStr}%' AND UPPER(STREET_NAM) LIKE '%${stem}%'`,
+            HANFORD_CA_OUT_FIELDS,
+            hanfordCaScore,
+          )
+        : null;
+    if (!attrs || hanfordCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        HANFORD_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && hanfordCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hanford parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VAL"));
+    const impr = num(readAttr(attrs, "STRUCT_VAL"));
+    const grow = num(readAttr(attrs, "GROW_VAL")) ?? 0;
+    const fixed = num(readAttr(attrs, "FIXED_VAL")) ?? 0;
+    const roll =
+      land != null || impr != null
+        ? (land ?? 0) + (impr ?? 0) + grow + fixed
+        : null;
+    const net = num(readAttr(attrs, "NET_VAL"));
+    const assessedUsd = roll != null && roll > 0 ? roll : net;
+    const taxableUsd = net != null && net > 0 ? net : assessedUsd;
+    const situs =
+      [
+        [
+          readAttr(attrs, "STREET_NBR"),
+          readAttr(attrs, "STREET_DIR"),
+          readAttr(attrs, "STREET_NAM"),
+          readAttr(attrs, "STREET_TYP"),
+          readAttr(attrs, "SPACE_APT"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        "Hanford",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "OWNER_NAME");
+    const yearBuilt = num(readAttr(attrs, "YR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOT_LIV_SP"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "USE_CODE");
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "DOC_DATE"));
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : pickOwnerName(attrs);
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "hanford-energov-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Hanford EnerGov OWNER_NAME / DOC_DATE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Kings",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          taxableUsd != null && taxableUsd > 0 ? taxableUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              taxableUsd != null && taxableUsd > 0 ? taxableUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · net $${net?.toLocaleString() ?? "—"} (Hanford assessed).`
+                : "Hanford NET_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.cityofhanfordca.com/",
+        imapLabel: parcelId ? `Hanford APN ${parcelId}` : "Hanford parcels",
+        method:
+          "STREET_NBR+STREET_NAM then valued point on Hanford EnerGov/7 — LAND_VAL+STRUCT_VAL (~19k Land>0). Kings County Parcel_view remains acreage-only.",
+        disclaimer:
+          "Hanford land/structure/net values are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Hanford parcel request failed",
+    };
+  }
+}
+
+/** San Bruno CA — city ParcelsWeb LandValue+ImprovementValue+NetValue. */
+const SAN_BRUNO_CA_PARCELS_URL =
+  "https://services2.arcgis.com/iLsFVn6d1pmqKEfA/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const SAN_BRUNO_CA_OUT_FIELDS =
+  "APN,Owner1,Owner2,SitusStreetNo,SitusDirection,SitusStreetName,SitusStreetType,SitusStreetUnit,SitusCity,LandValue,ImprovementValue,NetValue,LastSaleAmount,DateOfLastSale,YearBuilt,LotArea,LandUse,LegalDescription";
+
+function sanBrunoCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetValue")) ?? 0;
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovementValue")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupSanBrunoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of San Bruno CA ParcelsWeb (LandValue+ImprovementValue+NetValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SAN_BRUNO_CA_PARCELS_URL,
+            `SitusStreetNo='${numStr}' AND UPPER(SitusStreetName) LIKE '%${stem}%'`,
+            SAN_BRUNO_CA_OUT_FIELDS,
+            sanBrunoCaScore,
+          )
+        : null;
+    if (!attrs || sanBrunoCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SAN_BRUNO_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && sanBrunoCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Bruno parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const net = num(readAttr(attrs, "NetValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [
+        [
+          readAttr(attrs, "SitusStreetNo"),
+          readAttr(attrs, "SitusDirection"),
+          readAttr(attrs, "SitusStreetName"),
+          readAttr(attrs, "SitusStreetType"),
+          readAttr(attrs, "SitusStreetUnit"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        readAttr(attrs, "SitusCity") != null
+          ? String(readAttr(attrs, "SitusCity")).trim()
+          : "San Bruno",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const o1 = readAttr(attrs, "Owner1");
+    const o2 = readAttr(attrs, "Owner2");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const lotSqft = num(readAttr(attrs, "LotArea"));
+    const landUseRaw = readAttr(attrs, "LandUse");
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const salePrice = num(readAttr(attrs, "LastSaleAmount"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "DateOfLastSale"));
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "san-bruno-parcelsweb-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "San Bruno Owner1 / DateOfLastSale",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Mateo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (San Bruno assessed).`
+                : "San Bruno NetValue — educational, not a listing price.",
+          },
+        ],
+        acres:
+          lotSqft != null && lotSqft > 0
+            ? Math.round((lotSqft / 43560) * 1000) / 1000
+            : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sanbruno.ca.gov/",
+        imapLabel: parcelId ? `San Bruno APN ${parcelId}` : "San Bruno parcels",
+        method:
+          "SitusStreetNo+SitusStreetName then valued point on San Bruno ParcelsWeb — LandValue+ImprovementValue+NetValue (~14k Land>0). San Mateo County FeatureServers remain APN/situs-only.",
+        disclaimer:
+          "San Bruno LandValue/ImprovementValue/NetValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "San Bruno parcel request failed",
+    };
+  }
+}
+
 /** City of Santa Clara CA — GP_new Land Parcels LANDVAL+IMPVAL+TOTTAXVAL. */
 const SANTA_CLARA_CITY_CA_PARCELS_URL =
   "https://map.santaclaraca.gov/maps/rest/services/LAYERS/GP_new/MapServer/1/query";
@@ -58074,6 +58597,19 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSfAssessor(input.lat, input.lng, input.address);
   }
 
+  // San Bruno city extract — San Mateo County FeatureServers remain APN/situs-only.
+  const sanBrunoCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SAN BRUNO") ||
+      /\b94066\b/.test(addr) ||
+      (input.lng >= -122.46 &&
+        input.lng <= -122.39 &&
+        input.lat >= 37.60 &&
+        input.lat <= 37.64));
+  if (sanBrunoCaHint) {
+    return lookupSanBrunoCa(input.lat, input.lng, input.address);
+  }
+
   // Orange before LA/Riverside: Santa Ana/Anaheim/Irvine 926–928 must not hit LA or Corona 92879.
   const orangeCaHint =
     input.regionCode === "CA" &&
@@ -58278,6 +58814,20 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.85));
   if (laCountyHint) {
     return lookupLaCounty(input.lat, input.lng, input.address);
+  }
+
+  // Scotts Valley city extract before Santa Cruz city / Monterey neighbor skip.
+  const scottsValleyCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SCOTTS VALLEY") ||
+      /\b95066\b/.test(addr) ||
+      /\b95067\b/.test(addr) ||
+      (input.lng >= -122.06 &&
+        input.lng <= -121.96 &&
+        input.lat >= 37.03 &&
+        input.lat <= 37.08));
+  if (scottsValleyCaHint) {
+    return lookupScottsValleyCa(input.lat, input.lng, input.address);
   }
 
   // Santa Cruz city extract also covers Capitola/Soquel bleed; county layer stays value-less.
@@ -58611,6 +59161,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.55));
   if (maderaCaHint) {
     return lookupMaderaCa(input.lat, input.lng, input.address);
+  }
+
+  // Hanford before Fresno: Kings County sits inside the broad Fresno bbox.
+  const hanfordCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("HANFORD") ||
+      /\b93230\b/.test(addr) ||
+      /\b93232\b/.test(addr) ||
+      (county.includes("KINGS") &&
+        input.lng >= -119.70 &&
+        input.lng <= -119.60 &&
+        input.lat >= 36.30 &&
+        input.lat <= 36.38) ||
+      (!county.includes("FRESNO") &&
+        !county.includes("TULARE") &&
+        input.lng >= -119.70 &&
+        input.lng <= -119.60 &&
+        input.lat >= 36.30 &&
+        input.lat <= 36.38));
+  if (hanfordCaHint) {
+    return lookupHanfordCa(input.lat, input.lng, input.address);
   }
 
   // Fresno after Visalia/Madera: Clovis/Fresno/Sanger/Reedley belt.
