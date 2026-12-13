@@ -46889,6 +46889,53 @@ function marinCaLayerUrl(id: number): string {
   return `${MARIN_CA_CITY_BASE}/${id}/query`;
 }
 
+/** Countywide Marin parcel roll, including unincorporated. BaseMap still omits values. */
+const MARIN_CA_PARCEL_ALL_URL =
+  "https://gis.marinpublic.com/arcgis/rest/services/DPW/ProcessTest_background/MapServer/4/query";
+const MARIN_CA_PARCEL_ALL_FIELDS =
+  "PropID,Parcel,LandValue,ImprovedValue,MailToName1,MailToName2,PublicOwnerNameStandard,Jurisdiction,UseCdDesc,Formatted,HN,Street,Suffix,ZipCode,Acres,RecordationDate";
+
+async function lookupMarinParcelAll(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  const street = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+  const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+  let attrs =
+    parts && street
+      ? await queryArcgisWhereBest(
+          MARIN_CA_PARCEL_ALL_URL,
+          `HN=${numStr} AND UPPER(Street) LIKE '%${street}%' AND UPPER(Formatted) LIKE '${numStr} %'`,
+          MARIN_CA_PARCEL_ALL_FIELDS,
+          marinCaScore,
+        )
+      : null;
+  if (!attrs || marinCaScore(attrs) <= 0) {
+    const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+      MARIN_CA_PARCEL_ALL_URL,
+      lat,
+      lng,
+    );
+    const pointStreet = String(
+      readAttr(pointAttrs ?? {}, "Formatted") ??
+        readAttr(pointAttrs ?? {}, "Street") ??
+        "",
+    ).toUpperCase();
+    if (
+      pointAttrs &&
+      marinCaScore(pointAttrs) > 0 &&
+      (!street || pointStreet.includes(street))
+    ) {
+      attrs = pointAttrs;
+    } else if (!attrs && pointAttrs && (!street || pointStreet.includes(street))) {
+      attrs = pointAttrs;
+    }
+  }
+  return attrs;
+}
+
 function marinCaCandidateLayers(address: string): number[] {
   const addr = address.toUpperCase();
   const hits = MARIN_CA_CITY_LAYERS.filter((layer) =>
@@ -46903,24 +46950,46 @@ async function lookupMarinCa(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source =
-    "Marin County CA CityPolicy city parcels (LandValue+ImprovedValue + owner)";
+    "Marin County CA parcels (LandValue+ImprovedValue + owner)";
   try {
     const parts = parseStreetParts(address);
-    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const street = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
     const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
     const layers = marinCaCandidateLayers(address);
+    const situsMatches = (row: Record<string, unknown> | null): boolean => {
+      if (!row || !street) return false;
+      const situs = String(
+        readAttr(row, "SitusFormatted") ??
+          readAttr(row, "SitusFormattedCity") ??
+          readAttr(row, "Formatted") ??
+          readAttr(row, "Street") ??
+          "",
+      ).toUpperCase();
+      const house = String(numStr);
+      return (
+        situs.includes(street) &&
+        (situs.startsWith(`${house} `) || situs.startsWith(`${house},`))
+      );
+    };
     let attrs: Record<string, unknown> | null = null;
-    if (parts && stem) {
+    if (parts && street) {
       for (const id of layers) {
         const hit = await queryArcgisWhereBest(
           marinCaLayerUrl(id),
-          `UPPER(SitusFormatted) LIKE '${numStr}%${stem}%'`,
+          `UPPER(SitusFormatted) LIKE '${numStr} %${street}%'`,
           MARIN_CA_OUT_FIELDS,
           marinCaScore,
         );
-        if (hit && marinCaScore(hit) > marinCaScore(attrs ?? {})) attrs = hit;
+        if (hit && situsMatches(hit) && marinCaScore(hit) > marinCaScore(attrs ?? {})) {
+          attrs = hit;
+        }
         if (attrs && marinCaScore(attrs) > 0 && layers.length === 1) break;
       }
+    }
+    if (!attrs || marinCaScore(attrs) <= 0 || !situsMatches(attrs)) {
+      const countyAttrs = await lookupMarinParcelAll(lat, lng, address);
+      if (countyAttrs && marinCaScore(countyAttrs) > 0) attrs = countyAttrs;
+      else if (!attrs) attrs = countyAttrs;
     }
     if (!attrs || marinCaScore(attrs) <= 0) {
       for (const id of layers) {
@@ -46929,21 +46998,21 @@ async function lookupMarinCa(
           lat,
           lng,
         );
-        if (pointAttrs && marinCaScore(pointAttrs) > 0) {
+        if (pointAttrs && situsMatches(pointAttrs) && marinCaScore(pointAttrs) > 0) {
           attrs = pointAttrs;
           break;
         }
-        if (!attrs && pointAttrs) attrs = pointAttrs;
+        if (!attrs && pointAttrs && situsMatches(pointAttrs)) attrs = pointAttrs;
       }
     }
     if (!attrs) {
       return {
         status: "unavailable",
         source,
-        note: "No Marin incorporated-city parcel matched this address/point.",
+        note: "No Marin parcel matched this address/point.",
       };
     }
-    const parcelIdRaw = readAttr(attrs, "Prop_ID");
+    const parcelIdRaw = readAttr(attrs, "Prop_ID") ?? readAttr(attrs, "PropID");
     const parcelId =
       parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
     const land = num(readAttr(attrs, "LandValue"));
@@ -46952,13 +47021,28 @@ async function lookupMarinCa(
       land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
     const situs =
       [
-        readAttr(attrs, "SitusFormattedCity") ?? readAttr(attrs, "SitusFormatted"),
+        readAttr(attrs, "SitusFormattedCity") ??
+          readAttr(attrs, "SitusFormatted") ??
+          readAttr(attrs, "Formatted"),
+        readAttr(attrs, "Jurisdiction"),
       ]
         .map((v) => (v != null ? String(v).trim() : ""))
         .filter(Boolean)
         .join(", ") || null;
-    const ownerRaw = readAttr(attrs, "Owner");
-    const landUseRaw = readAttr(attrs, "UseDescription");
+    const ownerRaw =
+      readAttr(attrs, "Owner") ??
+      readAttr(attrs, "MailToName1") ??
+      readAttr(attrs, "PublicOwnerNameStandard");
+    const owner2 = readAttr(attrs, "Owner2") ?? readAttr(attrs, "MailToName2");
+    const ownerName =
+      [ownerRaw, owner2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const landUseRaw =
+      readAttr(attrs, "UseDescription") ?? readAttr(attrs, "UseCdDesc");
+    const acres = num(readAttr(attrs, "Acres"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "RecordationDate"));
     return {
       status: "ok",
       source,
@@ -46992,7 +47076,7 @@ async function lookupMarinCa(
                 : "Marin CityPolicy LandValue+ImprovedValue — educational, not a listing price.",
           },
         ],
-        acres: null,
+        acres: acres != null && acres > 0 ? acres : null,
         landUse:
           landUseRaw != null && String(landUseRaw).trim()
             ? String(landUseRaw).trim()
@@ -47000,7 +47084,7 @@ async function lookupMarinCa(
         yearBuilt: null,
         livingAreaSqft: null,
         lastSalePriceUsd: null,
-        lastSaleDate: null,
+        lastSaleDate: saleDate,
         deedBook: null,
         deedPage: null,
         imapUrl: "https://www.marincounty.org/depts/ar",
@@ -47008,13 +47092,10 @@ async function lookupMarinCa(
           ? `Marin Prop_ID ${parcelId}`
           : "Marin County Assessor",
         method:
-          "City-name layer then SitusFormatted / point on MarinMap CityPolicy/1–11. Incorporated cities only (~64k LandValue>0). County BaseMap still lacks assessed $.",
+          "CityPolicy city layers first, then HN+Street / point on public PARCEL_ALL — LandValue+ImprovedValue (~90.9k LandValue>0), including unincorporated Marin. County BaseMap still lacks assessed $.",
         disclaimer:
-          "Marin LandValue/ImprovedValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is incorporated cities, not unincorporated Marin.",
-        ownerName:
-          ownerRaw != null && String(ownerRaw).trim()
-            ? String(ownerRaw).trim()
-            : pickOwnerName(attrs),
+          "Marin LandValue/ImprovedValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: ownerName || null,
         legalDescription: pickLegalDescription(attrs),
         ownershipHistory: [],
         priorSaleHistory: [],
@@ -59915,7 +59996,9 @@ async function lookupParcelTaxAdapters(input: {
       /\b9362[0]\b/.test(addr) ||
       /\b9363[5]\b/.test(addr) ||
       /\b9366[15]\b/.test(addr) ||
-      (input.lng >= -121.15 &&
+      (!/(?:^|,\s*)MADERA\s*,/.test(addr) &&
+        !/(?:^|,\s*)MADERA\s+CA\b/.test(addr) &&
+        input.lng >= -121.15 &&
         input.lng <= -120.0 &&
         input.lat >= 36.7 &&
         input.lat <= 37.55));
@@ -59927,7 +60010,8 @@ async function lookupParcelTaxAdapters(input: {
   const maderaCaHint =
     input.regionCode === "CA" &&
     (county.includes("MADERA") ||
-      addr.includes("MADERA") ||
+      /(?:^|,\s*)MADERA\s*,/.test(addr) ||
+      /(?:^|,\s*)MADERA\s+CA\b/.test(addr) ||
       addr.includes("OAKHURST") ||
       addr.includes("CHOWCHILLA") ||
       addr.includes("COARSEGOLD") ||
@@ -60231,9 +60315,12 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "CA" &&
     (county.includes("YOLO") ||
       addr.includes("WEST SACRAMENTO") ||
-      addr.includes("WOODLAND") ||
-      addr.includes("DAVIS") ||
-      addr.includes("WINTERS") ||
+      /\bWOODLAND\s*,/.test(addr) ||
+      /\bWOODLAND\s+CA\b/.test(addr) ||
+      /\bDAVIS\s*,/.test(addr) ||
+      /\bDAVIS\s+CA\b/.test(addr) ||
+      /\bWINTERS\s*,/.test(addr) ||
+      /\bWINTERS\s+CA\b/.test(addr) ||
       /\b9560[5]\b/.test(addr) ||
       /\b9561[26]\b/.test(addr) ||
       /\b9561[8]\b/.test(addr) ||
@@ -60288,18 +60375,33 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("TIBURON") ||
       addr.includes("BELVEDERE") ||
       addr.includes("ROSS CA") ||
+      addr.includes("KENTFIELD") ||
+      addr.includes("GREENBRAE") ||
+      addr.includes("POINT REYES") ||
+      addr.includes("INVERNESS") ||
+      addr.includes("OLEMA") ||
+      addr.includes("BOLINAS") ||
+      addr.includes("STINSON") ||
+      addr.includes("NICASIO") ||
+      addr.includes("WOODACRE") ||
+      addr.includes("LAGUNITAS") ||
+      addr.includes("FOREST KNOLLS") ||
+      addr.includes("DILLON BEACH") ||
       /\b9490[13]\b/.test(addr) ||
-      /\b9492[05]\b/.test(addr) ||
-      /\b9493[09]\b/.test(addr) ||
-      /\b9493[0]\b/.test(addr) ||
-      /\b9493[9]\b/.test(addr) ||
-      /\b9494[1579]\b/.test(addr) ||
-      /\b9495[7]\b/.test(addr) ||
+      /\b9492[0459]\b/.test(addr) ||
+      /\b9493[03789]\b/.test(addr) ||
+      /\b9494[015679]\b/.test(addr) ||
+      /\b9495[06]\b/.test(addr) ||
       /\b9496[05]\b/.test(addr) ||
-      (input.lng >= -122.75 &&
-        input.lng <= -122.4 &&
+      (input.lng >= -123.05 &&
+        input.lng <= -122.35 &&
         input.lat >= 37.8 &&
-        input.lat <= 38.2));
+        input.lat <= 38.32 &&
+        !addr.includes("PETALUMA") &&
+        !addr.includes("SANTA ROSA") &&
+        !addr.includes("SONOMA") &&
+        !addr.includes("COTATI") &&
+        !addr.includes("PENNGROVE")));
   if (marinCaHint) {
     return lookupMarinCa(input.lat, input.lng, input.address);
   }

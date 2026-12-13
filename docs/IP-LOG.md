@@ -4652,3 +4652,29 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos/Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — Marin countywide PARCEL_ALL assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarinParcelAll` public PARCEL_ALL LandValue+ImprovedValue/owner/situs |
+| `src/lib/data/parcel-tax.ts` | `lookupMarinCa` falls back to PARCEL_ALL when city layers miss or street does not match |
+| `src/lib/data/parcel-tax.ts` | Routing: Marin covers unincorporated place names and a wider coastal bbox; Yolo/Madera city tokens no longer match street names |
+
+### Data-sourcing methods
+- Marin public `gis.marinpublic.com/.../DPW/ProcessTest_background/MapServer/4` PARCEL_ALL publishes LandValue+ImprovedValue+MailToName1/2+Formatted+HN+Street. LandValue>0: 90,907. Unincorporated rows: 28,777. County BaseMap/13 still omits assessed fields even though a LandValue where-count can succeed.
+- CityPolicy layers stay first for incorporated cities. Fallback requires house number plus street stem so `531 WOODLAND` does not match `531 REDWOOD`, and point fallbacks must match the street.
+- Yolo hint previously matched `WOODLAND RD` in Kentfield and returned a Yolo parcel. Madera hint previously matched `CORTE MADERA`. Both now require the city token. Merced bbox no longer covers a Madera city address.
+- Retry gaps: Knox KGIS 401; Ventura queries still fail; San Benito Tyler TLS timeout and Open_Data_Parcels situs-only; Foster City still 403 here; Daly City Parcels_Public_AGOL layer 3 is APN/situs/zoning only; Santa Cruz county AGOL Assessor_Parcels and Real_Property_Parcels still lack assessed $; downtown Watsonville is outside the Santa Cruz city extract; Mendocino `gis.mendocinocounty.org` DNS fails here and the `.gov` host returns the GIS portal HTML; gis14 Humboldt thematic remains non-CA.
+
+### Samples
+- Point Reyes Station `60 Kyleswood Pl` → PropID 114-171-05 land 600495 + improved 666549 = 1267044 / owner VEZIE ERIC & / VEZIE MARALEE.
+- Kentfield `531 Woodland Rd` → PropID 074-192-23 sum 2716942. No longer routed to Yolo.
+- Greenbrae `270 Bretano Way` → PropID 070-133-08 sum 1149120.
+- Larkspur `1 Larkspur Plaza Dr` → PropID 022-240-11 sum 12734400.
+- Corte Madera `19 Pixley Ave` → PropID 024-261-12 sum 914644. No longer routed to Madera.
+- Woodland `300 First St` still returns Yolo 579477. Merced `678 W 18th St` still returns 31719345.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Foster City CountyParcels 403 from this VM; Daly City/Millbrae/Redwood City/San Carlos assessed REST missing; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville downtown assessed REST missing; Mendocino host unreachable from this VM; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
