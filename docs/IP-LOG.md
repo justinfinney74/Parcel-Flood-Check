@@ -5610,3 +5610,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Spotsylvania land + building sum. Independent Fredericksburg City is not routed to this county layer.
+
+## 2026-12-13 — Rutherford County TN parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRutherfordTn` TotalValue + TotalAssessedValue; Murfreesboro routing before Williamson |
+
+### Data-sourcing methods
+- Rutherford Addresses MapServer/0 — FormattedLocation then envelope/point. Headline TotalValue appraisal; assessedUsd is TotalAssessedValue. Owner, sale price/date, year built, finished area.
+- Smoke: 3317 Cornerstone Dr → GISLINK 101G F 04412, appraisal **$385,800**, assessed $96,450, owner BARNES JAMES & IMOSA. Williamson Brentwood and Nashville protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Rutherford appraisal; disclose Tennessee assessed fraction.
