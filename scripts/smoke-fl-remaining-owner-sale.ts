@@ -44,6 +44,7 @@ const CASES: Array<{ county: string; address: string }> = [
   { county: "Pinellas", address: "100 Park Place Blvd, Clearwater, FL 33759" },
   { county: "Polk", address: "228 S Massachusetts Ave, Lakeland, FL 33801" },
   { county: "Polk", address: "23535 US Highway 27, Lake Wales, FL 33859" },
+  { county: "Seminole", address: "316 Fairfield Dr, Sanford, FL 32771" },
   { county: "Sarasota", address: "1660 Ringling Blvd, Sarasota, FL 34236" },
   { county: "Sarasota", address: "1400 Blvd of the Arts, Sarasota, FL 34236" },
   { county: "Volusia", address: "123 W Indiana Ave, DeLand, FL 32720" },

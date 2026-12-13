@@ -13097,7 +13097,16 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   ) {
     return "PINELLAS";
   }
-  if (n === "LAKELAND" || n === "BARTOW") return "POLK";
+  if (
+    n === "LAKELAND" ||
+    n === "BARTOW" ||
+    n === "LAKE WALES" ||
+    n === "WINTER HAVEN" ||
+    n === "HAINES CITY" ||
+    n === "AUBURNDALE"
+  ) {
+    return "POLK";
+  }
   if (n === "DELAND" || n === "DAYTONA BEACH" || n === "DAYTONA") return "VOLUSIA";
   if (REMAINING_FL_HEALTH[n]) return n;
   return null;
@@ -33893,9 +33902,29 @@ async function lookupParcelTaxAdapters(input: {
     return lookupBrevard(input.lat, input.lng, input.address);
   }
 
+  const polkFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("POLK") ||
+      addr.includes("LAKELAND") ||
+      addr.includes("WINTER HAVEN") ||
+      addr.includes("HAINES CITY") ||
+      addr.includes("BARTOW") ||
+      addr.includes("AUBURNDALE") ||
+      addr.includes("LAKE WALES") ||
+      county.includes("LAKE WALES") ||
+      /\b338[0-9]{2}\b/.test(addr) ||
+      // Polk County approx bbox
+      (input.lng >= -82.15 &&
+        input.lng <= -81.35 &&
+        input.lat >= 27.55 &&
+        input.lat <= 28.35));
+  if (polkFlHint) {
+    return lookupPolkFl(input.lat, input.lng, input.address);
+  }
+
   const lakeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("LAKE") ||
+    ((county.includes("LAKE") && !county.includes("LAKE WALES")) ||
       addr.includes("LEESBURG") ||
       addr.includes("CLERMONT") ||
       addr.includes("EUSTIS") ||
@@ -33910,25 +33939,6 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 29.15));
   if (lakeFlHint) {
     return lookupLakeFl(input.lat, input.lng, input.address);
-  }
-
-  const polkFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("POLK") ||
-      addr.includes("LAKELAND") ||
-      addr.includes("WINTER HAVEN") ||
-      addr.includes("HAINES CITY") ||
-      addr.includes("BARTOW") ||
-      addr.includes("AUBURNDALE") ||
-      addr.includes("LAKE WALES") ||
-      /\b338[0-9]{2}\b/.test(addr) ||
-      // Polk County approx bbox
-      (input.lng >= -82.15 &&
-        input.lng <= -81.35 &&
-        input.lat >= 27.55 &&
-        input.lat <= 28.35));
-  if (polkFlHint) {
-    return lookupPolkFl(input.lat, input.lng, input.address);
   }
 
   const nassauFlHint =

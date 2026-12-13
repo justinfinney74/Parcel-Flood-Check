@@ -3327,7 +3327,7 @@ No formula change.
 - Florida Health EHWATER Parcels MapServer county extracts for the 20 counties **not** claimed by PR #10: Alachua/0, Bay/2, Broward/5, Charlotte/7, Collier/10, Duval/14, Escambia/15, Hillsborough/27, Lake/33, Lee/34, Manatee/39, Marion/40, Miami-Dade/42, Monroe/43, Orange/47, Palm Beach/49, Pinellas/51, Polk/52, Sarasota/57, Volusia/63.
 - Query: `PHY_ADDR1 LIKE` house# + street stem (cardinals skipped; zero-pad retry), else 4326 envelope; `CO_NO` guard; situs score prefers house# + stem + SALE_PRC.
 - Merge fills missing owner / S_LEGAL / priced SALE_PRC1/2 without replacing a county PA priced sale. Palm Beach PAO fetch-fail and Duval cadastral miss fall back to the Health extract.
-- Routing: exact remaining-county hint first; Pinellas `337xx`/Clearwater before Hillsborough bbox; Charlotte `3394x/3395x/3398x` + Port Charlotte before Lee `339xx`.
+- Routing: exact remaining-county hint first; Pinellas `337xx`/Clearwater before Hillsborough bbox; Charlotte `3394x/3395x/3398x` + Port Charlotte before Lee `339xx`; Polk before Lake so city hint `LAKE WALES` no longer matches Lake `county.includes("LAKE")`.
 - Skipped PR #10 claimed counties (Sumter/Highlands/Putnam/Levy/Franklin/Gadsden/Hardee/Hendry + earlier FDOR/CAMA/Health batches).
 
 ### Smoke
