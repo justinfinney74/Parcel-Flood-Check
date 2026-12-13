@@ -5456,3 +5456,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Story FullTotalValue.
+
+## 2026-12-13 — Gwinnett County GA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGwinnettGa` TOTVAL1; Lawrenceville/Duluth/Auburn routing before DeKalb |
+
+### Data-sourcing methods
+- Gwinnett BackgroundData MapServer/2 — STRNUM+STRNAME then envelope/point; TOTVAL1 total, derived 40% assessed, owner, legal, grantor/doc. Sale $ N/A. Alternate public host after gis3 403/timeouts.
+- Smoke: 2084 Blackberry Ln, Auburn GA 30011 → PIN 2004B001, TOTVAL1 $301,600, derived assessed $120,640, owner MCALISTER RAY MARK. DeKalb Doraville, Cobb Marietta, and Fulton Atlanta protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Gwinnett TOTVAL1; disclose derived 40% assessed.
