@@ -5558,3 +5558,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Chesterfield TotalAssessment.
+
+## 2026-12-13 — Hanover County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHanoverVa` LAND_VALUE + IMPROVEMENTS_VALUE; Ashland/Mechanicsville routing before Chesterfield |
+
+### Data-sourcing methods
+- Hanover Hanover_Parcels FeatureServer/0 — ADDRESS + ST_NAME then envelope/point; LAND_VALUE + IMPROVEMENTS_VALUE summed as assessed total; owner, legal, deed book/page, lot acres.
+- Alternate blocked-market retries this turn: Sacramento GIS ALL Parcels and Assessor MapServer have no assessed-value fields; Santa Clara public assessor page returned empty value tables; Louisville LOJIC open parcels remain IDs/geometry; Knox KGIS still 401/403; Johnson KS autocomplete returned HTTP 500 and valued Property services stay partner-restricted. Riverside county host still 403; the public CREST clip is Lake Elsinore-weighted and was not shipped as a county adapter.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hanover land + improvement sum.
