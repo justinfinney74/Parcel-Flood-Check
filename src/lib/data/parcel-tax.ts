@@ -48321,7 +48321,7 @@ async function queryShawneeKsByAddress(
   );
   url.searchParams.set(
     "outFields",
-    "PID,PARCELNUM,QUICKREFID,PADDRESS,PADDRESS2,LDVAL,BLDGVAL,TOTVAL,ACRES,LBCSFUNCTION,LBCSACTIVITY",
+    "PID,PARCELNUM,QUICKREFID,ONAME,PADDRESS,PADDRESS2,DBOOKPAGE,LDVAL,BLDGVAL,TOTVAL,ACRES,LBCSFUNCTION,LBCSACTIVITY,SUBS",
   );
   url.searchParams.set("returnGeometry", "false");
   url.searchParams.set("resultRecordCount", "8");
@@ -48507,6 +48507,23 @@ async function lookupShawneeKs(
     const site2 = readAttr(attrs, "PADDRESS2");
     const idStr = pid != null ? String(pid).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
+    const ownerRaw = readAttr(attrs, "ONAME");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const bookPageRaw = readAttr(attrs, "DBOOKPAGE");
+    const bookPage =
+      bookPageRaw != null &&
+      String(bookPageRaw).trim() &&
+      String(bookPageRaw).trim() !== "-"
+        ? String(bookPageRaw).trim()
+        : null;
+    const legal = pickLegalDescription(attrs) || (
+      readAttr(attrs, "SUBS") != null && String(readAttr(attrs, "SUBS")).trim() && String(readAttr(attrs, "SUBS")).trim() !== "-"
+        ? String(readAttr(attrs, "SUBS")).trim()
+        : null
+    );
     return {
       status: "ok",
       source,
@@ -48551,16 +48568,30 @@ async function lookupShawneeKs(
         livingAreaSqft: null,
         lastSalePriceUsd: null,
         lastSaleDate: null,
-        deedBook: null,
+        deedBook: bookPage,
         deedPage: null,
         imapUrl: "https://www.snco.us/ap/",
         imapLabel: idStr ? `Shawnee PID ${idStr}` : "Shawnee County Appraiser",
         method:
-          "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (LDVAL / BLDGVAL / TOTVAL; LBCSFUNCTION land-use).",
+          "Address (PADDRESS) then point query on AppraisalDataPro MapServer/4 (TOTVAL + ONAME + DBOOKPAGE).",
         disclaimer:
           "Shawnee TOTVAL is county appraised value for tax purposes — not a listing price or appraisal quote. Confirm with the Shawnee County Appraiser.",
-      ownerName: pickOwnerName(attrs),
-      legalDescription: pickLegalDescription(attrs),
+      ownerName: owner,
+      legalDescription: legal,
+      ownershipHistory: owner
+        ? [
+            {
+              id: "shawnee-ks-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: bookPage,
+              source: "Shawnee KS ONAME/DBOOKPAGE",
+            },
+          ]
+        : [],
+      priorSaleHistory: [],
       },
     };
   } catch (e) {
@@ -51295,6 +51326,23 @@ const HARVEY_KS: KsValueCounty = {
   outFields:
     "PIDNO,PropertyNu,SitusAddre,PriOwnerNa,LegalDescr,FLV,FBV,FTV,PRIOR_FV,TotalAcres,ThisExtrac",
   sourceLabel: "Harvey County KS CRS parcels (FTV)",
+};
+
+const SALINE_KS: KsValueCounty = {
+  county: "Saline",
+  url: "https://services2.arcgis.com/cuBVqVP04yYSBGZ9/arcgis/rest/services/Parcels_1/FeatureServer/0/query",
+  situsField: "SITUSADDRE",
+  valueField: "TOTALVAL",
+  valueWhere: "TOTALVAL>0",
+  ownerField: "OWNERNAME",
+  legalField: "TRACT",
+  landField: "LANDVAL",
+  improvField: "BUILDVAL",
+  idField: "PID",
+  acresField: "CLACRE",
+  outFields:
+    "PID,QUICKREFID,SITUSADDRE,SITUSCITY,OWNERNAME,TRACT,SUBDIV,LANDVAL,BUILDVAL,TOTALVAL,CLACRE,PROPCL",
+  sourceLabel: "Saline County KS Parcels_1 (TOTALVAL)",
 };
 
 async function lookupLincolnSd(
@@ -57599,6 +57647,21 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.07);
     if (harveyKsHint) {
       return lookupKsValueCounty(HARVEY_KS, input.lat, input.lng, input.address);
+    }
+    const salineKsHint =
+      county.includes("SALINE") ||
+      addr.includes("SALINA") ||
+      addr.includes("ASSARIA") ||
+      addr.includes("GYPSUM") ||
+      addr.includes("BROOKVILLE") ||
+      /\b67401\b/.test(addr) ||
+      /\b67416\b/.test(addr) ||
+      (input.lng >= -97.65 &&
+        input.lng <= -97.55 &&
+        input.lat >= 38.82 &&
+        input.lat <= 38.86);
+    if (salineKsHint) {
+      return lookupKsValueCounty(SALINE_KS, input.lat, input.lng, input.address);
     }
     return lookupShawneeKs(input.lat, input.lng, input.address);
   }

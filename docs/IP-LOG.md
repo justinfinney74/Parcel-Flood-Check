@@ -4887,6 +4887,25 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXVIII: Saline KS TOTALVAL + Shawnee owner/deed
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Saline `Parcels_1` adapter (`TOTALVAL`/`LANDVAL`/`BUILDVAL` + `OWNERNAME`/`TRACT`); Shawnee AppraisalDataPro now requests `ONAME` and `DBOOKPAGE` |
+
+### Data-sourcing methods
+- Saline County public FeatureServer `Parcels_1` on the county ArcGIS org publishes situs, owner, legal tract, and current land/building/total values. Lookup uses `TOTALVAL>0` then envelope/point.
+- Shawnee public AppraisalDataPro already exposed `ONAME` and `DBOOKPAGE`; those fields were previously omitted from `outFields`, so owner/deed mapping now reads them directly. Sale price is still unpublished.
+- Wyandotte UGMAPS and Butler Appraisers Orion layers remain owner/situs only on this pass.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 
