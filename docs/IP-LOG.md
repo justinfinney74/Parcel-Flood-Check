@@ -5490,3 +5490,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Jefferson market; disclose ASSESSED_V.
+
+## 2026-12-13 — Contra Costa County CA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupContraCostaCa` LAND_VALUE + IMP_VAL; Concord/Walnut Creek/Martinez routing before Alameda |
+
+### Data-sourcing methods
+- Contra Costa CCMAP Assessment_Parcels_ArcPro MapServer/0 — S_STR_NBR+S_STR_NM then envelope/point; LAND_VALUE+IMP_VAL Prop 13 assessed. Owner names not published.
+- Smoke: 120 Main St, Martinez CA 94553 → APN 372104019, LAND_VALUE $243,744 + IMP_VAL $192,037 = $435,781. Alameda Oakland and SF City Hall protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing owner names.
