@@ -5354,3 +5354,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Davenport totval; disclose last deed amount when present.
+
+## 2026-12-13 — Lancaster County NE parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLancasterNe` CNTASSDVAL; Lincoln/Waverly routing before Douglas Omaha default |
+
+### Data-sourcing methods
+- Lincoln/Lancaster Assessor TaxParcels FeatureServer/0 — SITEADDRESS then envelope/point; CNTASSDVAL, owner, year built, living area. Sale $ N/A.
+- Smoke: 6705 W Van Dorn St, Lincoln NE 68532 → PARCELID 0301101001000, CNTASSDVAL $502,000, owner FYE, BOBBIE. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Lancaster CNTASSDVAL.
