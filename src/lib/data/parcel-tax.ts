@@ -13081,6 +13081,12 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   if (n === "GAINESVILLE") return "ALACHUA";
   if (n === "PANAMA CITY" || n === "PANAMA CITY BEACH") return "BAY";
   if (n === "PORT CHARLOTTE" || n === "PUNTA GORDA") return "CHARLOTTE";
+  if (n === "LAKE CITY") return "COLUMBIA";
+  if (n === "ORANGE PARK") return "CLAY";
+  if (n === "PALM COAST" || n === "BUNNELL" || n === "FLAGLER BEACH") {
+    return "FLAGLER";
+  }
+  if (n === "BAY HARBOR ISLANDS" || n === "BAY HARBOR") return "MIAMI-DADE";
   if (n === "NAPLES" || n === "MARCO ISLAND") return "COLLIER";
   if (n === "PENSACOLA") return "ESCAMBIA";
   if (n === "TAVARES" || n === "LEESBURG" || n === "CLERMONT") return "LAKE";
@@ -33754,7 +33760,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const orangeFlHint =
     input.regionCode === "FL" &&
-    (county.includes("ORANGE") ||
+    ((county.includes("ORANGE") && !county.includes("ORANGE PARK")) ||
       addr.includes("ORLANDO") ||
       addr.includes("WINTER PARK") ||
       addr.includes("APOPKA") ||
@@ -33781,11 +33787,15 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ATLANTIC BEACH") ||
       addr.includes("NEPTUNE BEACH") ||
       /\b322[0-9]{2}\b/.test(addr) ||
-      // Duval / Jacksonville metro approx
+      // Duval / Jacksonville metro approx — Orange Park is Clay, not Duval
       (input.lng >= -81.9 &&
         input.lng <= -81.35 &&
         input.lat >= 30.1 &&
-        input.lat <= 30.55));
+        input.lat <= 30.55 &&
+        !county.includes("CLAY") &&
+        !county.includes("ORANGE PARK") &&
+        !addr.includes("ORANGE PARK") &&
+        !/\b3207[3]\b/.test(addr)));
   if (duvalHint) {
     return lookupDuval(input.lat, input.lng, input.address);
   }
@@ -33854,12 +33864,19 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("NEW SMYRNA") ||
       addr.includes("PORT ORANGE") ||
       addr.includes("EDGEWATER") ||
-      /\b321[0-9]{2}\b/.test(addr) ||
-      // Volusia approx bbox
+      (/\b321[0-9]{2}\b/.test(addr) &&
+        !/\b3213[0-9]\b/.test(addr) &&
+        !/\b3216[0-9]\b/.test(addr) &&
+        !addr.includes("PALM COAST") &&
+        !addr.includes("FLAGLER BEACH") &&
+        !addr.includes("BUNNELL")) ||
+      // Volusia approx bbox — exclude Flagler north of 29.35 already
       (input.lng >= -81.45 &&
         input.lng <= -80.85 &&
         input.lat >= 28.75 &&
-        input.lat <= 29.35));
+        input.lat <= 29.35 &&
+        !county.includes("FLAGLER") &&
+        !addr.includes("PALM COAST")));
   if (volusiaHint) {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
@@ -33924,7 +33941,9 @@ async function lookupParcelTaxAdapters(input: {
 
   const lakeFlHint =
     input.regionCode === "FL" &&
-    ((county.includes("LAKE") && !county.includes("LAKE WALES")) ||
+    ((county.includes("LAKE") &&
+      !county.includes("LAKE WALES") &&
+      !county.includes("LAKE CITY")) ||
       addr.includes("LEESBURG") ||
       addr.includes("CLERMONT") ||
       addr.includes("EUSTIS") ||
@@ -34032,7 +34051,7 @@ async function lookupParcelTaxAdapters(input: {
 
   const bayFlHint =
     input.regionCode === "FL" &&
-    (county.includes("BAY") ||
+    ((county.includes("BAY") && !county.includes("BAY HARBOR")) ||
       addr.includes("PANAMA CITY") ||
       addr.includes("LYNN HAVEN") ||
       addr.includes("CALLAWAY") ||
@@ -34121,25 +34140,6 @@ async function lookupParcelTaxAdapters(input: {
     return lookupEscambiaFl(input.lat, input.lng, input.address);
   }
 
-  const stLucieFlHint =
-    input.regionCode === "FL" &&
-    (county.includes("ST LUCIE") ||
-      county.includes("ST. LUCIE") ||
-      county.includes("SAINT LUCIE") ||
-      addr.includes("FORT PIERCE") ||
-      addr.includes("PORT ST LUCIE") ||
-      addr.includes("PORT SAINT LUCIE") ||
-      /\b3494[0-9]\b/.test(addr) ||
-      /\b3495[0-9]\b/.test(addr) ||
-      /\b3498[0-9]\b/.test(addr) ||
-      (input.lng >= -80.65 &&
-        input.lng <= -80.2 &&
-        input.lat >= 27.15 &&
-        input.lat <= 27.55));
-  if (stLucieFlHint) {
-    return lookupStLucieFl(input.lat, input.lng, input.address);
-  }
-
   const martinFlHint =
     input.regionCode === "FL" &&
     (county.includes("MARTIN") ||
@@ -34154,6 +34154,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 27.25));
   if (martinFlHint) {
     return lookupMartinFl(input.lat, input.lng, input.address);
+  }
+
+  const stLucieFlHint =
+    input.regionCode === "FL" &&
+    (county.includes("ST LUCIE") ||
+      county.includes("ST. LUCIE") ||
+      county.includes("SAINT LUCIE") ||
+      addr.includes("FORT PIERCE") ||
+      addr.includes("PORT ST LUCIE") ||
+      addr.includes("PORT SAINT LUCIE") ||
+      /\b3494[0-9]\b/.test(addr) ||
+      (/\b3495[0-9]\b/.test(addr) && !/\b3495[67]\b/.test(addr)) ||
+      /\b3498[0-9]\b/.test(addr) ||
+      (input.lng >= -80.65 &&
+        input.lng <= -80.2 &&
+        input.lat >= 27.15 &&
+        input.lat <= 27.55));
+  if (stLucieFlHint) {
+    return lookupStLucieFl(input.lat, input.lng, input.address);
   }
 
   const santaRosaFlHint =
@@ -34751,6 +34770,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("MIAMI") ||
       addr.includes("CORAL GABLES") ||
       addr.includes("MIAMI BEACH") ||
+      addr.includes("BAY HARBOR") ||
+      county.includes("BAY HARBOR") ||
       // Miami-Dade approx bbox
       (input.lng >= -80.9 &&
         input.lng <= -80.05 &&
