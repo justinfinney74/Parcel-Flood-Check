@@ -50644,6 +50644,206 @@ async function lookupLancasterNe(
   }
 }
 
+/** Fairfax County VA — MAR address → PIN → ParcelPLUS APRTOT. */
+const FAIRFAX_VA_MAR_URL =
+  "https://www.fairfaxcounty.gov/gispub2/rest/services/GIS/MasterAddressRepository/FeatureServer/0/query";
+const FAIRFAX_VA_PARCEL_URL =
+  "https://www.fairfaxcounty.gov/gispub1/rest/services/GIS/ParcelPlusAssessedValues/MapServer/0/query";
+const FAIRFAX_VA_OUT_FIELDS = "PIN,PARID,TAXYR,APRLAND,APRBLDG,APRTOT,PRITOT,LUC,FLAG4_DESC";
+
+async function queryFairfaxVaParcelByPin(
+  pin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = pin.replace(/'/g, "''");
+  const url = new URL(FAIRFAX_VA_PARCEL_URL);
+  url.searchParams.set("where", `PIN='${safe}' OR PARID='${safe}'`);
+  url.searchParams.set("outFields", FAIRFAX_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryFairfaxVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FAIRFAX_VA_MAR_URL);
+  url.searchParams.set(
+    "where",
+    `STREET_NUM='${parts.num.replace(/'/g, "''")}' AND UPPER(STREET_NAME) LIKE '${stem}%'`,
+  );
+  url.searchParams.set(
+    "outFields",
+    "PARCEL_PIN,ADDRESS_1,STREET_NUM,STREET_NAME,STREET_TYPE,CITY,ZIP",
+  );
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    for (const f of json.features ?? []) {
+      const pin = readAttr(f.attributes, "PARCEL_PIN");
+      if (pin == null || !String(pin).trim()) continue;
+      const parcel = await queryFairfaxVaParcelByPin(String(pin).trim());
+      if (!parcel) continue;
+      return { ...parcel, ...f.attributes };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupFairfaxVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Fairfax County VA ParcelPLUS assessed values (APRTOT)";
+  try {
+    let attrs = await queryFairfaxVaByAddress(address);
+    if (!attrs) {
+      const geom =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          FAIRFAX_VA_PARCEL_URL,
+          lat,
+          lng,
+          {
+            outFields: FAIRFAX_VA_OUT_FIELDS,
+            resultRecordCount: 5,
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          FAIRFAX_VA_PARCEL_URL,
+          lat,
+          lng,
+        ));
+      attrs = geom;
+    }
+    const apr = attrs ? num(readAttr(attrs, "APRTOT")) : null;
+    if (!attrs || apr == null || apr <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Fairfax County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "PARID") ?? readAttr(attrs, "PARCEL_PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS_1");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).trim() : null,
+      zip != null ? `VA ${String(zip).trim().slice(0, 5)}` : "VA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(apr);
+    const land = num(readAttr(attrs, "APRLAND"));
+    const bldg = num(readAttr(attrs, "APRBLDG"));
+    const prior = num(readAttr(attrs, "PRITOT"));
+    const year = num(readAttr(attrs, "TAXYR"));
+    const luc = readAttr(attrs, "LUC");
+    const exempt = readAttr(attrs, "FLAG4_DESC");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fairfax",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} (Fairfax APRTOT).${prior != null ? ` Prior year $${Math.round(prior).toLocaleString()}.` : ""}`
+                : "Fairfax APRTOT — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          [luc, exempt]
+            .filter((x) => x != null && String(x).trim())
+            .map((x) => String(x).trim())
+            .join(" · ") || null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.fairfaxcounty.gov/taxes/real-estate",
+        imapLabel: idStr
+          ? `Fairfax County parcel ${idStr}`
+          : "Fairfax County Tax Administration",
+        method:
+          "MAR STREET_NUM+STREET_NAME → PARCEL_PIN, then ParcelPLUS Assessed Values APRTOT. Envelope/point fallback on ParcelPLUS.",
+        disclaimer:
+          "Fairfax County APRTOT assessed values are educational public records — not a listing price, appraisal, or insurance quote. Owner names are not on this GIS extract. Confirm with Fairfax County Tax Administration.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Fairfax County VA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62112,6 +62312,39 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.86));
   if (alexandriaVaHint) {
     return lookupAlexandriaVa(input.lat, input.lng, input.address);
+  }
+
+  // Fairfax County VA before remaining VA skip. Alexandria already handled.
+  const fairfaxVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("FAIRFAX") ||
+      addr.includes("FAIRFAX") ||
+      addr.includes("RESTON") ||
+      addr.includes("HERNDON") ||
+      addr.includes("MCLEAN") ||
+      addr.includes("MC LEAN") ||
+      addr.includes("VIENNA") ||
+      addr.includes("ANNANDALE") ||
+      addr.includes("SPRINGFIELD") ||
+      addr.includes("BURKE") ||
+      addr.includes("CHANTILLY") ||
+      addr.includes("CENTREVILLE") ||
+      addr.includes("FALLS CHURCH") && county.includes("FAIRFAX") ||
+      /\b220[0-9]{2}\b/.test(addr) ||
+      /\b2210[0-9]\b/.test(addr) ||
+      /\b2212[0-9]\b/.test(addr) ||
+      /\b2215[0-3]\b/.test(addr) ||
+      (input.lng >= -77.55 &&
+        input.lng <= -77.05 &&
+        input.lat >= 38.6 &&
+        input.lat <= 39.05 &&
+        !county.includes("ARLINGTON") &&
+        !county.includes("LOUDOUN") &&
+        !county.includes("PRINCE WILLIAM") &&
+        !addr.includes("ARLINGTON") &&
+        !addr.includes("ALEXANDRIA")));
+  if (fairfaxVaHint) {
+    return lookupFairfaxVa(input.lat, input.lng, input.address);
   }
 
   const orleansLaHint =
