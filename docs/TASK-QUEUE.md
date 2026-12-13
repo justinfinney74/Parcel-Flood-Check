@@ -65,7 +65,7 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 | Worker | bcId | Status | Coverage |
 |--------|------|--------|----------|
 | Hunt remaining market layers | `bc-8514ec9d-e853-5060-a4e4-87330399f79f` | **in_progress** (fresh restart 2026-12-11; prior `bc-a69fc8ab-…` abandoned) | Open-web GIS hunt: Escambia myescambia + Monroe Current_Parcels wired; Douglas NE owner/legal deepen; CO OIT Public Parcels for 17 missing counties. Baker/Seminole still FL statewide-only (no county FS). |
-| PR3 remaining market hunt | `bc-35deeb19-e7ec-5d5c-841e-84fe6dbc05ee` | **in_progress** | Sidecar on `cursor/market-layers-escambia-monroe-232d`. Tip `055026e`. Wiring Eureka Humboldt sphere LAND+IMPR and Inyo TotalVal. |
+| PR3 remaining market hunt | `bc-35deeb19-e7ec-5d5c-841e-84fe6dbc05ee` | **in_progress** | Sidecar on `cursor/market-layers-escambia-monroe-232d`. Tip `c57b851`. Wiring Mariposa Parcels_with_Value Land+Structure. |
 | Hunt remaining market layers (old) | `bc-a69fc8ab-56bc-51b6-b950-4f318a505a57` | **abandoned** | Superseded by fresh run above. |
 | Hunt remaining 10 markets | `bc-de56e32d-febc-5a02-93e0-17fa6852f295` | **done** | Assessor/market-layer remaining-markets hunt finished. |
 | Hunt remaining-9 evac layers | (finished) | **done** | Local-evac remaining-9 permanently documented-none; do not re-hunt. |
@@ -238,3 +238,4 @@ When Justin adds work by voice or text, **append it here** immediately. Agents w
 - **2026-12-13** — Retry unblock: wired **Merced** Value_by_FeeParcel sumTotal (address FeeParcel join), **Tulare countywide** Public_Parcels LAND_VAL+IMP_VAL, **Santa Cruz city** Basemap AdjustedNetValue/owner. Camden/Alleghany PARVAL still empty; Knox KGIS 401 and IMPACT COUNTY_ID=47 count 0; Sac/Humboldt/Ventura/San Mateo/Marin county assessed REST still missing.
 - **2026-12-13** — Wired **Marin incorporated cities** CityPolicy LandValue+ImprovedValue/owner, **SLO city** EnerGov land+imp/owner, **Santa Clara city** GP_new TOTTAXVAL. Marin unincorporated / Santa Clara County / SLO County still uncovered. Camden/Alleghany OneMap landval still 0; Mendocino county host DNS fail.
 - **2026-12-13** — Humboldt retry: wired **Eureka** OpenGov LAND+IMPR/owner (~17k). Wired **Inyo** ParcelsPublic TotalVal (~12k). Ventura county queries still 500; Ventura AGOL quarterly APN-only; Amador/Colusa/Siskiyou/Trinity/Yuba/Sutter/Stanislaus/San Benito public layers still no assessed $.
+- **2026-12-13** — Wired **Mariposa** Parcels_with_Value Land+Homesite+Structure (~13.3k Land>0). Kings/Mono/Lassen public parcels still no assessed $. Watchdog: board not idle; no sidecar relaunch.

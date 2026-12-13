@@ -47644,6 +47644,150 @@ async function lookupInyoCa(
   }
 }
 
+/** Mariposa County CA — Parcels_with_Value Land+Homesite+Structure. */
+const MARIPOSA_CA_PARCELS_URL =
+  "https://services2.arcgis.com/wEula7SYiezXcdRv/arcgis/rest/services/Parcels_with_Value/FeatureServer/0/query";
+const MARIPOSA_CA_OUT_FIELDS =
+  "APN,APN_D,AddressStreet,AddressCity,AddressZip,Land,Homesite,Structure,Improvement,Acres";
+
+function mariposaCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "Land")) ?? 0;
+  const homesite = num(readAttr(attrs, "Homesite")) ?? 0;
+  const structure = num(readAttr(attrs, "Structure")) ?? 0;
+  const improvement = num(readAttr(attrs, "Improvement")) ?? 0;
+  return land + homesite + Math.max(structure, improvement);
+}
+
+async function lookupMariposaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Mariposa County CA Parcels_with_Value (Land+Homesite+Structure)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            MARIPOSA_CA_PARCELS_URL,
+            `UPPER(AddressStreet) LIKE '${numStr}%${stem}%'`,
+            MARIPOSA_CA_OUT_FIELDS,
+            mariposaCaScore,
+          )
+        : null;
+    if (!attrs || mariposaCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MARIPOSA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && mariposaCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Mariposa County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_D") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const homesite = num(readAttr(attrs, "Homesite"));
+    const structure = num(readAttr(attrs, "Structure"));
+    const improvement = num(readAttr(attrs, "Improvement"));
+    const impr =
+      structure != null || improvement != null
+        ? Math.max(structure ?? 0, improvement ?? 0)
+        : null;
+    const assessedUsd =
+      land != null || homesite != null || impr != null
+        ? (land ?? 0) + (homesite ?? 0) + (impr ?? 0)
+        : null;
+    const situs =
+      [
+        readAttr(attrs, "AddressStreet"),
+        readAttr(attrs, "AddressCity"),
+        readAttr(attrs, "AddressZip"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const acres = num(readAttr(attrs, "Acres"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Mariposa",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · homesite $${homesite?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Mariposa assessed).`
+                : "Mariposa Land+Structure — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mariposacounty.org/87/Assessor",
+        imapLabel: parcelId
+          ? `Mariposa APN ${parcelId}`
+          : "Mariposa County Assessor",
+        method:
+          "AddressStreet then valued point on Parcels_with_Value/FeatureServer/0 — Land+Homesite+Structure (~13.3k Land>0). Owner name not on extract. AddressCity is often mailing city.",
+        disclaimer:
+          "Mariposa Land/Homesite/Structure are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Mariposa County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -57375,6 +57519,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.55));
   if (calaverasCaHint) {
     return lookupCalaverasCa(input.lat, input.lng, input.address);
+  }
+
+  // Mariposa before Tuolumne: El Portal 95318/95311 and Yosemite-west sit on the shared foothill belt.
+  const mariposaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MARIPOSA") ||
+      addr.includes("MARIPOSA") ||
+      addr.includes("COULTERVILLE") ||
+      addr.includes("HORNITOS") ||
+      addr.includes("CATHEYS VALLEY") ||
+      addr.includes("EL PORTAL") ||
+      /\b9533[8]\b/.test(addr) ||
+      /\b9531[18]\b/.test(addr) ||
+      /\b9532[5]\b/.test(addr) ||
+      /\b9534[5]\b/.test(addr) ||
+      /\b9538[9]\b/.test(addr) ||
+      (input.lng >= -120.4 &&
+        input.lng <= -119.2 &&
+        input.lat >= 37.3 &&
+        input.lat <= 37.9));
+  if (mariposaCaHint) {
+    return lookupMariposaCa(input.lat, input.lng, input.address);
   }
 
   const tuolumneCaHint =

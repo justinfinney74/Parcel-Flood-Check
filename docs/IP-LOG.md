@@ -4471,3 +4471,22 @@ Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed R
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved.
+
+## 2026-12-13 — Mariposa Parcels_with_Value assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMariposaCa` Parcels_with_Value Land+Homesite+Structure |
+| `src/lib/data/parcel-tax.ts` | Routing: Mariposa before Tuolumne (El Portal / foothill belt) |
+
+### Data-sourcing methods
+- Prior `Parcels_Public_View` was APN/situs only. Alternate public `services2.arcgis.com/wEula7SYiezXcdRv/.../Parcels_with_Value/FeatureServer/0` publishes Land+Homesite+Structure+Improvement (~14,338 parcels; 13,335 Land>0). AddressStreet LIKE then valued point. AddressCity is often mailing city, not situs.
+- Gap hunt: Kings Parcel_view still APN/beds only; Mono TaxParcels situs/zoning only; Lassen public parcels APN-only.
+
+### Samples
+- Mariposa `4421 Burl Drive` → APN 017-660-008-000 Land 115891 + Structure 128767 = 244658.
+- Inyo Bishop sample still TotalVal 490342.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen assessed REST missing.
