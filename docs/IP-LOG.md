@@ -4642,3 +4642,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LV: Kimball / Morrill / Perkins NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupKimballNe` 105; `lookupMorrillNe` 123; `lookupPerkinsNe` 135 via shared statewide helper; Perkins routed before Grant so Grant city / 69140 stays Perkins |
+
+### Data-sourcing methods
+- Kimball County NE (Kimball) — StatewideParcelsExternal County_ID=105.
+- Morrill County NE (Bridgeport) — StatewideParcelsExternal County_ID=123.
+- Perkins County NE (Grant) — StatewideParcelsExternal County_ID=135.
+- SD/KS flagship GIS endpoints still HTTP 200; remaining-county hunt continues after NE FIPS close-out.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

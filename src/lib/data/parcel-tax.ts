@@ -22422,6 +22422,57 @@ async function lookupKearneyNe(
   );
 }
 
+async function lookupKimballNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Kimball",
+      countyId: "105",
+      imapUrl: "https://www.kimballcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupMorrillNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Morrill",
+      countyId: "123",
+      imapUrl: "https://www.morrillcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupPerkinsNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Perkins",
+      countyId: "135",
+      imapUrl: "https://www.perkinscounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -55253,6 +55304,23 @@ async function lookupParcelTaxAdapters(input: {
     if (hookerNeHint) {
       return lookupHookerNe(input.lat, input.lng, input.address);
     }
+    const perkinsNeHint =
+      county.includes("PERKINS") ||
+      /\bGRANT,\s*NE\b/.test(addr) ||
+      addr.includes("MADRID") ||
+      addr.includes("VENANGO") ||
+      addr.includes("ELSIE") ||
+      /\b6914[0]\b/.test(addr) ||
+      /\b6915[0]\b/.test(addr) ||
+      /\b6916[9]\b/.test(addr) ||
+      /\b6913[4]\b/.test(addr) ||
+      (input.lng >= -101.73 &&
+        input.lng <= -101.72 &&
+        input.lat >= 40.84 &&
+        input.lat <= 40.85);
+    if (perkinsNeHint) {
+      return lookupPerkinsNe(input.lat, input.lng, input.address);
+    }
     const grantNeHint =
       county.includes("GRANT") ||
       addr.includes("HYANNIS") ||
@@ -55491,6 +55559,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.50);
     if (kearneyNeHint) {
       return lookupKearneyNe(input.lat, input.lng, input.address);
+    }
+    const kimballNeHint =
+      county.includes("KIMBALL") ||
+      addr.includes("KIMBALL") ||
+      addr.includes("BUSHNELL") ||
+      /\b6914[5]\b/.test(addr) ||
+      /\b6912[8]\b/.test(addr) ||
+      (input.lng >= -103.67 &&
+        input.lng <= -103.66 &&
+        input.lat >= 41.23 &&
+        input.lat <= 41.24);
+    if (kimballNeHint) {
+      return lookupKimballNe(input.lat, input.lng, input.address);
+    }
+    const morrillNeHint =
+      county.includes("MORRILL") ||
+      addr.includes("BRIDGEPORT") ||
+      addr.includes("BAYARD") ||
+      /\b6933[6]\b/.test(addr) ||
+      /\b6933[4]\b/.test(addr) ||
+      (input.lng >= -103.10 &&
+        input.lng <= -103.09 &&
+        input.lat >= 41.66 &&
+        input.lat <= 41.67);
+    if (morrillNeHint) {
+      return lookupMorrillNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
