@@ -4873,3 +4873,26 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Lincoln RI assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLincolnRi` public Lincoln_RI_Parcels Total_Asse+Owner_Name |
+| `src/lib/data/parcel-tax.ts` | Lincoln routing before the Providence RI catch-all |
+
+### Data-sourcing methods
+- Public AGOL `Lincoln_RI_Parcels/FeatureServer/0` publishes Total_Asse, Land_Value, Owner_Name, Location, Street_Number, Street_Nam, Sale_Date, Price, Use_Descri, and Land_Area_. Count 8,823. Total_Asse>0: 7,759. City values sampled are LINCOLN.
+- Address query requires exact Street_Number and street stem. Point fallback is kept only when situs still matches. Sale_Date is epoch ms. Price is stored only when greater than 0.
+- Routing uses Lincoln, zip 02865, or the Lincoln bbox north of Providence. Providence `1 Kennedy Plaza` still returns the Providence roll.
+- Watchdog check: board not idle. Running sidecars included this PR3 hunt, Florida county deepen, and Florida prior-sale sweep. No relaunch. ERROR ids remain killedForever.
+- Other RI town GIS hosts probed this pass were unreachable or situs-only. Warwick tax-title service returned no layers.
+
+### Samples
+- `539 Angell Rd, Lincoln, RI 02865` → parcel 042-056-000-000 / 368800 / sale 550000 on 2021-05-28.
+- `8 Thornwood Dr, Lincoln, RI 02865` → parcel 045-401-000-000 / 1400400.
+- Providence, Foster, and Richmond samples still return their prior assessed values.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; other RI towns without a reachable valued public layer; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

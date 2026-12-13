@@ -60220,6 +60220,160 @@ async function lookupHopkintonRi(
   }
 }
 
+/** Lincoln RI — public parcel extract Total_Asse + owner. */
+const LINCOLN_RI_PARCELS_URL =
+  "https://services.arcgis.com/3RiQsDoOeneF0Q0P/arcgis/rest/services/Lincoln_RI_Parcels/FeatureServer/0/query";
+const LINCOLN_RI_OUT_FIELDS =
+  "Parcel_Num,Location,Street_Number,Street_Nam,Owner_Name,Total_Asse,Land_Value,Assessed_L,Sale_Date,Price,Use_Descri,Land_Area_,City";
+
+function lincolnRiScore(attrs: Record<string, unknown>): number {
+  return num(readAttr(attrs, "Total_Asse")) ?? 0;
+}
+
+function lincolnRiMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "Street_Number") ?? "").trim();
+  const street = String(readAttr(attrs, "Street_Nam") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "Location") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  return true;
+}
+
+async function lookupLincolnRi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Town of Lincoln RI parcels (Total_Asse + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            LINCOLN_RI_PARCELS_URL,
+            `Street_Number='${numStr}' AND UPPER(Street_Nam) LIKE '%${stem}%'`,
+            LINCOLN_RI_OUT_FIELDS,
+            lincolnRiScore,
+          )
+        : null;
+    if (attrs && !lincolnRiMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LINCOLN_RI_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || lincolnRiMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lincoln RI parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "Parcel_Num");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "Total_Asse"));
+    const land = num(readAttr(attrs, "Land_Value")) ?? num(readAttr(attrs, "Assessed_L"));
+    const situs =
+      [
+        readAttr(attrs, "Location"),
+        readAttr(attrs, "City"),
+        "RI",
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "Owner_Name");
+    const acres = num(readAttr(attrs, "Land_Area_"));
+    const landUseRaw = readAttr(attrs, "Use_Descri");
+    const salePrice = num(readAttr(attrs, "Price"));
+    const saleDate = hanfordCaDate(readAttr(attrs, "Sale_Date"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Providence",
+        regionCode: "RI",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              assessedUsd != null && assessedUsd > 0
+                ? `Land $${land?.toLocaleString() ?? "—"} · total $${assessedUsd.toLocaleString()} (Lincoln RI assessed).`
+                : "Lincoln RI Total_Asse — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lincolnri.gov/",
+        imapLabel: parcelId
+          ? `Lincoln RI parcel ${parcelId}`
+          : "Lincoln RI assessor",
+        method:
+          "Exact Street_Number plus street stem, then point fallback only if situs matches. Total_Asse + Owner_Name. Sale_Date is epoch ms; Price is used only when greater than 0. Total_Asse>0 7,759 of 8,823.",
+        disclaimer:
+          "Lincoln RI assessed values are public parcel amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Lincoln RI parcel request failed",
+    };
+  }
+}
+
 async function lookupFosterRi(
   lat: number,
   lng: number,
@@ -63322,6 +63476,19 @@ async function lookupParcelTaxAdapters(input: {
       if (hop.status === "ok") return hop;
     }
     return rich;
+  }
+
+  // Lincoln RI before the Providence catch-all. Lincoln sits north of the Providence bbox.
+  const lincolnRiHint =
+    input.regionCode === "RI" &&
+    (addr.includes("LINCOLN") ||
+      /\b02865\b/.test(addr) ||
+      (input.lng >= -71.50 &&
+        input.lng <= -71.39 &&
+        input.lat >= 41.87 &&
+        input.lat <= 41.99));
+  if (lincolnRiHint) {
+    return lookupLincolnRi(input.lat, input.lng, input.address);
   }
 
   // Foster RI before the Providence catch-all. This CAMA extract is Foster, Rhode Island.
