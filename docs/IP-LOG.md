@@ -5747,3 +5747,19 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Robertson appraisal; disclose Tennessee assessed fraction.
+
+## 2026-12-13 — York / James City ZIP routing fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | York routing accepts Williamsburg-mailing ZIP 23188 inside the York bbox; James City keeps 23188 only for James City places or points west of York |
+
+### Data-sourcing methods
+- Report lookup passes geocode city as countyHint, so 448 Fenton Mill Rd, Williamsburg VA 23188 missed York and fell into James City. York address query already returns GPIN C21a-0372-2795, currTotalVal $3,849,500.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Williamsburg mailing addresses inside York stay on the York layer. Independent Williamsburg City remains outside the York bbox carve-out.
