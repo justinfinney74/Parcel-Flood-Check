@@ -5439,3 +5439,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hamilton APPVALUE; disclose ASSVALUE assessed fraction.
+
+## 2026-12-13 — Story County IA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStoryIa` FullTotalValue + AssessedTotalValue; Ames routing before Polk IA default |
+
+### Data-sourcing methods
+- Story County parcels FeatureServer/0 — FullSitus then envelope/point; FullTotalValue, assessed/taxable, owner, deed book/page. Sale $ N/A.
+- Smoke: 1202 Top O Hollow Rd, Ames IA 50010 → PARCELID 0527401120, FullTotalValue $234,500, owner CABLE RE INVESTMENTS LLC. Linn, Davenport/Scott, and Polk IA protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Story FullTotalValue.
