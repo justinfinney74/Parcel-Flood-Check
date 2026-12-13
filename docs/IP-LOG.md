@@ -4586,6 +4586,19 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LII: Franklin / Frontier / Furnas NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFranklinNe` 061; `lookupFrontierNe` 063; `lookupFurnasNe` 065 via shared statewide helper |
+
+### Data-sourcing methods
+- Franklin County NE (Franklin) — StatewideParcelsExternal County_ID=061.
+- Frontier County NE (Stockville) — StatewideParcelsExternal County_ID=063.
+- Furnas County NE (Arapahoe) — StatewideParcelsExternal County_ID=065.
+- SD/KS flagship GIS endpoints still HTTP 200; remaining-county hunt continues after NE FIPS close-out.
+
 ### Premium / scoring
 No formula change.
 

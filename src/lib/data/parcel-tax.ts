@@ -22269,6 +22269,57 @@ async function lookupDundyNe(
   );
 }
 
+async function lookupFranklinNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Franklin",
+      countyId: "061",
+      imapUrl: "https://www.franklincounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupFrontierNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Frontier",
+      countyId: "063",
+      imapUrl: "https://www.frontiercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupFurnasNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Furnas",
+      countyId: "065",
+      imapUrl: "https://www.furnascounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -55210,6 +55261,51 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.06);
     if (dundyNeHint) {
       return lookupDundyNe(input.lat, input.lng, input.address);
+    }
+    const franklinNeHint =
+      county.includes("FRANKLIN") ||
+      addr.includes("FRANKLIN") ||
+      addr.includes("HILDRETH") ||
+      addr.includes("UPLAND") ||
+      /\b6893[9]\b/.test(addr) ||
+      /\b6894[7]\b/.test(addr) ||
+      /\b6898[1]\b/.test(addr) ||
+      (input.lng >= -98.96 &&
+        input.lng <= -98.95 &&
+        input.lat >= 40.16 &&
+        input.lat <= 40.17);
+    if (franklinNeHint) {
+      return lookupFranklinNe(input.lat, input.lng, input.address);
+    }
+    const frontierNeHint =
+      county.includes("FRONTIER") ||
+      addr.includes("STOCKVILLE") ||
+      addr.includes("CURTIS") ||
+      addr.includes("MAYWOOD") ||
+      /\b6904[2]\b/.test(addr) ||
+      /\b6902[5]\b/.test(addr) ||
+      /\b6903[8]\b/.test(addr) ||
+      (input.lng >= -100.36 &&
+        input.lng <= -100.35 &&
+        input.lat >= 40.51 &&
+        input.lat <= 40.52);
+    if (frontierNeHint) {
+      return lookupFrontierNe(input.lat, input.lng, input.address);
+    }
+    const furnasNeHint =
+      county.includes("FURNAS") ||
+      addr.includes("ARAPAHOE") ||
+      addr.includes("BEAVER CITY") ||
+      addr.includes("CAMBRIDGE") ||
+      /\b6892[2]\b/.test(addr) ||
+      /\b6892[6]\b/.test(addr) ||
+      /\b6902[2]\b/.test(addr) ||
+      (input.lng >= -99.89 &&
+        input.lng <= -99.88 &&
+        input.lat >= 40.30 &&
+        input.lat <= 40.31);
+    if (furnasNeHint) {
+      return lookupFurnasNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
