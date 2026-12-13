@@ -55183,6 +55183,187 @@ async function lookupSuffolkVa(
 }
 
 
+/** Isle of Wight County VA parcels — TOT_VAL. */
+const ISLE_OF_WIGHT_VA_PARCELS_URL =
+  "https://services.arcgis.com/Dc6hhMQCpvLlOmSY/arcgis/rest/services/IOW_Parcels/FeatureServer/0/query";
+const ISLE_OF_WIGHT_VA_OUT_FIELDS =
+  "TPIN,ADDRESS1,CITY,ZIP,NAME1,NAME2,TOT_LAND_V,TOT_IMP_VA,TOT_VAL,Sale_date,TOT_ACR,ZONING";
+
+async function queryIsleOfWightVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ISLE_OF_WIGHT_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS1) LIKE '${parts.num}%${stem}%' AND TOT_VAL>0`,
+  );
+  url.searchParams.set("outFields", ISLE_OF_WIGHT_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupIsleOfWightVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Isle of Wight County VA parcels (TOT_VAL)";
+  try {
+    const attrs =
+      (await queryIsleOfWightVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ISLE_OF_WIGHT_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ISLE_OF_WIGHT_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ISLE_OF_WIGHT_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "TOT_VAL")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Isle of Wight County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "TPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "ADDRESS1");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "ZIP");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "NAME1"), readAttr(attrs, "NAME2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const saleRaw = readAttr(attrs, "Sale_date");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    }
+    const acres = num(readAttr(attrs, "TOT_ACR"));
+    const zone = readAttr(attrs, "ZONING");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Isle of Wight",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim() ? `, ${String(city).trim()}` : ""
+              }, VA${zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""}`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Isle of Wight TOT_VAL — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: zone != null ? String(zone).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.isleofwight.gov/departments/commissioner_of_the_revenue/index.php",
+        imapLabel: idStr
+          ? `Isle of Wight parcel ${idStr}`
+          : "Isle of Wight Commissioner of the Revenue",
+        method:
+          "Address then envelope/point on IOW_Parcels FeatureServer/0 (TOT_VAL).",
+        disclaimer:
+          "Isle of Wight County assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Isle of Wight Commissioner of the Revenue.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: saleDate
+          ? [
+              {
+                id: "isle-of-wight-va-sale",
+                dateLabel: saleDate,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Isle of Wight Sale_date",
+              },
+            ]
+          : [],
+        priorSaleHistory: saleDate
+          ? [
+              {
+                id: "isle-of-wight-va-sale",
+                dateLabel: saleDate,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Isle of Wight Sale_date",
+              },
+            ]
+          : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Isle of Wight County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -67064,6 +67245,31 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("VIRGINIA BEACH")));
   if (norfolkVaHint) {
     return lookupNorfolkVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Isle of Wight County VA before Suffolk. Skip Suffolk city and Smithfield mailing overlap by county/city.
+  const isleOfWightVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("ISLE OF WIGHT") ||
+      addr.includes("ISLE OF WIGHT") ||
+      addr.includes("SMITHFIELD") ||
+      addr.includes("WINDSOR, VA") ||
+      addr.includes("WINDSOR VA") ||
+      addr.includes("CARRSVILLE") ||
+      /\b23430\b/.test(addr) ||
+      /\b23487\b/.test(addr) ||
+      /\b23315\b/.test(addr) ||
+      (input.lng >= -76.95 &&
+        input.lng <= -76.55 &&
+        input.lat >= 36.7 &&
+        input.lat <= 37.15 &&
+        !county.includes("SUFFOLK") &&
+        !county.includes("SURRY") &&
+        !county.includes("SOUTHAMPTON") &&
+        !addr.includes("SUFFOLK")));
+  if (isleOfWightVaHint) {
+    return lookupIsleOfWightVa(input.lat, input.lng, input.address);
   }
 
 
