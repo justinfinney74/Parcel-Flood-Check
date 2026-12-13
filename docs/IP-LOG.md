@@ -4066,3 +4066,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave22: Eau Claire·La Crosse·Marathon·St. Croix·Jefferson·Manitowoc WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 county wrappers; Marathon before Wood; Jefferson WI before Dodge/Rock/Walworth; Manitowoc before Sheboygan; St. Croix / Eau Claire / La Crosse before Kenosha/metro WI |
+
+### Data-sourcing methods
+- **Eau Claire / La Crosse / Marathon / St. Croix / Jefferson / Manitowoc WI** — statewide `Wisconsin_Statewide_Parcels_DB` V1200 with `CONAME` filters (`EAU CLAIRE`, `LA CROSSE`, `MARATHON`, `ST CROIX`, `JEFFERSON`, `MANITOWOC`) + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Jefferson WI routing is `regionCode === "WI"` so Jeffco CO / Jefferson AL / Jefferson FL stay on their existing adapters.
+- Smokes: Eau Claire Lake St → $725k / $949k FMV; La Crosse King → $480k / $500k; Wausau 3rd Ave → $260k / $273k; Hudson Walnut → $1.13M / $1.14M; Jefferson Main → $301k / $286k; Manitowoc 8th → $301k / $305k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
