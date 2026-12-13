@@ -5575,3 +5575,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hanover land + improvement sum.
+
+## 2026-12-13 — Williamson County TN parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWilliamsonTn` total_mark + total_asse; Franklin/Brentwood routing before Nashville |
+
+### Data-sourcing methods
+- Williamson IDT/DataPull MapServer/4 on the certificate-matching host `arcgis2.williamson-tn.org` — ADDRESS then envelope/point. Headline total_mark appraisal; assessedUsd is total_asse. Last sale from considerat / pxfer_date.
+- Host `arcgis2.williamsoncounty-tn.gov` fails TLS hostname checks against the `*.williamson-tn.org` certificate, so the adapter uses the matching hostname.
+- Smoke: 1026 Holly Tree Gap Rd → parcel 028 05301 00007028, appraisal **$1,359,900**, assessed $182,400, owner PEREZ RICARDO. Nashville and Hamilton protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Williamson appraisal; disclose Tennessee assessed fraction.

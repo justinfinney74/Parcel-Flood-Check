@@ -52810,6 +52810,195 @@ async function lookupHanoverVa(
 }
 
 
+/** Williamson County TN DataPull parcels — total_mark + total_asse. */
+const WILLIAMSON_TN_PARCELS_URL =
+  "https://arcgis2.williamson-tn.org/arcgis/rest/services/IDT/DataPull/MapServer/4/query";
+const WILLIAMSON_TN_OUT_FIELDS =
+  "parcel_id,ADDRESS,owner1,owner2,CITY,total_asse,total_mark,land_marke,imp_val,land_asses,imp_assess,considerat,pxfer_date,deed_book,deed_page,CALC_ACRE,SQFT_ASSES,SUBDIVISION,streetnumber,streetname";
+
+async function queryWilliamsonTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WILLIAMSON_TN_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(ADDRESS) LIKE '${parts.num} %${stem}%' AND total_mark>0`,
+  );
+  url.searchParams.set("outFields", WILLIAMSON_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWilliamsonTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Williamson County TN parcels (total_mark + total_asse)";
+  try {
+    const attrs =
+      (await queryWilliamsonTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WILLIAMSON_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WILLIAMSON_TN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WILLIAMSON_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "total_mark")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "total_asse")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Williamson County TN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "parcel_id");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "ADDRESS");
+    const city = readAttr(attrs, "CITY");
+    const marketUsd = Math.round(market);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = [readAttr(attrs, "owner1"), readAttr(attrs, "owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "considerat"));
+    const saleRaw = readAttr(attrs, "pxfer_date");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    } else if (saleRaw != null && String(saleRaw).trim()) {
+      saleDate = String(saleRaw).trim().slice(0, 10);
+    }
+    const book = readAttr(attrs, "deed_book");
+    const page = readAttr(attrs, "deed_page");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "williamson-tn-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Williamson considerat / pxfer_date / deed_book-page",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "CALC_ACRE"));
+    const sqft = num(readAttr(attrs, "SQFT_ASSES"));
+    const subdiv = readAttr(attrs, "SUBDIVISION");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Williamson",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null &&
+                String(city).trim() &&
+                !/^\d+$/.test(String(city).trim())
+                  ? `, ${String(city).trim()}`
+                  : ""
+              }, TN`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Williamson total_mark appraisal and total_asse assessed — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: subdiv != null ? String(subdiv).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.williamsoncounty-tn.gov/181/Property-Assessor",
+        imapLabel: idStr
+          ? `Williamson County parcel ${idStr}`
+          : "Williamson Property Assessor",
+        method:
+          "Address then envelope/point on Williamson IDT/DataPull MapServer/4 (total_mark + total_asse).",
+        disclaimer:
+          "Williamson County appraisal and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Tennessee residential assessed value is typically a fraction of appraisal. Confirm with the Williamson Property Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Williamson County TN parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -68281,6 +68470,36 @@ async function lookupParcelTaxAdapters(input: {
   if (hamiltonTnHint) {
     return lookupHamiltonTn(input.lat, input.lng, input.address);
   }
+
+  // Williamson TN (Franklin / Brentwood) before Nashville bbox overlap.
+  const williamsonTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("WILLIAMSON") ||
+      addr.includes("WILLIAMSON") ||
+      addr.includes("FRANKLIN") ||
+      addr.includes("BRENTWOOD") ||
+      addr.includes("NOLENSVILLE") ||
+      addr.includes("THOMPSONS STATION") ||
+      addr.includes("THOMPSON'S STATION") ||
+      /\b37064\b/.test(addr) ||
+      /\b37067\b/.test(addr) ||
+      /\b37069\b/.test(addr) ||
+      /\b37027\b/.test(addr) ||
+      /\b37135\b/.test(addr) ||
+      /\b37179\b/.test(addr) ||
+      (input.lng >= -87.2 &&
+        input.lng <= -86.5 &&
+        input.lat >= 35.7 &&
+        input.lat <= 36.12 &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("RUTHERFORD") &&
+        !county.includes("MAURY") &&
+        !addr.includes("NASHVILLE") &&
+        !addr.includes("MURFREESBORO")));
+  if (williamsonTnHint) {
+    return lookupWilliamsonTn(input.lat, input.lng, input.address);
+  }
+
 
   const nashvilleHint =
     input.regionCode === "TN" &&
