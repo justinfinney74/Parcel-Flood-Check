@@ -5235,3 +5235,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTALAPR; disclose 35% assessed TOTALASS.
+
+## 2026-12-13 — Cobb County GA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCobbGa` FMV_TOTAL + ASV_TOTAL; Marietta/Smyrna/Kennesaw routing before Fulton |
+
+### Data-sourcing methods
+- Cobb GIS taxassessorsdaily MapServer/0 — ST_NUMBER+SITUS_ADDR then envelope/point; FMV_TOTAL headline, ASV_TOTAL (40%), owner. Sale $ N/A.
+- Smoke: 1026 Pepper Cir, Marietta GA 30062 → PIN 20000802550, FMV_TOTAL $359,830, ASV_TOTAL $143,932, owner EKPO ENE LAZARUS & ESTHER ENE. Fulton Atlanta protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline FMV_TOTAL; disclose 40% assessed ASV_TOTAL.
