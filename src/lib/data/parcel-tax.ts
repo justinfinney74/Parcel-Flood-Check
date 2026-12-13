@@ -43318,6 +43318,95 @@ async function lookupGrandTraverseMi(
   });
 }
 
+/** ---- Wave34: Livingston·Eaton·Lapeer·Montcalm MI ---- */
+
+async function lookupLivingstonMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Livingston",
+    url: "https://services2.arcgis.com/PrYwGqAi1wKjoFb1/arcgis/rest/services/Livingston_County_Parcels/FeatureServer/0/query",
+    source: "Livingston County MI parcels (ASSESS_VAL)",
+    imapUrl: "https://www.livgov.com/",
+    outFields:
+      "Long_PID,P_ADDR_F,P_CITY,P_ZIP,O_NAME1,O_NAME2,ASSESS_VAL,TAXABL_VAL,EQ_VAL,LEGAL",
+    addressField: "P_ADDR_F",
+    idField: "Long_PID",
+    ownerFields: ["O_NAME1", "O_NAME2"],
+    legalField: "LEGAL",
+    cityField: "P_CITY",
+    zipField: "P_ZIP",
+    assessedField: "ASSESS_VAL",
+    sevField: "EQ_VAL",
+    taxableField: "TAXABL_VAL",
+  });
+}
+
+async function lookupEatonMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Eaton",
+    url: "https://services2.arcgis.com/c9l1e4fKpsCnqD7H/arcgis/rest/services/Parcels_AGO/FeatureServer/0/query",
+    source: "Eaton County MI Parcels_AGO (CNTASSDVAL)",
+    imapUrl: "https://www.eatoncounty.org/",
+    outFields:
+      "PARCELID,SITEADDRESS,OWNERNME1,OWNERNME2,CNTASSDVAL,CNTTXBLVAL,CVTTXDSCRP",
+    addressField: "SITEADDRESS",
+    idField: "PARCELID",
+    ownerFields: ["OWNERNME1", "OWNERNME2"],
+    assessedField: "CNTASSDVAL",
+    taxableField: "CNTTXBLVAL",
+  });
+}
+
+async function lookupLapeerMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Lapeer",
+    url: "https://services8.arcgis.com/n1QQsnAVBkeegRxs/arcgis/rest/services/Parcels_2023/FeatureServer/0/query",
+    source: "Lapeer County MI Parcels_2023 (Assessed)",
+    imapUrl: "https://www.lapeercounty.org/",
+    outFields: "PID,Address,City,Zip,Owner,Assessed,SaleAmt,DateSold",
+    addressField: "Address",
+    idField: "PID",
+    ownerFields: ["Owner"],
+    cityField: "City",
+    zipField: "Zip",
+    assessedField: "Assessed",
+    salePriceField: "SaleAmt",
+    saleDateField: "DateSold",
+  });
+}
+
+async function lookupMontcalmMi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupMiCountyParcels(lat, lng, address, {
+    county: "Montcalm",
+    url: "https://services6.arcgis.com/GJ2uZAPsEvtmqpe1/arcgis/rest/services/Tax_Parcels/FeatureServer/0/query",
+    source: "Montcalm County MI Tax Parcels (BSAEXPORT_AAR1_MBOR)",
+    imapUrl: "https://www.montcalm.org/",
+    outFields:
+      "TaxParcel_PARCELID,BSAEXPORT_PCOMBINED,BSAEXPORT_OWNERCITY,BSAEXPORT_ONERNAME1,BSAEXPORT_ONERNAME2,BSAEXPORT_AAR1_MBOR,BSAEXPORT_TAR1_MBOR",
+    addressField: "BSAEXPORT_PCOMBINED",
+    idField: "TaxParcel_PARCELID",
+    ownerFields: ["BSAEXPORT_ONERNAME1", "BSAEXPORT_ONERNAME2"],
+    cityField: "BSAEXPORT_OWNERCITY",
+    assessedField: "BSAEXPORT_AAR1_MBOR",
+    taxableField: "BSAEXPORT_TAR1_MBOR",
+  });
+}
+
 /** Muskegon County MI PropertyViewer — SEV / Assessed / Taxable + Tax_Description. */
 const MUSKEGON_MI_PARCELS_URL =
   "https://maps.muskegoncountygis.com/arcgis/rest/services/PropertyViewer/MapServer/25/query";
@@ -57569,6 +57658,78 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.85));
   if (grandTraverseMiHint) {
     return lookupGrandTraverseMi(input.lat, input.lng, input.address);
+  }
+
+  // Livingston (Howell / Brighton) — southeast MI, west of Oakland.
+  const livingstonMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("LIVINGSTON") ||
+      addr.includes("HOWELL") ||
+      addr.includes("BRIGHTON") ||
+      addr.includes("HARTLAND") ||
+      /\b48843\b/.test(addr) ||
+      /\b48855\b/.test(addr) ||
+      /\b48116\b/.test(addr) ||
+      /\b48114\b/.test(addr) ||
+      (input.lng >= -84.05 &&
+        input.lng <= -83.65 &&
+        input.lat >= 42.4 &&
+        input.lat <= 42.7 &&
+        !county.includes("OAKLAND") &&
+        !county.includes("WASHTENAW")));
+  if (livingstonMiHint) {
+    return lookupLivingstonMi(input.lat, input.lng, input.address);
+  }
+
+  // Eaton (Charlotte / Grand Ledge / Eaton Rapids) before Ingham — west of Lansing.
+  const eatonMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("EATON") ||
+      addr.includes("CHARLOTTE") ||
+      addr.includes("GRAND LEDGE") ||
+      addr.includes("EATON RAPIDS") ||
+      /\b48813\b/.test(addr) ||
+      /\b48827\b/.test(addr) ||
+      /\b48837\b/.test(addr) ||
+      (input.lng >= -85.05 &&
+        input.lng <= -84.6 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.8 &&
+        !county.includes("INGHAM") &&
+        !addr.includes("LANSING")));
+  if (eatonMiHint) {
+    return lookupEatonMi(input.lat, input.lng, input.address);
+  }
+
+  // Lapeer — Thumb west.
+  const lapeerMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("LAPEER") ||
+      addr.includes("LAPEER") ||
+      /\b48446\b/.test(addr) ||
+      (input.lng >= -83.45 &&
+        input.lng <= -83.2 &&
+        input.lat >= 43.0 &&
+        input.lat <= 43.15));
+  if (lapeerMiHint) {
+    return lookupLapeerMi(input.lat, input.lng, input.address);
+  }
+
+  // Montcalm (Stanton / Greenville MI / Howard City).
+  const montcalmMiHint =
+    input.regionCode === "MI" &&
+    (county.includes("MONTCALM") ||
+      addr.includes("STANTON") ||
+      addr.includes("HOWARD CITY") ||
+      (addr.includes("GREENVILLE") && /\b48838\b/.test(addr)) ||
+      /\b48888\b/.test(addr) ||
+      /\b49329\b/.test(addr) ||
+      (input.lng >= -85.4 &&
+        input.lng <= -85.0 &&
+        input.lat >= 43.2 &&
+        input.lat <= 43.45));
+  if (montcalmMiHint) {
+    return lookupMontcalmMi(input.lat, input.lng, input.address);
   }
 
   // Ottawa (Holland / Zeeland / Grand Haven) before Wayne/Macomb — west MI lakeshore.
