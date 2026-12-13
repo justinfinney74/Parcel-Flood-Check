@@ -4566,6 +4566,26 @@ No formula change.
 - Dawes County NE (Chadron) — StatewideParcelsExternal County_ID=045.
 - SD/KS GIS hosts still egress-blocked.
 
+## 2026-12-13 — Plains/metro deepen LI: Chase / Deuel / Dundy NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChaseNe` 029; `lookupDeuelNe` 049; `lookupDundyNe` 057 via shared statewide helper; address matcher now accepts `1005\\ N 8TH` backslash house numbers |
+
+### Data-sourcing methods
+- Chase County NE (Imperial) — StatewideParcelsExternal County_ID=029.
+- Deuel County NE (Chappell) — StatewideParcelsExternal County_ID=049.
+- Dundy County NE (Benkelman) — StatewideParcelsExternal County_ID=057.
+- Douglas/Omaha protect: SmartGov_Parcels is a DCES subset (Farnam/Underwood downtown misses). Primary adapter now uses Cityworks_Parcels_CCSM MapServer/3 PLL parcels (`TOTAL_VALU`, countywide ~210k valued). SmartGov remains fallback. Address matcher maps AVE→AV. Census-miss fallback geocodes CCSM PROPERTY_A centroids (West Dodge).
+- Retry: Johnson/Sedgwick/Shawnee KS and Minnehaha/Pennington SD public GIS count queries returned HTTP 200 this turn.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
 ### Premium / scoring
 No formula change.
 

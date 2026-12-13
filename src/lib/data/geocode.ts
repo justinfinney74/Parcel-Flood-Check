@@ -131,6 +131,15 @@ export async function geocodeAddress(address: string): Promise<GeocodeResult | n
     if (gal && inEnabledMarket(gal.lat, gal.lng, gal.state)) return gal;
   }
 
+  // Douglas County NE: Census often misses west-Omaha situs such as West Dodge Rd.
+  if (
+    /\bNE\b|\bNEBRASKA\b/i.test(withState) &&
+    /\b(OMAHA|DOUGLAS|BENNINGTON|WATERLOO|VALLEY|BOYS TOWN)\b/i.test(withState)
+  ) {
+    const doug = await geocodeDouglasNeParcel(withState);
+    if (doug && inEnabledMarket(doug.lat, doug.lng, doug.state)) return doug;
+  }
+
   // US territories: Census often has no address coverage; house#-gated Nominatim also
   // misses place-only queries. Allow place/locality fallback for AS/MP/GU/VI/PR.
   if (["AS", "MP", "GU", "VI", "PR"].includes(state.code)) {
@@ -277,6 +286,77 @@ async function geocodeGalvestonParcel(address: string): Promise<GeocodeResult | 
   } catch {
     return null;
   }
+}
+
+/** Douglas County NE CCSM PLL parcel centroid when Census/Nominatim miss Omaha situs. */
+async function geocodeDouglasNeParcel(address: string): Promise<GeocodeResult | null> {
+  const street = address
+    .split(",")[0]
+    ?.trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  const m = street?.match(/^(\d+)\s+(\S+)/);
+  if (!m) return null;
+  const stem = m[2].replace(/'/g, "''");
+  const variants = [
+    `UPPER(PROPERTY_A) LIKE '${m[1]} %${stem}%'`,
+    `UPPER(PROPERTY_A) LIKE '${m[1]} %${stem.replace(/AVE$/, "AV")}%'`,
+  ];
+  try {
+    for (const where of variants) {
+      const url = new URL(
+        "https://dcgis.org/server/rest/services/vector/Cityworks_Parcels_CCSM/MapServer/3/query",
+      );
+      url.searchParams.set("where", `${where} AND TOTAL_VALU>0`);
+      url.searchParams.set("outFields", "PROPERTY_A,PROP_CITY,PROP_ZIP");
+      url.searchParams.set("returnGeometry", "true");
+      url.searchParams.set("outSR", "4326");
+      url.searchParams.set("resultRecordCount", "1");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{
+          attributes?: { PROPERTY_A?: string; PROP_CITY?: string; PROP_ZIP?: string };
+          geometry?: { rings?: number[][][]; x?: number; y?: number };
+        }>;
+      };
+      const feat = json.features?.[0];
+      if (!feat?.geometry) continue;
+      let lng: number | null = null;
+      let lat: number | null = null;
+      if (typeof feat.geometry.x === "number" && typeof feat.geometry.y === "number") {
+        lng = feat.geometry.x;
+        lat = feat.geometry.y;
+      } else if (feat.geometry.rings?.[0]?.length) {
+        const ring = feat.geometry.rings[0];
+        let sx = 0;
+        let sy = 0;
+        for (const pt of ring) {
+          sx += pt[0];
+          sy += pt[1];
+        }
+        lng = sx / ring.length;
+        lat = sy / ring.length;
+      }
+      if (lng == null || lat == null || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+        continue;
+      }
+      return {
+        address: feat.attributes?.PROPERTY_A?.trim() || address,
+        lat,
+        lng,
+        zip: feat.attributes?.PROP_ZIP?.trim() || null,
+        city: feat.attributes?.PROP_CITY?.trim() || "Omaha",
+        state: "NE",
+        provider: "census",
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 /** Census often wants "Street"/"Avenue" instead of St/Ave abbreviations. */

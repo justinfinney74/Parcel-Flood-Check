@@ -20852,7 +20852,7 @@ async function queryNeStatewideByAddress(
   // Some NE counties store house numbers as "88007.0 …".
   url.searchParams.set(
     "where",
-    `County_ID='${countyId}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Ph_Full_Address) LIKE '${parts.num}.0 %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num}.0 %${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
+    `County_ID='${countyId}' AND (UPPER(Ph_Full_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Ph_Full_Address) LIKE '${parts.num}.0 %${stem}%' OR UPPER(Ph_Full_Address) LIKE '${parts.num}\\\\%${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num} %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num}.0 %${stem}%' OR UPPER(Situs_Address) LIKE '${parts.num}\\\\%${stem}%' OR UPPER(Ph_Rd_Name) LIKE '${parts.num} %${stem}%' OR UPPER(Ph_Rd_Name) LIKE '${parts.num}\\\\%${stem}%' OR UPPER(Ph_Rd_Name) LIKE '${parts.num}%${stem}%' OR (Ph_Rd_Num='${parts.num}' AND UPPER(Ph_Rd_Name) LIKE '%${stem}%')) AND Total_Assessed_Value>0`,
   );
   url.searchParams.set("outFields", NE_STATEWIDE_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
@@ -22211,6 +22211,57 @@ async function lookupDawesNe(
       county: "Dawes",
       countyId: "045",
       imapUrl: "https://www.dawescounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupChaseNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Chase",
+      countyId: "029",
+      imapUrl: "https://www.chasecounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDeuelNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Deuel",
+      countyId: "049",
+      imapUrl: "https://www.deuelcounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupDundyNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Dundy",
+      countyId: "057",
+      imapUrl: "https://www.dundycounty.ne.gov/",
     },
     lat,
     lng,
@@ -47733,11 +47784,14 @@ async function lookupShawneeKs(
 }
 
 const DOUGLAS_NE_PARCELS_URL =
+  "https://dcgis.org/server/rest/services/vector/Cityworks_Parcels_CCSM/MapServer/3/query";
+const DOUGLAS_NE_SMARTGOV_URL =
   "https://dcgis.org/server/rest/services/vector/SmartGov_Parcels/MapServer/0/query";
 const DOUGLAS_NE_OUT_FIELDS =
   "PIN,PROPERTY_A,OWNER_NAME,OWNER,LEGAL1,LEGAL2,LEGAL3,LEGAL4,LAND_VALUE,IMPROVEMEN,TOTAL_VALU,CLASS,BLDG_DESC,DCAACCTYPE,BLDG_YRBLT,BLDG_SF,ACRES";
 
-async function queryDouglasNeByAddress(
+async function queryDouglasNeLayerByAddress(
+  layerUrl: string,
   address: string,
 ): Promise<Record<string, unknown> | null> {
   const street = address
@@ -47747,28 +47801,43 @@ async function queryDouglasNeByAddress(
     .replace(/\./g, "")
     .replace(/\s+/g, " ");
   if (!street || street.length < 5) return null;
-  const safe = street.replace(/'/g, "''");
-  const url = new URL(DOUGLAS_NE_PARCELS_URL);
-  url.searchParams.set(
-    "where",
-    `TOTAL_VALU > 0 AND (UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
-  );
-  url.searchParams.set("outFields", DOUGLAS_NE_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  const feats = json.features ?? [];
+  const variants = [street];
+  if (/\bAVE\b/.test(street)) variants.push(street.replace(/\bAVE\b/g, "AV"));
+  if (/\bAVENUE\b/.test(street)) variants.push(street.replace(/\bAVENUE\b/g, "AV"));
+  for (const variant of variants) {
+    const safe = variant.replace(/'/g, "''");
+    const url = new URL(layerUrl);
+    url.searchParams.set(
+      "where",
+      `TOTAL_VALU > 0 AND (UPPER(PROPERTY_A) LIKE '${safe}%' OR UPPER(PROPERTY_A) LIKE '%${safe}%')`,
+    );
+    url.searchParams.set("outFields", DOUGLAS_NE_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("orderByFields", "TOTAL_VALU DESC");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = json.features ?? [];
+    const hit =
+      feats.find((f) => {
+        const v = num(readAttr(f.attributes, "TOTAL_VALU"));
+        return v != null && v > 0;
+      })?.attributes ?? feats[0]?.attributes ?? null;
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function queryDouglasNeByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
   return (
-    feats.find((f) => {
-      const v = num(readAttr(f.attributes, "TOTAL_VALU"));
-      return v != null && v > 0;
-    })?.attributes ?? feats[0]?.attributes ?? null
+    (await queryDouglasNeLayerByAddress(DOUGLAS_NE_PARCELS_URL, address)) ||
+    (await queryDouglasNeLayerByAddress(DOUGLAS_NE_SMARTGOV_URL, address))
   );
 }
 
@@ -47777,7 +47846,7 @@ async function lookupDouglasNe(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  const source = "Douglas County NE Assessor SmartGov parcels (TOTAL_VALU)";
+  const source = "Douglas County NE Assessor CCSM PLL parcels (TOTAL_VALU)";
   try {
     const attrs =
       (await queryDouglasNeByAddress(address)) ||
@@ -47793,7 +47862,20 @@ async function lookupDouglasNe(
           timeoutMs: 12000,
         },
       )) ||
-      (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_PARCELS_URL, lat, lng));
+      (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_PARCELS_URL, lat, lng)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        DOUGLAS_NE_SMARTGOV_URL,
+        lat,
+        lng,
+        {
+          outFields: DOUGLAS_NE_OUT_FIELDS,
+          where: "TOTAL_VALU > 0",
+          resultRecordCount: 5,
+          orderByFields: "TOTAL_VALU DESC",
+          timeoutMs: 12000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(DOUGLAS_NE_SMARTGOV_URL, lat, lng));
     if (!attrs) {
       return {
         status: "unavailable",
@@ -47828,7 +47910,7 @@ async function lookupDouglasNe(
               grantor: null,
               grantee: owner,
               deedRef: null,
-              source: "Douglas SmartGov OWNER_NAME",
+              source: "Douglas CCSM OWNER_NAME",
             },
           ]
         : [];
@@ -55087,6 +55169,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 42.72);
     if (dawesNeHint) {
       return lookupDawesNe(input.lat, input.lng, input.address);
+    }
+    const chaseNeHint =
+      county.includes("CHASE") ||
+      addr.includes("IMPERIAL") ||
+      addr.includes("WAUNETA") ||
+      addr.includes("LAMAR") ||
+      /\b6903[3]\b/.test(addr) ||
+      /\b6916[2]\b/.test(addr) ||
+      /\b6902[3]\b/.test(addr) ||
+      (input.lng >= -101.65 &&
+        input.lng <= -101.64 &&
+        input.lat >= 40.51 &&
+        input.lat <= 40.52);
+    if (chaseNeHint) {
+      return lookupChaseNe(input.lat, input.lng, input.address);
+    }
+    const deuelNeHint =
+      county.includes("DEUEL") ||
+      addr.includes("CHAPPELL") ||
+      addr.includes("BIG SPRINGS") ||
+      /\b6912[9]\b/.test(addr) ||
+      /\b6912[2]\b/.test(addr) ||
+      (input.lng >= -102.47 &&
+        input.lng <= -102.46 &&
+        input.lat >= 41.09 &&
+        input.lat <= 41.10);
+    if (deuelNeHint) {
+      return lookupDeuelNe(input.lat, input.lng, input.address);
+    }
+    const dundyNeHint =
+      county.includes("DUNDY") ||
+      addr.includes("BENKELMAN") ||
+      addr.includes("HAIGLER") ||
+      /\b6902[1]\b/.test(addr) ||
+      /\b6903[0]\b/.test(addr) ||
+      (input.lng >= -101.54 &&
+        input.lng <= -101.53 &&
+        input.lat >= 40.05 &&
+        input.lat <= 40.06);
+    if (dundyNeHint) {
+      return lookupDundyNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }
