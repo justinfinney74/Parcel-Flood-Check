@@ -22320,6 +22320,57 @@ async function lookupFurnasNe(
   );
 }
 
+async function lookupGardenNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Garden",
+      countyId: "069",
+      imapUrl: "https://www.gardencounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupGosperNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Gosper",
+      countyId: "073",
+      imapUrl: "https://www.gospercounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
+async function lookupHarlanNe(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupNeStatewideCounty(
+    {
+      county: "Harlan",
+      countyId: "083",
+      imapUrl: "https://www.harlancounty.ne.gov/",
+    },
+    lat,
+    lng,
+    address,
+  );
+}
+
 /** Pennington County SD (Rapid City) OpenData TaxParcels — ValueTotal + Grantee*. */
 const PENNINGTON_SD_PARCELS_URL =
   "https://gis.rcgov.org/server/rest/services/OpenData/TaxParcels/FeatureServer/0/query";
@@ -54457,7 +54508,6 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("LODGEPOLE") ||
       /\b6916[2]\b/.test(addr) ||
       /\b6915[6]\b/.test(addr) ||
-      /\b6915[4]\b/.test(addr) ||
       (input.lng >= -102.86 &&
         input.lng <= -102.84 &&
         input.lat >= 41.15 &&
@@ -55306,6 +55356,47 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.31);
     if (furnasNeHint) {
       return lookupFurnasNe(input.lat, input.lng, input.address);
+    }
+    const gardenNeHint =
+      county.includes("GARDEN") ||
+      addr.includes("OSHKOSH") ||
+      addr.includes("LEWELLEN") ||
+      /\b6915[4]\b/.test(addr) ||
+      /\b6914[7]\b/.test(addr) ||
+      (input.lng >= -102.35 &&
+        input.lng <= -102.34 &&
+        input.lat >= 41.40 &&
+        input.lat <= 41.41);
+    if (gardenNeHint) {
+      return lookupGardenNe(input.lat, input.lng, input.address);
+    }
+    const gosperNeHint =
+      county.includes("GOSPER") ||
+      addr.includes("ELWOOD") ||
+      addr.includes("SMITHFIELD") ||
+      /\b6893[7]\b/.test(addr) ||
+      /\b6897[6]\b/.test(addr) ||
+      (input.lng >= -99.87 &&
+        input.lng <= -99.86 &&
+        input.lat >= 40.59 &&
+        input.lat <= 40.60);
+    if (gosperNeHint) {
+      return lookupGosperNe(input.lat, input.lng, input.address);
+    }
+    const harlanNeHint =
+      county.includes("HARLAN") ||
+      addr.includes("ALMA") ||
+      addr.includes("ORLEANS") ||
+      addr.includes("REPUBLICAN CITY") ||
+      /\b6892[0]\b/.test(addr) ||
+      /\b6896[6]\b/.test(addr) ||
+      /\b6897[1]\b/.test(addr) ||
+      (input.lng >= -99.38 &&
+        input.lng <= -99.37 &&
+        input.lat >= 40.10 &&
+        input.lat <= 40.11);
+    if (harlanNeHint) {
+      return lookupHarlanNe(input.lat, input.lng, input.address);
     }
     return lookupDouglasNe(input.lat, input.lng, input.address);
   }

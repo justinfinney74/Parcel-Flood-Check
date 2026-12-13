@@ -4604,3 +4604,22 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Plains/metro deepen LIII: Garden / Gosper / Harlan NE
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGardenNe` 069; `lookupGosperNe` 073; `lookupHarlanNe` 083 via shared statewide helper |
+
+### Data-sourcing methods
+- Garden County NE (Oshkosh) — StatewideParcelsExternal County_ID=069. Cheyenne routing no longer claims ZIP 69154 (Oshkosh).
+- Gosper County NE (Elwood) — StatewideParcelsExternal County_ID=073.
+- Harlan County NE (Alma) — StatewideParcelsExternal County_ID=083.
+- SD/KS flagship GIS endpoints still HTTP 200; remaining-county hunt continues after NE FIPS close-out.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
