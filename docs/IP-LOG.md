@@ -5678,3 +5678,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Sumner appraisal; disclose 2023 extract vintage and missing assessed value.
+
+## 2026-12-13 — James City County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupJamesCityVa` CurTot + sale; Lanexa/Toano routing before Virginia Beach |
+
+### Data-sourcing methods
+- James City JCC/GIS_Data FeatureServer/17 — Full_Address then envelope/point. CurTot current assessed total, owner, sale date/amount, legal acres.
+- Smoke: 732 Stewarts Rd, Lanexa VA 23089 → PIN 0230100002, CurTot **$328,200**, owner LOUKA, NATHANIEL A. Virginia Beach and Stafford protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+- Fauquier authoritative parcel query returned HTTP 500. Wilson-co.com tax parcels geocoded to North Carolina coordinates, so that layer was not used for Wilson TN.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline James City CurTot. Independent Williamsburg City is not routed to this county layer.
