@@ -5128,3 +5128,22 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 - Wyandotte reports disclose that the public values are the 2018 roll.
+
+## 2026-12-13 — Plains/metro deepen LXXX: Jefferson KS sale fields and Charles Mix SD building fields
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Jefferson ParcelOrion maps `Price`, `RP_FinalAsdTotal`, `fyrblt`, `ftla`, and `PropertyTypeDesc`; address hits prefer the input city. Charles Mix maps `PROP_BUILT`, `PROP_SQUARE_FT`, and `Class1`. Shared First District lookup now accepts an optional living-area field. |
+
+### Data-sourcing methods
+- Jefferson County KS `JFKS_GIS_ParcelOrion_Public_V4` already supplied `FinalTotal`. This pass maps unused public `Price`, `SaleDate`, `RP_FinalAsdTotal`, `fyrblt`, `ftla`, and `PropertyTypeDesc`. Address queries still use house number plus street stem, then keep the hit whose `PropertyAddress` contains the input city so `401 Delaware` in Oskaloosa does not take the higher-valued Ozawkie parcel.
+- Charles Mix District III parcels already supplied `TC_VALUE` and sale fields. This pass maps unused `PROP_BUILT`, `PROP_SQUARE_FT`, and `Class1`.
+- Smoke: `401 Delaware St, Oskaloosa, KS` FinalTotal 67710, assessed 7787, yearBuilt 1850, sale 55000 on 2018-04-20, Paavola. `14734 122nd St, Oskaloosa, KS` FinalTotal 140810, sale 216000, yearBuilt 1965. `401 N Main St, Platte, SD` 112052, yearBuilt 1910, living area 2192. `1004 Main St, Geddes, SD` 48005, yearBuilt 1900, living area 1424. Omaha protect remains 3091700. Wyandotte protect remains 44300.
+- Rechecked this pass: District III Hutchinson `TOTAL` is still the tax bill. Faulk parcels publish tax-bill amounts and no assessed total. Marshall, Bennett, Buffalo, Campbell, Hanson, Jackson, and Jones District III parcel layers still have no assessed total. Yankton ProVal layers publish sale amounts without a new assessed total beyond the existing Yankton adapter. Jefferson `jfksgis.com` ParcelOwnership timed out on TLS from this environment. Brown SD AGOL org `H3Xuuu0h4PaTeWwU` returned no public services this pass.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.

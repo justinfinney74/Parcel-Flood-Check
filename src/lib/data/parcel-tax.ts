@@ -49587,6 +49587,7 @@ type FirstDistrictSdCounty = {
   bookField?: string;
   pageField?: string;
   yearBuiltField?: string;
+  livingAreaField?: string;
   acresField?: string;
   landUseField?: string;
   idField: string;
@@ -49769,6 +49770,9 @@ async function lookupFirstDistrictSdCounty(
     const yearBuilt = cfg.yearBuiltField
       ? num(readAttr(attrs, cfg.yearBuiltField))
       : null;
+    const livingArea = cfg.livingAreaField
+      ? num(readAttr(attrs, cfg.livingAreaField))
+      : null;
     const acres = cfg.acresField ? num(readAttr(attrs, cfg.acresField)) : null;
     const landUseRaw = cfg.landUseField ? readAttr(attrs, cfg.landUseField) : null;
     const slug = cfg.county.toLowerCase();
@@ -49811,7 +49815,8 @@ async function lookupFirstDistrictSdCounty(
                 : null,
             yearBuilt:
               yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
-            livingAreaSqft: null,
+            livingAreaSqft:
+              livingArea != null && livingArea > 0 ? Math.round(livingArea) : null,
             lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
             lastSaleDate: saleDate,
             deedBook,
@@ -50045,11 +50050,14 @@ const CHARLES_MIX_SD: FirstDistrictSdCounty = {
   saleDateField: "DATE1",
   bookField: "BOOK1",
   pageField: "PAGE1",
+  yearBuiltField: "PROP_BUILT",
+  livingAreaField: "PROP_SQUARE_FT",
   acresField: "GrossAcres",
+  landUseField: "Class1",
   idField: "Parcelid",
   legalField: "TC_LEGAL1",
   outFields:
-    "Parcelid,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,GrossAcres",
+    "Parcelid,TC_OWNER,TC_LEGAL1,TC_SITE_ADDRESS,TC_VALUE,SALE_AMOUNT1,DATE1,BOOK1,PAGE1,GrossAcres,PROP_BUILT,PROP_SQUARE_FT,Class1",
   sourceLabel: "Charles Mix County SD District III parcels (TC_VALUE)",
 };
 
@@ -50771,7 +50779,7 @@ async function lookupElkKs(
 const JEFFERSON_KS_PARCELS_URL =
   "https://services1.arcgis.com/tpr1e2h7Rmn9C5oc/ArcGIS/rest/services/JFKS_GIS_ParcelOrion_Public_V4/FeatureServer/0/query";
 const JEFFERSON_KS_OUT_FIELDS =
-  "PID,PARCELNUM,KSPID,PropertyAddress,City,FinalTotal,FinalLand,FinalBuilding,PartyName,LegalDescription,ACRES,BOOK,PAGE,QuickRefID,SaleDate,DeedDate,SaleTypeDesc";
+  "PID,PARCELNUM,KSPID,PropertyAddress,City,FinalTotal,FinalLand,FinalBuilding,RP_FinalAsdTotal,PartyName,LegalDescription,ACRES,BOOK,PAGE,QuickRefID,SaleDate,DeedDate,SaleTypeDesc,Price,fyrblt,ftla,PropertyTypeDesc";
 
 async function queryJeffersonKsByAddress(
   address: string,
@@ -50805,7 +50813,16 @@ async function queryJeffersonKsByAddress(
       error?: unknown;
     };
     if (json.error) return null;
-    return json.features?.[0]?.attributes ?? null;
+    const city = address.split(",")[1]?.trim().toUpperCase() ?? "";
+    const features = json.features ?? [];
+    const cityHit = city
+      ? features.find((feat) =>
+          String(readAttr(feat.attributes, "PropertyAddress") ?? "")
+            .toUpperCase()
+            .includes(city),
+        )
+      : null;
+    return cityHit?.attributes ?? features[0]?.attributes ?? null;
   } catch {
     return null;
   }
@@ -50867,6 +50884,13 @@ async function lookupJeffersonKs(
     const acres = num(readAttr(attrs, "ACRES"));
     const book = readAttr(attrs, "BOOK");
     const page = readAttr(attrs, "PAGE");
+    const sale = num(readAttr(attrs, "Price"));
+    const assessed = num(readAttr(attrs, "RP_FinalAsdTotal"));
+    const taxableUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const yearBuilt = num(readAttr(attrs, "fyrblt"));
+    const living = num(readAttr(attrs, "ftla"));
+    const landUseRaw = readAttr(attrs, "PropertyTypeDesc");
     const saleDateRaw = readAttr(attrs, "SaleDate") ?? readAttr(attrs, "DeedDate");
     const saleDate =
       saleDateRaw == null
@@ -50885,7 +50909,7 @@ async function lookupJeffersonKs(
             parcelId: idStr,
             situsAddress: site != null ? String(site).replace(/\s+/g, " ").trim() : null,
             assessedUsd: marketUsd,
-            taxableUsd: null,
+            taxableUsd,
             marketOrJustUsd: marketUsd,
             taxAmountUsd: null,
             taxAmountEstimated: false,
@@ -50904,10 +50928,15 @@ async function lookupJeffersonKs(
               },
             ],
             acres: acres != null && acres > 0 ? acres : null,
-            landUse: null,
-            yearBuilt: null,
-            livingAreaSqft: null,
-            lastSalePriceUsd: null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft:
+              living != null && living > 0 ? Math.round(living) : null,
+            lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
             lastSaleDate: saleDate,
             deedBook: book != null && String(book).trim() ? String(book).trim() : null,
             deedPage: page != null && String(page).trim() ? String(page).trim() : null,
@@ -50915,7 +50944,7 @@ async function lookupJeffersonKs(
               "https://services1.arcgis.com/tpr1e2h7Rmn9C5oc/ArcGIS/rest/services/JFKS_GIS_ParcelOrion_Public_V4/FeatureServer/0",
             imapLabel: idStr ? `Jefferson KS ${idStr}` : "Jefferson County KS GIS",
             method:
-              "PropertyAddress then envelope/point on JFKS ParcelOrion_Public_V4 (FinalTotal + PartyName + LegalDescription).",
+              "PropertyAddress then envelope/point on JFKS ParcelOrion_Public_V4 (FinalTotal + RP_FinalAsdTotal + Price + fyrblt).",
             disclaimer:
               "Jefferson County KS assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Jefferson County Appraiser.",
             ownerName: owner,
@@ -50925,7 +50954,7 @@ async function lookupJeffersonKs(
                   {
                     id: "jefferson-ks-owner",
                     dateLabel: saleDate,
-                    amountUsd: null,
+                    amountUsd: sale != null && sale > 0 ? Math.round(sale) : null,
                     grantor: null,
                     grantee: owner,
                     deedRef:
@@ -50936,7 +50965,23 @@ async function lookupJeffersonKs(
                   },
                 ]
               : [],
-            priorSaleHistory: [],
+            priorSaleHistory:
+              sale != null && sale > 0
+                ? [
+                    {
+                      id: "jefferson-ks-sale",
+                      dateLabel: saleDate,
+                      amountUsd: Math.round(sale),
+                      grantor: null,
+                      grantee: owner,
+                      deedRef:
+                        book != null || page != null
+                          ? `${book ?? ""}/${page ?? ""}`.replace(/^\/|\/$/g, "")
+                          : null,
+                      source: "Jefferson KS Price",
+                    },
+                  ]
+                : [],
           }
         : undefined,
     };
