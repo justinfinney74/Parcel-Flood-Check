@@ -23189,6 +23189,230 @@ function waFipsFromCounty(county: string): string | null {
   return null;
 }
 
+/** Richland WA — city cadastral LandVal+ImpVal+owner. Kennewick/West Richland rows are fringe only. */
+const RICHLAND_WA_PARCELS_URL =
+  "https://services3.arcgis.com/5g4JcCVJwbhPOszb/arcgis/rest/services/Cadastral/FeatureServer/1/query";
+const RICHLAND_WA_OUT_FIELDS =
+  "prop_id,PARID,situs_num,situs_street,situs_street_sufix,situs_city,owner,LandVal,ImpVal,market,UseDesc,Jurisdiction,ParcelArea";
+
+function richlandWaStreetName(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/\bN\b/g, "NORTH")
+    .replace(/\bS\b/g, "SOUTH")
+    .replace(/\bE\b/g, "EAST")
+    .replace(/\bW\b/g, "WEST");
+}
+
+function richlandWaSitus(attrs: Record<string, unknown>): string {
+  return [
+    readAttr(attrs, "situs_num"),
+    readAttr(attrs, "situs_street"),
+    readAttr(attrs, "situs_street_sufix"),
+  ]
+    .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+}
+
+function richlandWaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+): boolean {
+  if (String(readAttr(attrs, "Jurisdiction") ?? "").trim() !== "Richland") {
+    return false;
+  }
+  const situsNum = String(readAttr(attrs, "situs_num") ?? "").trim();
+  if (numStr && situsNum !== numStr) return false;
+  const situs = richlandWaSitus(attrs).toUpperCase();
+  const nameTokens = richlandWaStreetName(name)
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (!nameTokens.length) return Boolean(situs);
+  return nameTokens.every((token) => situs.includes(token));
+}
+
+async function queryRichlandWaMatches(
+  where: string,
+  numStr: string,
+  name: string,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(RICHLAND_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", RICHLAND_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => richlandWaMatches(attrs, numStr, name));
+}
+
+async function lookupRichlandWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Richland WA cadastral parcels (LandVal+ImpVal+owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const street = richlandWaStreetName(name);
+    const stem = street.split(" ").find((token) => token.length >= 3) ?? street;
+    const safeNum = numStr.replace(/'/g, "''");
+    const safeStem = stem.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && stem) {
+      matched =
+        (await queryRichlandWaMatches(
+          `Jurisdiction='Richland' AND situs_num='${safeNum}' AND UPPER(situs_street) LIKE '${safeStem}%'`,
+          numStr,
+          name,
+        )) ?? [];
+      if (matched.length === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        RICHLAND_WA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || richlandWaMatches(pointAttrs, numStr, name))) {
+        const pointId = String(readAttr(pointAttrs, "prop_id") ?? "").trim();
+        if (
+          matched.length <= 1 ||
+          matched.some(
+            (row) => String(readAttr(row, "prop_id") ?? "").trim() === pointId,
+          )
+        ) {
+          attrs = pointAttrs;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Richland parcels share this street address and the point did not identify one of them."
+            : "No Richland parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "prop_id") ?? readAttr(attrs, "PARID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandVal"));
+    const impr = num(readAttr(attrs, "ImpVal"));
+    const market = num(readAttr(attrs, "market"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : market;
+    const cityRaw = readAttr(attrs, "situs_city");
+    const situs =
+      [richlandWaSitus(attrs), cityRaw, "WA"]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "owner");
+    const landUseRaw = readAttr(attrs, "UseDesc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Benton",
+        regionCode: "WA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd: market != null && market > 0 ? market : assessedUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: new Date().getUTCFullYear(),
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd: market != null && market > 0 ? market : assessedUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Richland cadastral).`
+                : "Richland LandVal+ImpVal — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ci.richland.wa.us/",
+        imapLabel: parcelId ? `Richland parcel ${parcelId}` : "Richland parcels",
+        method:
+          "Exact situs_num plus street-name tokens, Jurisdiction Richland only, then point fallback only if situs matches. Shared numbered addresses stay unavailable unless the point prop_id is one of the matches. Richland LandVal>0: 21,826 of 22,823. Kennewick and West Richland rows on this extract are fringe only and are not used. ParcelArea is square feet and is not reported as acres.",
+        disclaimer:
+          "Richland cadastral LandVal/ImpVal/market are public assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Richland parcel request failed",
+    };
+  }
+}
+
+function waCurrentParcelsSitusMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situs = String(readAttr(attrs, "SITUS_ADDRESS") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!situs) return false;
+  if (numStr && !situs.startsWith(`${numStr} `) && situs !== numStr) return false;
+  if (stem && !situs.includes(stem.toUpperCase())) return false;
+  return true;
+}
+
 async function lookupWaCurrentParcelsFips(
   lat: number,
   lng: number,
@@ -23210,7 +23434,7 @@ async function lookupWaCurrentParcelsFips(
       url.searchParams.set("where", where);
       url.searchParams.set("outFields", WA_VALUE_PARCEL_OUT_FIELDS);
       url.searchParams.set("returnGeometry", "false");
-      url.searchParams.set("resultRecordCount", "5");
+      url.searchParams.set("resultRecordCount", "12");
       url.searchParams.set("f", "json");
       const res = await fetch(url.toString(), {
         headers: { Accept: "application/json" },
@@ -23220,20 +23444,25 @@ async function lookupWaCurrentParcelsFips(
         const json = (await res.json()) as {
           features?: Array<{ attributes?: Record<string, unknown> }>;
         };
-        attrs = json.features?.[0]?.attributes ?? null;
+        attrs =
+          (json.features ?? [])
+            .map((feat) => feat.attributes)
+            .find((row) => row && waCurrentParcelsSitusMatches(row, parts.num, stem)) ??
+          null;
       }
     }
     if (!attrs) {
-      attrs = await queryArcGisPoint<Record<string, unknown>>(
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         WA_CURRENT_PARCELS_URL,
         lat,
         lng,
       );
-      if (attrs && fips) {
-        const got = String(readAttr(attrs, "FIPS_NR") ?? "").padStart(3, "0");
-        if (got && got !== fips) {
-          // Point hit outside intended county — still usable if values present
-        }
+      const stem = parts ? parts.name.split(" ")[0] : "";
+      if (
+        pointAttrs &&
+        (!parts || waCurrentParcelsSitusMatches(pointAttrs, parts.num, stem))
+      ) {
+        attrs = pointAttrs;
       }
     }
     if (!attrs) {
@@ -70144,6 +70373,35 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.0));
   if (clarkWaHint) {
     return lookupClarkWa(input.lat, input.lng, input.address);
+  }
+
+  // Richland WA city cadastral before the statewide extract. Kennewick and West Richland coverage on this layer is partial.
+  const richlandWaNamed =
+    addr.includes("RICHLAND") &&
+    !addr.includes("WEST RICHLAND") &&
+    !addr.includes("KENNEWICK");
+  const richlandWaZip = /\b99352\b/.test(addr) || /\b99354\b/.test(addr);
+  const richlandWaBbox =
+    input.lng >= -119.40 &&
+    input.lng <= -119.20 &&
+    input.lat >= 46.22 &&
+    input.lat <= 46.37;
+  if (
+    input.regionCode === "WA" &&
+    (richlandWaNamed ||
+      richlandWaZip ||
+      (richlandWaBbox &&
+        !addr.includes("KENNEWICK") &&
+        !addr.includes("WEST RICHLAND")))
+  ) {
+    const richland = await lookupRichlandWa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (richland.status === "ok" || richlandWaNamed || richlandWaZip) {
+      return richland;
+    }
   }
 
   // Remaining WA counties — statewide Current_Parcels extract by FIPS (VALUE_LAND+VALUE_BLDG)

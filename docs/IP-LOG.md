@@ -5085,3 +5085,29 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto city GIS TLS verification failure; Mountain View citywide assessed REST missing; Gilroy; Watsonville downtown; Oxnard/Simi Valley assessed REST missing; SLO County countywide assessed REST missing.
+
+## 2026-12-13 — Richland WA cadastral parcels and statewide situs check
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRichlandWa` LandVal+ImpVal+market+owner |
+| `src/lib/data/parcel-tax.ts` | Richland routing before the statewide WA Current_Parcels fallback |
+| `src/lib/data/parcel-tax.ts` | `waCurrentParcelsSitusMatches` address and point checks |
+
+### Data-sourcing methods
+- City of Richland public AGOL `services3.arcgis.com/5g4JcCVJwbhPOszb/.../Cadastral/FeatureServer/1` publishes prop_id, situs_num, situs_street, situs_street_sufix, situs_city, owner, LandVal, ImpVal, market, UseDesc, and Jurisdiction. Count 24,440. Jurisdiction Richland: 22,823. Richland LandVal>0: 21,826. Sample rows have market equal to LandVal+ImpVal.
+- Lookup keeps Jurisdiction Richland only. Kennewick has 1,053 rows and West Richland has 15 rows on this extract, so those cities are not routed here.
+- Address query uses exact situs_num and street stem. Point fallback is kept only when situs still matches and Jurisdiction is Richland. Shared numbered addresses stay unavailable unless the point prop_id is one of the matches.
+- Statewide WA Current_Parcels previously returned the point parcel when the address query missed. `1893 Airport Way, Richland` returned `1905 TERMINAL DR` because that situs is absent from Current_Parcels and the point landed on the neighbor. Address hits and point fallbacks now require the situs to start with the searched house number and contain the street stem. A Kennewick miss at the Ryanick point now stays unavailable. Yakima `1820 North Fork Rd` still returns 520900.
+- This pass also rechecked Oxnard OwnerParcel (APN only), Mountain View Public/Parcel (situs only), Gilroy history layers (permits only), Elk Grove parcels (APN only), Watsonville canopy parcels (owner/situs, no assessed dollars), and Ventura County SDs/Parcels (query still 500).
+
+### Samples
+- `1893 Airport Way, Richland, WA 99354` → prop 297283 / 624670 / PREWETT TRUSTEES KERRY & SHELLY. Statewide previously returned 1905 Terminal Dr / 4448690.
+- `1070 Allenwhite Dr, Richland, WA 99352` → prop 298556 / 895710.
+- `1070 Lethbridge Ave, Richland, WA 99352` → prop 294410 / 644060.
+- `35 Apollo Blvd` stays unavailable because seven parcels share that situs.
+- Kennewick `5502 Ryanick Rd` still returns statewide 563230. Yakima `1820 North Fork Rd` still returns 520900.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
