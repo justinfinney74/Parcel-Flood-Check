@@ -53560,6 +53560,190 @@ async function lookupStaffordVa(
 }
 
 
+/** Sumner County TN Dec 2023 CAMA parcels — appraisal. */
+const SUMNER_TN_PARCELS_URL =
+  "https://maps.cot.tn.gov/hosting/rest/services/Hosted/SUMNER_Dec2023_Parcels_CAMA_A/FeatureServer/0/query";
+const SUMNER_TN_OUT_FIELDS =
+  "gislink,parcelid,address,owner,owner2,appraisal,landval,impval,price,saledate,yrblt,sfla,taxyr,zip,deedbkpg,camadeedac";
+
+async function querySumnerTnByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SUMNER_TN_PARCELS_URL);
+  // County extract stores situs as "CHURCH STREET 1206" (number last).
+  url.searchParams.set(
+    "where",
+    `address LIKE '%${parts.num}%' AND UPPER(address) LIKE '%${stem}%' AND appraisal>0`,
+  );
+  url.searchParams.set("outFields", SUMNER_TN_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const exact = feats.find((f) => {
+      const situs = String(f.attributes.address ?? "").toUpperCase();
+      return situs.includes(parts.num) && situs.includes(stem);
+    });
+    return (exact ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSumnerTn(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Sumner County TN parcels (appraisal, tax year 2023 extract)";
+  try {
+    const attrs =
+      (await querySumnerTnByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SUMNER_TN_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SUMNER_TN_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SUMNER_TN_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "appraisal")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Sumner County TN parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "gislink") ?? readAttr(attrs, "parcelid");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "address");
+    const zip = readAttr(attrs, "zip");
+    const marketUsd = Math.round(market);
+    const ownerRaw = [readAttr(attrs, "owner"), readAttr(attrs, "owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "price"));
+    const saleDateRaw = readAttr(attrs, "saledate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const deed = readAttr(attrs, "deedbkpg");
+    const deedRef =
+      deed != null && String(deed).trim() ? String(deed).trim() : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "sumner-tn-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Sumner saledate / price / deedbkpg",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "camadeedac"));
+    const yb = num(readAttr(attrs, "yrblt"));
+    const sqft = num(readAttr(attrs, "sfla"));
+    const year = num(readAttr(attrs, "taxyr"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Sumner",
+        regionCode: "TN",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                zip != null && String(zip).trim() ? `, TN ${String(zip).trim()}` : ", TN"
+              }`
+            : null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Sumner appraisal from the public 2023 CAMA extract — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://sumnercountytn.gov/departments/assessor-of-property/",
+        imapLabel: idStr
+          ? `Sumner County parcel ${idStr}`
+          : "Sumner Assessor of Property",
+        method:
+          "Address then envelope/point on COT Hosted SUMNER_Dec2023_Parcels_CAMA_A FeatureServer/0 (appraisal).",
+        disclaimer:
+          "Sumner County appraisal values are educational public records from the 2023 hosted extract — not a listing price, appraisal opinion, or insurance quote. Assessed value is not published on this layer. Confirm with the Sumner Assessor of Property.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Sumner County TN parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -69127,6 +69311,32 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("MURFREESBORO")));
   if (williamsonTnHint) {
     return lookupWilliamsonTn(input.lat, input.lng, input.address);
+  }
+
+
+  // Sumner TN (Gallatin / Hendersonville) before Nashville bbox overlap.
+  const sumnerTnHint =
+    input.regionCode === "TN" &&
+    (county.includes("SUMNER") ||
+      addr.includes("SUMNER") ||
+      addr.includes("GALLATIN") ||
+      addr.includes("HENDERSONVILLE") ||
+      addr.includes("PORTLAND, TN") ||
+      addr.includes("PORTLAND TN") ||
+      /\b37066\b/.test(addr) ||
+      /\b37075\b/.test(addr) ||
+      /\b37148\b/.test(addr) ||
+      /\b37188\b/.test(addr) ||
+      (input.lng >= -86.75 &&
+        input.lng <= -86.25 &&
+        input.lat >= 36.25 &&
+        input.lat <= 36.7 &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("ROBERTSON") &&
+        !county.includes("WILSON") &&
+        !addr.includes("NASHVILLE")));
+  if (sumnerTnHint) {
+    return lookupSumnerTn(input.lat, input.lng, input.address);
   }
 
 
