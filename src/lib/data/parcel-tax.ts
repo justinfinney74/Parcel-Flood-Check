@@ -47977,6 +47977,379 @@ async function lookupSunnyvaleCa(
   }
 }
 
+/** West Santa Clara cities — Campbell ParcelsPublic LAND+IMPR/STRUCTURE+TOTAL. */
+const CAMPBELL_CA_PARCELS_URL =
+  "https://gis.campbellca.gov/arcgis/rest/services/BaseFeatureLayers/ParcelsPublic/FeatureServer/0/query";
+const CAMPBELL_CA_OUT_FIELDS =
+  "APN,APNLabel,SITUSFULL,SITUS_HOUSE_NBR,SITUS_ST_DIR,SITUS_ST_NAME,SITUS_ST_TYPE,SITUS_CITY,SITUS_ZIP,LAND,IMPR,STRUCTURE,TOTAL,YEAR_BUILT,TRANS_DATE,DOC_NO,UseCodeDescription,ACRES,TTL_SQFT_ALL,Jurisdiction";
+
+function campbellCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TOTAL")) ?? 0;
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPR")) ?? 0;
+  const structure = num(readAttr(attrs, "STRUCTURE")) ?? 0;
+  return Math.max(tot, land + Math.max(impr, structure));
+}
+
+async function lookupCampbellCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Campbell CA ParcelsPublic (LAND+IMPR/STRUCTURE+TOTAL)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            CAMPBELL_CA_PARCELS_URL,
+            `SITUS_HOUSE_NBR='${numStr}' AND UPPER(SITUS_ST_NAME) LIKE '%${stem}%'`,
+            CAMPBELL_CA_OUT_FIELDS,
+            campbellCaScore,
+          )
+        : null;
+    if (!attrs || campbellCaScore(attrs) <= 0) {
+      const fallback =
+        parts && stem
+          ? await queryArcgisWhereBest(
+              CAMPBELL_CA_PARCELS_URL,
+              `UPPER(SITUSFULL) LIKE '${numStr}%${stem}%'`,
+              CAMPBELL_CA_OUT_FIELDS,
+              campbellCaScore,
+            )
+          : null;
+      if (fallback && campbellCaScore(fallback) > campbellCaScore(attrs ?? {})) {
+        attrs = fallback;
+      }
+    }
+    if (!attrs || campbellCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        CAMPBELL_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && campbellCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Campbell-area parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APNLabel") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPR"));
+    const structure = num(readAttr(attrs, "STRUCTURE"));
+    const tot = num(readAttr(attrs, "TOTAL"));
+    const imprUse =
+      impr != null || structure != null
+        ? Math.max(impr ?? 0, structure ?? 0)
+        : null;
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || imprUse != null
+          ? (land ?? 0) + (imprUse ?? 0)
+          : null;
+    const situs =
+      [
+        readAttr(attrs, "SITUSFULL"),
+        readAttr(attrs, "SITUS_CITY"),
+        readAttr(attrs, "SITUS_ZIP"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const living = num(readAttr(attrs, "TTL_SQFT_ALL"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw = readAttr(attrs, "UseCodeDescription");
+    const saleDate = sanJoseCaDate(readAttr(attrs, "TRANS_DATE"));
+    const deedRaw = readAttr(attrs, "DOC_NO");
+    const jurisRaw = readAttr(attrs, "Jurisdiction");
+    const cityLabel =
+      jurisRaw != null && String(jurisRaw).trim()
+        ? String(jurisRaw).trim()
+        : "Campbell";
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || imprUse != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imprUse?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (${cityLabel} assessed).`
+                : "Campbell ParcelsPublic TOTAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://gis.campbellca.gov/",
+        imapLabel: parcelId
+          ? `${cityLabel} APN ${parcelId}`
+          : "Campbell-area parcels",
+        method:
+          "SITUS_HOUSE_NBR+SITUS_ST_NAME then SITUSFULL / valued point on Campbell ParcelsPublic/0 — LAND+IMPR/STRUCTURE+TOTAL. Coverage: Campbell ~12.3k, Los Gatos ~2.6k, Saratoga ~0.8k, Monte Sereno ~80 Land>0. Owner name not on extract.",
+        disclaimer:
+          "Campbell-area LAND/IMPR/STRUCTURE/TOTAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is the west-valley city extract, not countywide Santa Clara.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory:
+          deedRaw != null && String(deedRaw).trim()
+            ? [
+                {
+                  id: `campbell-ca-${parcelId ?? "na"}-${String(deedRaw).trim()}`,
+                  dateLabel: saleDate,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: null,
+                  deedRef: String(deedRaw).trim(),
+                  source,
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Campbell-area parcel request failed",
+    };
+  }
+}
+
+/** City of Milpitas CA — Assessor Table With Zones Value_Land+Value_Improvement. */
+const MILPITAS_CA_PARCELS_URL =
+  "https://services8.arcgis.com/OPmRdssd8jj0bT5H/arcgis/rest/services/Assessor%20Table%20With%20Zones/FeatureServer/0/query";
+const MILPITAS_CA_OWNER_URL =
+  "https://services8.arcgis.com/OPmRdssd8jj0bT5H/arcgis/rest/services/Parcel_Owner_Public_Assessee/FeatureServer/0/query";
+const MILPITAS_CA_OUT_FIELDS =
+  "APN,Value_Land,Value_Improvement,Situs_House_Num,Situs_Street_Dir,Situs_Street,Situs_Street_Typ,Situs_City,Situs_Zip,YEAR_BUILT,Document_Number,USE_CODE";
+
+function milpitasCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "Value_Land")) ?? 0;
+  const impr = num(readAttr(attrs, "Value_Improvement")) ?? 0;
+  return land + impr;
+}
+
+async function queryMilpitasCaOwner(
+  apn: string,
+): Promise<string | null> {
+  const safe = apn.replace(/'/g, "''");
+  const url = new URL(MILPITAS_CA_OWNER_URL);
+  url.searchParams.set("where", `APN='${safe}'`);
+  url.searchParams.set("outFields", "APN,ASSESSEE");
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+    };
+    const owner = json.features?.[0]?.attributes?.ASSESSEE;
+    return owner != null && String(owner).trim()
+      ? String(owner).trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMilpitasCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Milpitas CA Assessor Table With Zones (Value_Land+Value_Improvement)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            MILPITAS_CA_PARCELS_URL,
+            `Situs_House_Num='${numStr}' AND UPPER(Situs_Street) LIKE '%${stem}%'`,
+            MILPITAS_CA_OUT_FIELDS,
+            milpitasCaScore,
+          )
+        : null;
+    if (!attrs || milpitasCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MILPITAS_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && milpitasCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Milpitas parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Value_Land"));
+    const impr = num(readAttr(attrs, "Value_Improvement"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [
+        [
+          readAttr(attrs, "Situs_House_Num"),
+          readAttr(attrs, "Situs_Street_Dir"),
+          readAttr(attrs, "Situs_Street"),
+          readAttr(attrs, "Situs_Street_Typ"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        readAttr(attrs, "Situs_City"),
+        readAttr(attrs, "Situs_Zip"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const deedRaw = readAttr(attrs, "Document_Number");
+    const ownerName = parcelId ? await queryMilpitasCaOwner(parcelId) : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Milpitas assessed).`
+                : "Milpitas Value_Land+Value_Improvement — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.milpitas.gov/289/Geographic-Information-System-GIS",
+        imapLabel: parcelId
+          ? `Milpitas APN ${parcelId}`
+          : "City of Milpitas parcels",
+        method:
+          "Situs_House_Num+Situs_Street then valued point on Milpitas Assessor Table With Zones/0 — Value_Land+Value_Improvement (~19.9k Value_Land>0). Public owner extract is thin (~305); APN join is opportunistic.",
+        disclaimer:
+          "Milpitas Value_Land/Value_Improvement are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is the City of Milpitas extract.",
+        ownerName,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory:
+          deedRaw != null && String(deedRaw).trim()
+            ? [
+                {
+                  id: `milpitas-ca-${parcelId ?? "na"}-${String(deedRaw).trim()}`,
+                  dateLabel: null,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: null,
+                  deedRef: String(deedRaw).trim(),
+                  source,
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Milpitas parcel request failed",
+    };
+  }
+}
+
 /** Mariposa County CA — Parcels_with_Value Land+Homesite+Structure. */
 const MARIPOSA_CA_PARCELS_URL =
   "https://services2.arcgis.com/wEula7SYiezXcdRv/arcgis/rest/services/Parcels_with_Value/FeatureServer/0/query";
@@ -58375,14 +58748,57 @@ async function lookupParcelTaxAdapters(input: {
       /\b95002\b/.test(addr) ||
       (!addr.includes("SANTA CLARA") &&
         !addr.includes("SUNNYVALE") &&
+        !addr.includes("CAMPBELL") &&
+        !addr.includes("LOS GATOS") &&
+        !addr.includes("SARATOGA") &&
+        !addr.includes("MONTE SERENO") &&
+        !addr.includes("MILPITAS") &&
         !/\b9505[0-4]\b/.test(addr) &&
         !/\b9408[5-9]\b/.test(addr) &&
+        !/\b95008\b/.test(addr) &&
+        !/\b9503[0-3]\b/.test(addr) &&
+        !/\b9507[01]\b/.test(addr) &&
+        !/\b9503[56]\b/.test(addr) &&
         input.lng >= -122.05 &&
         input.lng <= -121.7 &&
         input.lat >= 37.2 &&
         input.lat <= 37.47));
   if (sanJoseCaHint) {
     return lookupSanJoseCa(input.lat, input.lng, input.address);
+  }
+
+  // West-valley cities after San Jose: Campbell extract covers Campbell/Los Gatos/Saratoga/Monte Sereno.
+  const campbellCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("CAMPBELL") ||
+      addr.includes("LOS GATOS") ||
+      addr.includes("SARATOGA") ||
+      addr.includes("MONTE SERENO") ||
+      /\b95008\b/.test(addr) ||
+      /\b9503[0-3]\b/.test(addr) ||
+      /\b9507[01]\b/.test(addr) ||
+      (!addr.includes("SAN JOSE") &&
+        !/\b951[0-9]{2}\b/.test(addr) &&
+        input.lng >= -122.08 &&
+        input.lng <= -121.9 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.32));
+  if (campbellCaHint) {
+    return lookupCampbellCa(input.lat, input.lng, input.address);
+  }
+
+  const milpitasCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("MILPITAS") ||
+      /\b9503[56]\b/.test(addr) ||
+      (!addr.includes("SAN JOSE") &&
+        !/\b951[0-9]{2}\b/.test(addr) &&
+        input.lng >= -121.94 &&
+        input.lng <= -121.85 &&
+        input.lat >= 37.4 &&
+        input.lat <= 37.48));
+  if (milpitasCaHint) {
+    return lookupMilpitasCa(input.lat, input.lng, input.address);
   }
 
   // City of San Luis Obispo — city EnerGov extract (county layer remains APN/assmt-only).

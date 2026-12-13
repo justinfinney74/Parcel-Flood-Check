@@ -4513,3 +4513,27 @@ Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed R
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen/Palo Alto assessed REST missing; Alpine public roll extract too thin (30 parcels / 2010).
+
+## 2026-12-13 — Campbell west-valley and Milpitas assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupCampbellCa` ParcelsPublic LAND+IMPR/STRUCTURE+TOTAL |
+| `src/lib/data/parcel-tax.ts` | `lookupMilpitasCa` Assessor Table With Zones Value_Land+Value_Improvement |
+| `src/lib/data/parcel-tax.ts` | Routing: San Jose bbox excludes Campbell/Los Gatos/Saratoga/Monte Sereno/Milpitas names and zips |
+
+### Data-sourcing methods
+- Campbell `gis.campbellca.gov/.../BaseFeatureLayers/ParcelsPublic/FeatureServer/0` publishes LAND+IMPR+STRUCTURE+TOTAL plus situs/year/transfer date. Jurisdiction counts Land>0: Campbell 12,298; Los Gatos 2,613; Saratoga 832; Monte Sereno 80; San Jose bleed 22,854 (San Jose city adapter stays first). Owner name not on extract.
+- Milpitas `services8.arcgis.com/OPmRdssd8jj0bT5H/.../Assessor Table With Zones/FeatureServer/0` publishes Value_Land+Value_Improvement (~19,879 Value_Land>0). Situs_House_Num+Situs_Street then valued point. Public owner layers are thin (~305); APN join is opportunistic.
+- Gap hunt: Stanislaus Public_Parcels situs-only. Yuba TaxParcels_public situs/APN only. Sutter Assessor_Parcels MapServer has empty layers. Milpitas Assessor Parcels / Parcel Report are APN/zoning/situs only. Cupertino public parcels APN-only. Mountain View CityParcel owner-only.
+
+### Samples
+- Campbell `771 Monica Ln` → APN 279 26 039 TOTAL 1034992.
+- Los Gatos `341 Market Ct` → TOTAL 352019.
+- Saratoga `18580 Bucknall Rd` → TOTAL 598102.
+- Milpitas `2360 Churchill Dr` → APN 2948019 Land 622877 + Imp 622877 = 1245754.
+- San Jose / Sunnyvale smokes still route to prior adapters.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
