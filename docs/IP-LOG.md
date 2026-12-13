@@ -5405,3 +5405,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 TotalNetValue; disclose missing owner names.
+
+## 2026-12-13 — Virginia Beach VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVirginiaBeachVa` LAND_VALUE+IMPROVEMENT_VALUE; Virginia Beach routing after Fairfax |
+
+### Data-sourcing methods
+- Virginia Beach Property_Information MapServer/12 ST_NUM+ST_NAME joined to AccelaCloud MapServer/8 by PAR_GPIN; LAND_VALUE+IMPROVEMENT_VALUE. Owner names not on this extract.
+- Smoke: 2429 Beaufort Ave, Virginia Beach VA 23455 → GPIN 15704151600000, land $388,800 + improvement $117,800 = $506,600. Fairfax Annandale and Alexandria King St protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Virginia Beach assessed sum; disclose missing owner names.

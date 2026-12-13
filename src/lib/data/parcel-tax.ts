@@ -51015,6 +51015,207 @@ async function lookupAlamedaCa(
   }
 }
 
+/** Virginia Beach VA — Property_Information parcel + Accela LAND/IMPROVEMENT values. */
+const VB_VA_PARCELS_URL =
+  "https://geo.vbgov.com/mapservices/rest/services/Basemaps/Property_Information/MapServer/12/query";
+const VB_VA_VALUES_URL =
+  "https://geo.vbgov.com/mapservices/rest/services/Business_Systems/AccelaCloud/MapServer/8/query";
+const VB_VA_PARCEL_FIELDS =
+  "PAR_GPIN,PROP_ADDRESS,ST_NUM,ST_NAME,ZIP,LAND_USE,SUBDIVISION,ZONING,PROP_CLASS";
+const VB_VA_VALUE_FIELDS = "PAR_GPIN,LAND_VALUE,IMPROVEMENT_VALUE,SUBDIVISION,LOT_NUMBER";
+
+async function queryVbVaValuesByGpin(
+  gpin: string,
+): Promise<Record<string, unknown> | null> {
+  const safe = gpin.replace(/'/g, "''");
+  const url = new URL(VB_VA_VALUES_URL);
+  url.searchParams.set("where", `PAR_GPIN='${safe}'`);
+  url.searchParams.set("outFields", VB_VA_VALUE_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "3");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function queryVbVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(VB_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ST_NUM='${parts.num.replace(/'/g, "''")}' AND UPPER(ST_NAME) LIKE '${stem}%'`,
+  );
+  url.searchParams.set("outFields", VB_VA_PARCEL_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    for (const f of json.features ?? []) {
+      const gpin = readAttr(f.attributes, "PAR_GPIN");
+      if (gpin == null || !String(gpin).trim()) continue;
+      const values = await queryVbVaValuesByGpin(String(gpin).trim());
+      if (!values) continue;
+      return { ...f.attributes, ...values };
+    }
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function vbVaMarket(attrs: Record<string, unknown>): number | null {
+  const land = num(readAttr(attrs, "LAND_VALUE")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENT_VALUE")) ?? 0;
+  const sum = land + impr;
+  return sum > 0 ? sum : null;
+}
+
+async function lookupVirginiaBeachVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Virginia Beach VA parcels (LAND_VALUE + IMPROVEMENT_VALUE)";
+  try {
+    let attrs = await queryVbVaByAddress(address);
+    if (!attrs || vbVaMarket(attrs) == null) {
+      const geom =
+        (await queryArcGisEnvelope<Record<string, unknown>>(
+          VB_VA_VALUES_URL,
+          lat,
+          lng,
+          {
+            outFields: VB_VA_VALUE_FIELDS,
+            resultRecordCount: 5,
+            timeoutMs: 15000,
+          },
+        )) ||
+        (await queryArcGisPoint<Record<string, unknown>>(
+          VB_VA_VALUES_URL,
+          lat,
+          lng,
+        ));
+      if (geom) attrs = { ...(attrs ?? {}), ...geom };
+    }
+    const marketRaw = attrs ? vbVaMarket(attrs) : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Virginia Beach VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PAR_GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PROP_ADDRESS");
+    const zip = readAttr(attrs, "ZIP");
+    const situs = [
+      site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `VIRGINIA BEACH, VA ${String(zip).trim().slice(0, 5)}` : "VIRGINIA BEACH, VA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT_VALUE"));
+    const marketUsd = Math.round(marketRaw);
+    const use = readAttr(attrs, "LAND_USE") ?? readAttr(attrs, "PROP_CLASS");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Virginia Beach",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (Virginia Beach LAND_VALUE+IMPROVEMENT_VALUE).`
+                : "Virginia Beach assessed total — educational; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.vbgov.com/government/departments/real-estate-assessor",
+        imapLabel: idStr
+          ? `Virginia Beach parcel ${idStr}`
+          : "Virginia Beach Real Estate Assessor",
+        method:
+          "ST_NUM+ST_NAME on Property_Information MapServer/12, then AccelaCloud MapServer/8 LAND_VALUE+IMPROVEMENT_VALUE by PAR_GPIN. Envelope/point fallback on Accela values.",
+        disclaimer:
+          "Virginia Beach land/improvement assessed values are educational public records — not a listing price, appraisal, or insurance quote. Owner names are not on this GIS extract. Confirm with the Virginia Beach Real Estate Assessor.",
+        ownerName: null,
+        legalDescription:
+          readAttr(attrs, "SUBDIVISION") != null
+            ? String(readAttr(attrs, "SUBDIVISION")).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Virginia Beach VA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -62554,6 +62755,26 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("ALEXANDRIA")));
   if (fairfaxVaHint) {
     return lookupFairfaxVa(input.lat, input.lng, input.address);
+  }
+
+  // Virginia Beach before remaining VA skip. Fairfax/Alexandria already handled.
+  const virginiaBeachVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("VIRGINIA BEACH") ||
+      addr.includes("VIRGINIA BEACH") ||
+      addr.includes("VIRGINIA BCH") ||
+      /\b2345[0-9]\b/.test(addr) ||
+      /\b2346[0-4]\b/.test(addr) ||
+      (input.lng >= -76.25 &&
+        input.lng <= -75.85 &&
+        input.lat >= 36.55 &&
+        input.lat <= 36.95 &&
+        !county.includes("NORFOLK") &&
+        !county.includes("CHESAPEAKE") &&
+        !addr.includes("NORFOLK") &&
+        !addr.includes("CHESAPEAKE")));
+  if (virginiaBeachVaHint) {
+    return lookupVirginiaBeachVa(input.lat, input.lng, input.address);
   }
 
   const orleansLaHint =
