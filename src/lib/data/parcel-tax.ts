@@ -48522,6 +48522,201 @@ async function lookupLaCounty(
   }
 }
 
+
+/** San Diego County CA Assessor parcels — ASR_TOTAL / ASR_LAND / ASR_IMPR. */
+const SAN_DIEGO_CA_PARCELS_URL =
+  "https://gis-public.sandiegocounty.gov/arcgis/rest/services/WorkflowLayers/FeatureServer/0/query";
+const SAN_DIEGO_CA_OUT_FIELDS =
+  "APN,OWN_NAME1,OWN_NAME2,SITUS_ADDRESS,SITUS_PRE_DIR,SITUS_STREET,SITUS_SUFFIX,SITUS_COMMUNITY,SITUS_ZIP,ASR_LAND,ASR_IMPR,ASR_TOTAL,TOTAL_LVG_AREA,YEAR_EFFECTIVE,ACREAGE,LEGLDESC,ASR_LANDUSE";
+
+async function querySanDiegoCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SAN_DIEGO_CA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `SITUS_ADDRESS=${parts.num} AND UPPER(SITUS_STREET) LIKE '%${stem}%' AND ASR_TOTAL>0`,
+  );
+  url.searchParams.set("outFields", SAN_DIEGO_CA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("orderByFields", "ASR_TOTAL DESC");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSanDiegoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "San Diego County CA Assessor parcels (ASR_TOTAL)";
+  try {
+    const attrs =
+      (await querySanDiegoCaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SAN_DIEGO_CA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SAN_DIEGO_CA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SAN_DIEGO_CA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const marketRaw = attrs ? num(readAttr(attrs, "ASR_TOTAL")) : null;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No San Diego County CA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "APN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const streetLine = [
+      readAttr(attrs, "SITUS_ADDRESS"),
+      readAttr(attrs, "SITUS_PRE_DIR"),
+      readAttr(attrs, "SITUS_STREET"),
+      readAttr(attrs, "SITUS_SUFFIX"),
+    ]
+      .filter((x) => x != null && String(x).trim() && String(x).trim() !== "0")
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ");
+    const community = readAttr(attrs, "SITUS_COMMUNITY");
+    const zip = readAttr(attrs, "SITUS_ZIP");
+    const situsFull = [
+      streetLine,
+      community != null ? String(community).trim() : null,
+      zip != null ? `CA ${String(zip).trim().slice(0, 5)}` : "CA",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const land = num(readAttr(attrs, "ASR_LAND"));
+    const impr = num(readAttr(attrs, "ASR_IMPR"));
+    const marketUsd = Math.round(marketRaw);
+    const owner1 = readAttr(attrs, "OWN_NAME1");
+    const owner2 = readAttr(attrs, "OWN_NAME2");
+    const owner =
+      owner1 != null && String(owner1).trim().length >= 2
+        ? [
+            String(owner1).replace(/\s+/g, " ").trim(),
+            owner2 != null && String(owner2).trim()
+              ? String(owner2).replace(/\s+/g, " ").trim()
+              : null,
+          ]
+            .filter(Boolean)
+            .join("; ")
+        : pickOwnerName(attrs);
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const sqft = num(readAttr(attrs, "TOTAL_LVG_AREA"));
+    const landUse = readAttr(attrs, "ASR_LANDUSE");
+    const legal = readAttr(attrs, "LEGLDESC");
+    const sales: ParcelTransferRow[] =
+      owner != null
+        ? [
+            {
+              id: "san-diego-ca-owner",
+              dateLabel: null,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "San Diego County OWN_NAME1",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Diego",
+        regionCode: "CA",
+        parcelId: idStr,
+        situsAddress: situsFull || null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvement $${impr?.toLocaleString() ?? "—"} (San Diego ASR_TOTAL). Prop 13 assessed, not a listing price.`
+                : "San Diego ASR_TOTAL — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: landUse != null ? `Use ${String(landUse).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sdarcc.gov/content/arcc/home/divisions/assessor/secured-assessment-roll-search.html",
+        imapLabel: idStr
+          ? `San Diego County parcel ${idStr}`
+          : "San Diego County Assessor",
+        method:
+          "SITUS_ADDRESS+SITUS_STREET then envelope/point on SanGIS WorkflowLayers FeatureServer/0 (ASR_TOTAL + ASR_LAND/ASR_IMPR).",
+        disclaimer:
+          "San Diego County ASR_TOTAL is Proposition 13 assessed value — not a listing price, appraisal, or insurance quote. Confirm with the San Diego County Assessor.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "San Diego County CA parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -59642,6 +59837,38 @@ async function lookupParcelTaxAdapters(input: {
       );
     }
     return lookupMarylandImap(input.lat, input.lng, input.address);
+  }
+
+  // San Diego before LA — coastal SoCal, not in LA bbox.
+  const sanDiegoCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SAN DIEGO") ||
+      addr.includes("SAN DIEGO") ||
+      addr.includes("CHULA VISTA") ||
+      addr.includes("OCEANSIDE") ||
+      addr.includes("ESCONDIDO") ||
+      addr.includes("CARLSBAD") ||
+      addr.includes("EL CAJON") ||
+      addr.includes("VISTA, CA") ||
+      addr.includes("SAN MARCOS") ||
+      addr.includes("ENCINITAS") ||
+      addr.includes("NATIONAL CITY") ||
+      addr.includes("LA MESA") ||
+      addr.includes("SANTEE") ||
+      addr.includes("POWAY") ||
+      addr.includes("DEL MAR") ||
+      /\b919[0-9]{2}\b/.test(addr) ||
+      /\b920[0-9]{2}\b/.test(addr) ||
+      /\b921[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -117.65 &&
+        input.lng <= -116.05 &&
+        input.lat >= 32.5 &&
+        input.lat <= 33.55 &&
+        !county.includes("ORANGE") &&
+        !county.includes("IMPERIAL") &&
+        !addr.includes("LOS ANGELES")));
+  if (sanDiegoCaHint) {
+    return lookupSanDiegoCa(input.lat, input.lng, input.address);
   }
 
   // CA: San Francisco before Los Angeles (SF city is not LA County)

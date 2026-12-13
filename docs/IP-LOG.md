@@ -5167,3 +5167,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A.
+
+## 2026-12-13 — San Diego County CA Assessor parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSanDiegoCa` ASR_TOTAL + ASR_LAND/ASR_IMPR; routing before LA County |
+
+### Data-sourcing methods
+- SanGIS/County WorkflowLayers FeatureServer/0 — SITUS_ADDRESS+SITUS_STREET then envelope/point; ASR_TOTAL (Prop 13 assessed) + owner + legal. Sale $ N/A on this extract.
+- Smoke: 1590 E Chase Ave, El Cajon CA 92020 → APN 4982604500, ASR_TOTAL $355,811, owner REHUREK BARRY. LA County routing still hits LA parcels. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ASR_TOTAL disclosed as Prop 13 assessed, not a listing price.
