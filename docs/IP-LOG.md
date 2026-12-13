@@ -3356,3 +3356,20 @@ No formula change.
 - Whole-token house#+stem filter keeps `850 5TH` off `850 105TH` and `1219 3RD` off Palmetto `1219 E 3RD ST`. Collier residential Health sale `645 Rudder Rd` **$425k**; earlier `$80k` on 850 5th was the 105th Ave parcel.
 - Monroe Current_Parcels `ADD1` is often owner mail. Key West hits whose legal does not start with `KW` are dropped so Health MapServer/43 can supply courthouse situs `500 WHITEHEAD ST` legal `KW PT JACKSON SQ`. Residential Monroe samples: `1009 Whitehead St` **$456k**, `1704 Bahama Dr` **$400k**.
 - Additional remaining-metro residential Health sales: Hillsborough `2102 W Cypress St` **$73k**; Lake `214 Banning Beach Rd` **$435k**; Manatee `1317 E 32nd Ave` **$33.5k**; Bay Harbor `10101 E Broadview Dr` **$800k**.
+
+## 2026-12-13 — Key Largo / Largo city-hint split + remaining beach aliases
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas `LARGO` no longer matches `KEY LARGO`; Monroe/Duval/Lee/Pinellas city aliases; address-based remaining Health spec when geocode city is blank |
+
+### Data-sourcing methods
+- Same remaining-county Health EHWATER extracts. Key Largo city hint previously hit Pinellas because `addr.includes("LARGO")` ran before Monroe. Health MapServer/43 now supplies Key Largo owner/legal; residential `8 Golf Village Dr` sale **$195k**.
+- Atlantic Beach Duval Health fallback `825 Sailfish Dr` **$70k** after cadastral miss.
+- Skipped PR #10 adapter deepen.
+
+### Smoke
+- City-hint remaining metros on `0c91f7e`: 21/21 counties, 0 route fails.
+- After this patch: Key Largo routes Monroe (`8 Golf Village Dr` **$195k**); Atlantic Beach Duval Health `825 Sailfish Dr` **$70k**; Largo Pinellas `11420 Cimarron Cir` **$225k**; Key West `1009 Whitehead St` **$456k**.
+- `npm run build` green.

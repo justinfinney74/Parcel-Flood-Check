@@ -13114,13 +13114,22 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   ) {
     return "BROWARD";
   }
-  if (n === "JACKSONVILLE" || n === "JACKSONVILLE BEACH") return "DUVAL";
+  if (
+    n === "JACKSONVILLE" ||
+    n === "JACKSONVILLE BEACH" ||
+    n === "ATLANTIC BEACH" ||
+    n === "NEPTUNE BEACH"
+  ) {
+    return "DUVAL";
+  }
   if (
     n === "TAMPA" ||
     n === "TEMPLE TERRACE" ||
     n === "PLANT CITY" ||
     n === "BRANDON" ||
-    n === "RIVERVIEW"
+    n === "RIVERVIEW" ||
+    n === "SUN CITY CENTER" ||
+    n === "SUN CITY"
   ) {
     return "HILLSBOROUGH";
   }
@@ -13148,7 +13157,10 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     n === "FT MYERS" ||
     n === "CAPE CORAL" ||
     n === "LEHIGH ACRES" ||
-    n === "BONITA SPRINGS"
+    n === "BONITA SPRINGS" ||
+    n === "FORT MYERS BEACH" ||
+    n === "FT MYERS BEACH" ||
+    n === "ESTERO"
   ) {
     return "LEE";
   }
@@ -13156,12 +13168,21 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     n === "BRADENTON" ||
     n === "HOLMES BEACH" ||
     n === "PALMETTO" ||
-    n === "ANNA MARIA"
+    n === "ANNA MARIA" ||
+    n === "BRADENTON BEACH"
   ) {
     return "MANATEE";
   }
   if (n === "OCALA") return "MARION";
-  if (n === "KEY WEST" || n === "MARATHON") return "MONROE";
+  if (
+    n === "KEY WEST" ||
+    n === "MARATHON" ||
+    n === "KEY LARGO" ||
+    n === "ISLAMORADA" ||
+    n === "BIG PINE KEY"
+  ) {
+    return "MONROE";
+  }
   if (
     n === "ORLANDO" ||
     n === "WINTER PARK" ||
@@ -13180,7 +13201,9 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
     n === "TARPON SPRINGS" ||
     n === "PALM HARBOR" ||
     n === "BAY PINES" ||
-    n === "PINELLAS PARK"
+    n === "PINELLAS PARK" ||
+    n === "SAFETY HARBOR" ||
+    n === "OLDSMAR"
   ) {
     return "PINELLAS";
   }
@@ -13212,12 +13235,40 @@ function remainingFlHealthKey(raw: string | null | undefined): string | null {
   return null;
 }
 
+function remainingFlHealthKeyFromAddress(
+  address: string | null | undefined,
+): string | null {
+  if (!address) return null;
+  const a = address.toUpperCase();
+  if (a.includes("KEY LARGO") || a.includes("ISLAMORADA") || a.includes("KEY WEST")) {
+    return "MONROE";
+  }
+  if (
+    a.includes("ATLANTIC BEACH") ||
+    a.includes("NEPTUNE BEACH") ||
+    a.includes("JACKSONVILLE BEACH")
+  ) {
+    return "DUVAL";
+  }
+  if (a.includes("FORT MYERS BEACH") || a.includes("FT MYERS BEACH") || a.includes("ESTERO")) {
+    return "LEE";
+  }
+  if (a.includes("SAFETY HARBOR") || a.includes("OLDSMAR")) return "PINELLAS";
+  if (a.includes("SUN CITY CENTER")) return "HILLSBOROUGH";
+  if (a.includes("BRADENTON BEACH")) return "MANATEE";
+  if (a.includes("BAY HARBOR")) return "MIAMI-DADE";
+  return null;
+}
+
 function remainingFlHealthSpec(
   countyHint?: string | null,
   dataCounty?: string | null,
+  address?: string | null,
 ): RemainingFlHealthSpec | null {
   const key =
-    remainingFlHealthKey(dataCounty) ?? remainingFlHealthKey(countyHint);
+    remainingFlHealthKey(dataCounty) ??
+    remainingFlHealthKey(countyHint) ??
+    remainingFlHealthKeyFromAddress(address);
   return key ? REMAINING_FL_HEALTH[key] : null;
 }
 
@@ -13257,6 +13308,10 @@ function scoreFlHealthSitus(
     .toUpperCase()
     .match(/\b(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)\b/);
   if (suffix && situsTokens.includes(suffix[1])) score += 4;
+  const dir = parts.name
+    .split(/\s+/)
+    .find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  if (dir && situsTokens.includes(dir)) score += 3;
   const sale = num(readAttr(attrs, "SALE_PRC1"));
   if (sale != null && sale > 0) score += 1;
   return score;
@@ -13549,7 +13604,11 @@ async function deepenRemainingFlHealth(
   },
 ): Promise<SourceResult<ParcelTaxRecord>> {
   if (input.regionCode !== "FL") return result;
-  const spec = remainingFlHealthSpec(input.countyHint, result.data?.county);
+  const spec = remainingFlHealthSpec(
+    input.countyHint,
+    result.data?.county,
+    input.address,
+  );
   if (!spec) return result;
   const needs =
     !result.data ||
@@ -33126,12 +33185,13 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ST PETERSBURG") ||
       addr.includes("SAINT PETERSBURG") ||
       addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
+      (addr.includes("LARGO") && !addr.includes("KEY LARGO")) ||
       addr.includes("PINELLAS") ||
       addr.includes("PALM HARBOR") ||
       addr.includes("BAY PINES") ||
       addr.includes("DUNEDIN") ||
       addr.includes("TARPON SPRINGS") ||
+      addr.includes("SAFETY HARBOR") ||
       /\b337[0-9]{2}\b/.test(addr) ||
       (input.lng >= -82.85 &&
         input.lng <= -82.55 &&
@@ -33233,9 +33293,10 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("ST PETERSBURG") ||
       addr.includes("SAINT PETERSBURG") ||
       addr.includes("CLEARWATER") ||
-      addr.includes("LARGO") ||
+      (addr.includes("LARGO") && !addr.includes("KEY LARGO")) ||
       addr.includes("PINELLAS") ||
       addr.includes("PALM HARBOR") ||
+      addr.includes("SAFETY HARBOR") ||
       /\b337[0-9]{2}\b/.test(addr) ||
       // Pinellas peninsula approx
       (input.lng >= -82.85 &&
