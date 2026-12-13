@@ -47644,6 +47644,339 @@ async function lookupInyoCa(
   }
 }
 
+/** City of San Jose CA — DOT Parcels by Owner LANDVALUE+IMPROVEMENTVALUE. */
+const SAN_JOSE_CA_PARCELS_URL =
+  "https://geo.sanjoseca.gov/server/rest/services/DOT/DOT_LandscapingLayers/MapServer/18/query";
+const SAN_JOSE_CA_OUT_FIELDS =
+  "APN,PARCELID,ASSESSEE,LANDVALUE,IMPROVEMENTVALUE,STRUCTUREVALUE,STREETNUMBER,STREETDIR,STREETNAME,STREETTYPE,CITY,ZIPCODE,YEARBUILT,TOTALSQFT,USECODEDESCRIPTION,TRANSFERDATE,DOCNUMBER";
+
+function sanJoseCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LANDVALUE")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENTVALUE")) ?? 0;
+  const structure = num(readAttr(attrs, "STRUCTUREVALUE")) ?? 0;
+  return land + Math.max(impr, structure);
+}
+
+function sanJoseCaDate(raw: unknown): string | null {
+  const text = raw != null ? String(raw).trim() : "";
+  if (!/^\d{8}$/.test(text) || text === "00000000") return null;
+  return `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`;
+}
+
+async function lookupSanJoseCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of San Jose CA DOT Parcels by Owner (LANDVALUE+IMPROVEMENTVALUE)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SAN_JOSE_CA_PARCELS_URL,
+            `STREETNUMBER='${numStr}' AND UPPER(STREETNAME) LIKE '%${stem}%'`,
+            SAN_JOSE_CA_OUT_FIELDS,
+            sanJoseCaScore,
+          )
+        : null;
+    if (!attrs || sanJoseCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SAN_JOSE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && sanJoseCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of San Jose parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN") ?? readAttr(attrs, "PARCELID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDVALUE"));
+    const impr = num(readAttr(attrs, "IMPROVEMENTVALUE"));
+    const structure = num(readAttr(attrs, "STRUCTUREVALUE"));
+    const imprUse =
+      impr != null || structure != null
+        ? Math.max(impr ?? 0, structure ?? 0)
+        : null;
+    const assessedUsd =
+      land != null || imprUse != null ? (land ?? 0) + (imprUse ?? 0) : null;
+    const situs =
+      [
+        [
+          readAttr(attrs, "STREETNUMBER"),
+          readAttr(attrs, "STREETDIR"),
+          readAttr(attrs, "STREETNAME"),
+          readAttr(attrs, "STREETTYPE"),
+        ]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter((v) => v && v !== "N/A")
+          .join(" "),
+        readAttr(attrs, "CITY"),
+        readAttr(attrs, "ZIPCODE"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter((v) => v && v !== "N/A")
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const living = num(readAttr(attrs, "TOTALSQFT"));
+    const landUseRaw = readAttr(attrs, "USECODEDESCRIPTION");
+    const saleDate = sanJoseCaDate(readAttr(attrs, "TRANSFERDATE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || imprUse != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imprUse?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (San Jose assessed).`
+                : "San Jose LANDVALUE+IMPROVEMENTVALUE — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUseRaw != null &&
+          String(landUseRaw).trim() &&
+          String(landUseRaw).trim() !== "N/A"
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sccassessor.org/",
+        imapLabel: parcelId
+          ? `San Jose APN ${parcelId}`
+          : "Santa Clara County Assessor (San Jose)",
+        method:
+          "STREETNUMBER+STREETNAME then valued point on San Jose DOT_LandscapingLayers/18 — LANDVALUE+IMPROVEMENTVALUE (~241k valued). City extract; county SCCProperty remains situs-only.",
+        disclaimer:
+          "San Jose LANDVALUE/IMPROVEMENTVALUE are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is the City of San Jose extract.",
+        ownerName:
+          ownerRaw != null &&
+          String(ownerRaw).trim() &&
+          String(ownerRaw).trim() !== "N/A"
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of San Jose parcel request failed",
+    };
+  }
+}
+
+/** City of Sunnyvale CA — TopLayer LandValue+ImprovementValue+TotalValue. */
+const SUNNYVALE_CA_PARCELS_URL =
+  "https://gis.sunnyvale.ca.gov/arcgis/rest/services/TopLayer/MapServer/0/query";
+const SUNNYVALE_CA_OUT_FIELDS =
+  "APN,Owners,SiteNumber,SiteStreet,SiteStreetType,SiteAddress,SiteZip,LandValue,ImprovementValue,TotalValue,SalesPrice,TransferDate,YearBuilt,CountyBuildingSqFt,LandUse";
+
+function sunnyvaleCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TotalValue")) ?? 0;
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovementValue")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function lookupSunnyvaleCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Sunnyvale CA TopLayer parcels (LandValue+ImprovementValue+TotalValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SUNNYVALE_CA_PARCELS_URL,
+            `SiteNumber='${numStr}' AND UPPER(SiteStreet) LIKE '%${stem}%'`,
+            SUNNYVALE_CA_OUT_FIELDS,
+            sunnyvaleCaScore,
+          )
+        : null;
+    if (!attrs || sunnyvaleCaScore(attrs) <= 0) {
+      const fallback =
+        parts && stem
+          ? await queryArcgisWhereBest(
+              SUNNYVALE_CA_PARCELS_URL,
+              `UPPER(SiteAddress) LIKE '${numStr}%${stem}%'`,
+              SUNNYVALE_CA_OUT_FIELDS,
+              sunnyvaleCaScore,
+            )
+          : null;
+      if (fallback && sunnyvaleCaScore(fallback) > sunnyvaleCaScore(attrs ?? {})) {
+        attrs = fallback;
+      }
+    }
+    if (!attrs || sunnyvaleCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SUNNYVALE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && sunnyvaleCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Sunnyvale parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovementValue"));
+    const tot = num(readAttr(attrs, "TotalValue"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [
+        readAttr(attrs, "SiteAddress"),
+        readAttr(attrs, "SiteZip"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "Owners");
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const living = num(readAttr(attrs, "CountyBuildingSqFt"));
+    const salePrice = num(readAttr(attrs, "SalesPrice"));
+    const transferRaw = readAttr(attrs, "TransferDate");
+    const saleDate =
+      typeof transferRaw === "number" && transferRaw > 0
+        ? new Date(transferRaw).toISOString().slice(0, 10)
+        : null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Sunnyvale assessed).`
+                : "Sunnyvale LandValue+ImprovementValue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://sunnyvale.ca.gov/",
+        imapLabel: parcelId
+          ? `Sunnyvale APN ${parcelId}`
+          : "City of Sunnyvale parcels",
+        method:
+          "SiteNumber+SiteStreet then SiteAddress / valued point on Sunnyvale TopLayer/0 — LandValue+ImprovementValue+TotalValue (~33.6k LandValue>0). Public SalesPrice currently 0. County SCCProperty remains situs-only.",
+        disclaimer:
+          "Sunnyvale LandValue/ImprovementValue/TotalValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is the City of Sunnyvale extract.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Sunnyvale parcel request failed",
+    };
+  }
+}
+
 /** Mariposa County CA — Parcels_with_Value Land+Homesite+Structure. */
 const MARIPOSA_CA_PARCELS_URL =
   "https://services2.arcgis.com/wEula7SYiezXcdRv/arcgis/rest/services/Parcels_with_Value/FeatureServer/0/query";
@@ -58006,12 +58339,50 @@ async function lookupParcelTaxAdapters(input: {
     input.regionCode === "CA" &&
     (addr.includes("SANTA CLARA") ||
       /\b9505[0-4]\b/.test(addr) ||
-      (input.lng >= -122.0 &&
+      (!addr.includes("SUNNYVALE") &&
+        !addr.includes("SAN JOSE") &&
+        !/\b9408[5-9]\b/.test(addr) &&
+        !/\b951[0-9]{2}\b/.test(addr) &&
+        input.lng >= -122.0 &&
         input.lng <= -121.92 &&
         input.lat >= 37.32 &&
         input.lat <= 37.42));
   if (santaClaraCityCaHint) {
     return lookupSantaClaraCityCa(input.lat, input.lng, input.address);
+  }
+
+  // Sunnyvale after Santa Clara city: west-bay 9408x must not steal 9505x.
+  const sunnyvaleCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SUNNYVALE") ||
+      /\b9408[5-9]\b/.test(addr) ||
+      (!/\b9505[0-4]\b/.test(addr) &&
+        !addr.includes("SANTA CLARA") &&
+        input.lng >= -122.06 &&
+        input.lng <= -121.97 &&
+        input.lat >= 37.33 &&
+        input.lat <= 37.43));
+  if (sunnyvaleCaHint) {
+    return lookupSunnyvaleCa(input.lat, input.lng, input.address);
+  }
+
+  // San Jose after Santa Clara / Sunnyvale city extracts.
+  const sanJoseCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SAN JOSE") ||
+      addr.includes("ALVISO") ||
+      /\b951[0-9]{2}\b/.test(addr) ||
+      /\b95002\b/.test(addr) ||
+      (!addr.includes("SANTA CLARA") &&
+        !addr.includes("SUNNYVALE") &&
+        !/\b9505[0-4]\b/.test(addr) &&
+        !/\b9408[5-9]\b/.test(addr) &&
+        input.lng >= -122.05 &&
+        input.lng <= -121.7 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.47));
+  if (sanJoseCaHint) {
+    return lookupSanJoseCa(input.lat, input.lng, input.address);
   }
 
   // City of San Luis Obispo — city EnerGov extract (county layer remains APN/assmt-only).

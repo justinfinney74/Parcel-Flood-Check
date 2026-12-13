@@ -4490,3 +4490,26 @@ Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed R
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen assessed REST missing.
+
+## 2026-12-13 — San Jose / Sunnyvale city assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSanJoseCa` DOT Parcels by Owner LANDVALUE+IMPROVEMENTVALUE + ASSESSEE |
+| `src/lib/data/parcel-tax.ts` | `lookupSunnyvaleCa` TopLayer LandValue+ImprovementValue+TotalValue + Owners |
+| `src/lib/data/parcel-tax.ts` | Routing: Santa Clara city bbox excludes Sunnyvale/San Jose names and 94085–94089 / 951xx |
+
+### Data-sourcing methods
+- Santa Clara County `SCCProperty` remains situs-only. City extracts:
+  - San Jose `geo.sanjoseca.gov/.../DOT/DOT_LandscapingLayers/MapServer/18` publishes zero-padded string LANDVALUE+IMPROVEMENTVALUE+STRUCTUREVALUE (~241,021 valued). STREETNUMBER+STREETNAME then valued point. TRANSFERDATE is YYYYMMDD; sale $ not on extract.
+  - Sunnyvale `gis.sunnyvale.ca.gov/.../TopLayer/MapServer/0` publishes LandValue+ImprovementValue+TotalValue+Owners (~33,582 LandValue>0). SiteNumber+SiteStreet then SiteAddress / valued point. Public SalesPrice currently 0.
+- Gap hunt retries: Alpine `CountyOfAlpineParcels` has 2010-roll strings but only 30 features. Ventura SDs/Parcels and QOZ_Parcels still fail query. Camden county FeatureServer has owner/situs/sale date and no assessed $. Alleghany WebGIS parcels are owner/deed only. Knox KGIS REST still 403. Sacramento county parcels still no assessed $. Palo Alto AssessorsParcels situs/APN only. Marin BaseMap Parcel still lacks LandValue.
+
+### Samples
+- San Jose `1600 Moorpark Ave` → APN 28245005 Land 303414 + Imp 130027 = 433441 / owner Palafox Alvaro and Juliana.
+- Sunnyvale `1386 Socorro Ave` → APN 10417038 Land 24943 + Imp 38616 = 63559 / owner Martinez Jesus.
+- Santa Clara city `2958 Chromite Dr` still TOTTAXVAL 64109.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen/Palo Alto assessed REST missing; Alpine public roll extract too thin (30 parcels / 2010).
