@@ -55718,6 +55718,179 @@ async function lookupLynchburgVa(
 }
 
 
+/** Roanoke City VA parcels — totalval1. */
+const ROANOKE_CITY_VA_PARCELS_URL =
+  "https://maps.roanokeva.gov/server/rest/services/Hosted/City_Parcels/FeatureServer/0/query";
+const ROANOKE_CITY_VA_OUT_FIELDS =
+  "taxid,locaddr,owner,owner2,landval1,dwellingva,totalval1,saledate1,saleamt1,acres,legaldesc,zonedesc,sqft";
+
+async function queryRoanokeCityVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(ROANOKE_CITY_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(locaddr) LIKE '${parts.num}%${stem}%' AND totalval1>0`,
+  );
+  url.searchParams.set("outFields", ROANOKE_CITY_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupRoanokeCityVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Roanoke City VA parcels (totalval1)";
+  try {
+    const attrs =
+      (await queryRoanokeCityVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        ROANOKE_CITY_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: ROANOKE_CITY_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        ROANOKE_CITY_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "totalval1")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Roanoke City VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "taxid");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "locaddr");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "owner"), readAttr(attrs, "owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "saleamt1"));
+    const saleRaw = readAttr(attrs, "saledate1");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    }
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "roanoke-city-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Roanoke City saledate1 / saleamt1",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "acres"));
+    const sqft = num(readAttr(attrs, "sqft"));
+    const zone = readAttr(attrs, "zonedesc");
+    const legal = readAttr(attrs, "legaldesc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Roanoke City",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, ROANOKE, VA`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Roanoke City totalval1 — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: zone != null ? String(zone).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.roanokeva.gov/178/Real-Estate-Valuation",
+        imapLabel: idStr
+          ? `Roanoke City parcel ${idStr}`
+          : "Roanoke City Real Estate Valuation",
+        method:
+          "Address then envelope/point on City_Parcels FeatureServer/0 (totalval1 + sale).",
+        disclaimer:
+          "Roanoke City assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with Roanoke City Real Estate Valuation.",
+        ownerName: owner,
+        legalDescription:
+          legal != null ? String(legal).trim() : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Roanoke City VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -67576,6 +67749,25 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("YORKTOWN")));
   if (newportNewsVaHint) {
     return lookupNewportNewsVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Roanoke City VA before Lynchburg. Keep Roanoke County addresses off this city layer.
+  const roanokeCityVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("ROANOKE CITY") ||
+      (county.includes("ROANOKE") && !county.includes("COUNTY")) ||
+      /\b2401[1-9]\b/.test(addr) ||
+      (input.lng >= -80.02 &&
+        input.lng <= -79.88 &&
+        input.lat >= 37.22 &&
+        input.lat <= 37.33 &&
+        !county.includes("ROANOKE COUNTY") &&
+        !county.includes("SALEM") &&
+        !addr.includes("SALEM, VA") &&
+        !addr.includes("VINTON")));
+  if (roanokeCityVaHint) {
+    return lookupRoanokeCityVa(input.lat, input.lng, input.address);
   }
 
 

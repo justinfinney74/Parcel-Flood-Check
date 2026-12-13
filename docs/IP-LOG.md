@@ -5884,3 +5884,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Lynchburg Current_Total.
+
+## 2026-12-13 — Roanoke City VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupRoanokeCityVa` totalval1 + sale; Roanoke City routing before Lynchburg |
+
+### Data-sourcing methods
+- Roanoke City City_Parcels FeatureServer/0 — locaddr then envelope/point. totalval1, land/dwelling, owner, sale date/amount, acres, zoning, legal, square feet.
+- Smoke: 419 Salem Ave SW → taxid 1010126, totalval1 **$759,100**, owner II2 LLC. Lynchburg and Portsmouth protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Roanoke City totalval1. Roanoke County addresses are not routed to this city layer.
