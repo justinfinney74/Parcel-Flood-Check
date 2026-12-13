@@ -42325,6 +42325,437 @@ async function lookupJohnsonIa(
   }
 }
 
+/** ---- Wave31: Linn·Scott·Story·Dubuque·Black Hawk·Marshall IA ---- */
+
+type IaCountyParcelConfig = {
+  county: string;
+  url: string;
+  source: string;
+  imapUrl: string;
+  outFields: string;
+  addressField: string;
+  idField: string;
+  ownerFields: string[];
+  legalField?: string;
+  cityField?: string;
+  zipField?: string;
+  /** Combined city/state/ZIP situs when the layer has no separate city field. */
+  cityZipField?: string;
+  assessedField?: string;
+  marketField?: string;
+  taxableField?: string;
+  taxAmountField?: string;
+  yearField?: string;
+  salePriceField?: string;
+  saleDateField?: string;
+  /** Sum these fields when the layer publishes land/building/dwelling instead of a total. */
+  valueSumFields?: string[];
+};
+
+function iaPositiveUsd(v: unknown): number | null {
+  const n = num(v);
+  return n != null && n > 0 ? Math.round(n) : null;
+}
+
+function iaParcelValues(
+  attrs: Record<string, unknown>,
+  cfg: IaCountyParcelConfig,
+): {
+  assessedUsd: number | null;
+  marketUsd: number | null;
+  taxableUsd: number | null;
+} {
+  const summed =
+    cfg.valueSumFields && cfg.valueSumFields.length
+      ? cfg.valueSumFields.reduce((acc, field) => {
+          const n = num(readAttr(attrs, field));
+          return acc + (n != null && n > 0 ? n : 0);
+        }, 0)
+      : 0;
+  const summedUsd = summed > 0 ? Math.round(summed) : null;
+  const assessedUsd =
+    iaPositiveUsd(cfg.assessedField ? readAttr(attrs, cfg.assessedField) : null) ??
+    summedUsd;
+  const marketUsd =
+    iaPositiveUsd(cfg.marketField ? readAttr(attrs, cfg.marketField) : null) ??
+    assessedUsd;
+  const taxableUsd = iaPositiveUsd(
+    cfg.taxableField ? readAttr(attrs, cfg.taxableField) : null,
+  );
+  return { assessedUsd, marketUsd, taxableUsd };
+}
+
+function iaCityZipParts(
+  attrs: Record<string, unknown>,
+  cfg: IaCountyParcelConfig,
+): { city: string | null; zip: string | null } {
+  const city =
+    cfg.cityField != null && readAttr(attrs, cfg.cityField) != null
+      ? String(readAttr(attrs, cfg.cityField)).replace(/\s+/g, " ").trim()
+      : null;
+  const zip =
+    cfg.zipField != null && readAttr(attrs, cfg.zipField) != null
+      ? String(readAttr(attrs, cfg.zipField)).replace(/\s+/g, " ").trim()
+      : null;
+  if ((city || zip) || cfg.cityZipField == null) {
+    return { city: city || null, zip: zip || null };
+  }
+  const raw = readAttr(attrs, cfg.cityZipField);
+  if (raw == null) return { city: null, zip: null };
+  const text = String(raw).replace(/\s+/g, " ").trim();
+  const m = text.match(/^(.*?)(?:,\s*)?IA\s+(\d{5})/i);
+  if (m) {
+    return {
+      city: m[1].replace(/,\s*$/, "").trim() || null,
+      zip: m[2],
+    };
+  }
+  return { city: text || null, zip: null };
+}
+
+async function queryIaCountyByAddress(
+  address: string,
+  cfg: IaCountyParcelConfig,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(cfg.url);
+  url.searchParams.set(
+    "where",
+    `UPPER(${cfg.addressField}) LIKE '${parts.num} %${stem}%'`,
+  );
+  url.searchParams.set("outFields", cfg.outFields);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const tokenMatch = (attrs: Record<string, unknown>) => {
+      const site = String(readAttr(attrs, cfg.addressField) ?? "")
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, " ")
+        .trim();
+      if (!site.startsWith(`${parts.num} `) && site !== parts.num) return false;
+      const tokens = site.split(" ").filter(Boolean);
+      // Whole-token stem so 6TH does not match 26TH.
+      return tokens.includes(stem);
+    };
+    const valued = feats.filter((f) => {
+      const v = iaParcelValues(f.attributes, cfg);
+      return (
+        tokenMatch(f.attributes) &&
+        (v.assessedUsd != null || v.marketUsd != null)
+      );
+    });
+    if (valued[0]) return valued[0].attributes;
+    const numbered = feats.filter((f) => tokenMatch(f.attributes));
+    return numbered[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupIaCountyParcels(
+  lat: number,
+  lng: number,
+  address: string,
+  cfg: IaCountyParcelConfig,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  try {
+    const attrs =
+      (await queryIaCountyByAddress(address, cfg)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
+        outFields: cfg.outFields,
+        resultRecordCount: 5,
+        timeoutMs: 15000,
+      })) ||
+      (await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `No ${cfg.county} County IA parcel matched this address/point.`,
+      };
+    }
+    const { assessedUsd, marketUsd, taxableUsd } = iaParcelValues(attrs, cfg);
+    if (assessedUsd == null && marketUsd == null) {
+      return {
+        status: "unavailable",
+        source: cfg.source,
+        note: `${cfg.county} County IA parcel matched but assessed/market values are missing.`,
+      };
+    }
+    const ownerRaw = cfg.ownerFields
+      .map((field) => readAttr(attrs, field))
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" / ");
+    const owner =
+      ownerRaw.length >= 2 ? ownerRaw : pickOwnerName(attrs);
+    const legalRaw = cfg.legalField ? readAttr(attrs, cfg.legalField) : null;
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 4
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const pid = readAttr(attrs, cfg.idField);
+    const idStr =
+      pid != null && String(pid).trim() ? String(pid).trim() : null;
+    const site = readAttr(attrs, cfg.addressField);
+    const { city, zip } = iaCityZipParts(attrs, cfg);
+    const yearRaw = cfg.yearField ? readAttr(attrs, cfg.yearField) : null;
+    const yearNum = num(yearRaw);
+    const valuationYear =
+      yearNum != null && yearNum > 1900 ? Math.round(yearNum) : null;
+    const taxAmountUsd = iaPositiveUsd(
+      cfg.taxAmountField ? readAttr(attrs, cfg.taxAmountField) : null,
+    );
+    const lastSalePriceUsd = iaPositiveUsd(
+      cfg.salePriceField ? readAttr(attrs, cfg.salePriceField) : null,
+    );
+    const lastSaleDate = cfg.saleDateField
+      ? formatEpochSaleDate(readAttr(attrs, cfg.saleDateField))
+      : null;
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner != null) {
+      ownershipHistory.push({
+        id: `ia-${cfg.county.toLowerCase().replace(/\s+/g, "-")}-owner`,
+        dateLabel: lastSaleDate,
+        amountUsd: lastSalePriceUsd,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: `${cfg.county} IA ${cfg.ownerFields[0]}`,
+      });
+    }
+    return {
+      status: "ok",
+      source: cfg.source,
+      data: {
+        county: cfg.county,
+        regionCode: "IA",
+        parcelId: idStr,
+        situsAddress: site
+          ? [
+              String(site).replace(/\s+/g, " ").trim(),
+              city,
+              "IA",
+              zip,
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd,
+        taxAmountEstimated: false,
+        valuationYear,
+        history: [
+          {
+            year: valuationYear,
+            assessedUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd,
+            note:
+              assessedUsd != null
+                ? `Assessed $${assessedUsd.toLocaleString()} · market $${marketUsd?.toLocaleString() ?? "—"} (${cfg.county} IA public parcels).`
+                : `${cfg.county} IA parcel values unavailable on this feature.`,
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd,
+        lastSaleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: cfg.imapUrl,
+        imapLabel: idStr ? `${cfg.county} IA ${idStr}` : `${cfg.county} County IA`,
+        method: `${cfg.addressField} LIKE then envelope/point on ${cfg.county} County IA public parcels.`,
+        disclaimer: `${cfg.county} County IA assessed / market values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${cfg.county} County Assessor.`,
+        ownerName: owner,
+        legalDescription: legal,
+        ownershipHistory,
+        priorSaleHistory:
+          lastSalePriceUsd != null || lastSaleDate != null
+            ? ownershipHistory
+            : [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source: cfg.source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${cfg.county} County IA parcel request failed`,
+    };
+  }
+}
+
+async function lookupLinnIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Linn",
+    url: "https://services.arcgis.com/i14SLLmXo7Hn9vNc/arcgis/rest/services/RealEstateParcel/FeatureServer/0/query",
+    source: "Linn County IA RealEstateParcel (ValueAssessedTotal)",
+    imapUrl: "https://www.linncountyiowa.gov/",
+    outFields:
+      "GPN,SitusAddress,SitusCity,SitusZip,LegalDescription,OwnerDeed,ValueAssessedTotal,ValueTotal,ValueTaxableTotal,TaxNet,AssessmentYear",
+    addressField: "SitusAddress",
+    idField: "GPN",
+    ownerFields: ["OwnerDeed"],
+    legalField: "LegalDescription",
+    cityField: "SitusCity",
+    zipField: "SitusZip",
+    assessedField: "ValueAssessedTotal",
+    marketField: "ValueTotal",
+    taxableField: "ValueTaxableTotal",
+    taxAmountField: "TaxNet",
+    yearField: "AssessmentYear",
+  });
+}
+
+async function lookupScottIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Scott",
+    url: "https://services.arcgis.com/ovln19YRWV44nBqV/ArcGIS/rest/services/Cadastral/FeatureServer/3/query",
+    source: "Scott County IA Cadastral parcels (TotVal)",
+    imapUrl: "https://www.scottcountyiowa.gov/",
+    outFields:
+      "PIN,PropertyAddress,LegalDesc1,DeedHold,DeedHold2,LandVal,DwellVal,ImpVal,TotVal,SaleDate,SalePrice",
+    addressField: "PropertyAddress",
+    idField: "PIN",
+    ownerFields: ["DeedHold", "DeedHold2"],
+    legalField: "LegalDesc1",
+    assessedField: "TotVal",
+    marketField: "TotVal",
+    salePriceField: "SalePrice",
+    saleDateField: "SaleDate",
+  });
+}
+
+async function lookupStoryIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Story",
+    url: "https://apps.storycounty.com/arcgis/rest/services/parcels/MapServer/0/query",
+    source: "Story County IA parcels (AssessedTotalValue)",
+    imapUrl: "https://www.storycountyiowa.gov/",
+    outFields:
+      "PARCELID,FullSitus,SitusCityName,SitusPostalCode,Legal,OwnerName,AssessedTotalValue,FullTotalValue,TaxableTotalValue,NetTaxes,TaxYear",
+    addressField: "FullSitus",
+    idField: "PARCELID",
+    ownerFields: ["OwnerName"],
+    legalField: "Legal",
+    cityField: "SitusCityName",
+    zipField: "SitusPostalCode",
+    assessedField: "AssessedTotalValue",
+    marketField: "FullTotalValue",
+    taxableField: "TaxableTotalValue",
+    taxAmountField: "NetTaxes",
+    yearField: "TaxYear",
+  });
+}
+
+async function lookupDubuqueIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Dubuque",
+    url: "https://services5.arcgis.com/lCfrR7MoHN9FsfMi/arcgis/rest/services/AGOL_Land_Records/FeatureServer/6/query",
+    source: "Dubuque County IA AGOL Land Records (FullTotalValue)",
+    imapUrl: "https://www.dubuquecounty.us/",
+    outFields:
+      "PIN,FullSitus,City,PostalCode,Legal,OwnerName,FullTotalValue,TaxableTotalValue,TaxYear",
+    addressField: "FullSitus",
+    idField: "PIN",
+    ownerFields: ["OwnerName"],
+    legalField: "Legal",
+    cityField: "City",
+    zipField: "PostalCode",
+    assessedField: "FullTotalValue",
+    marketField: "FullTotalValue",
+    taxableField: "TaxableTotalValue",
+    yearField: "TaxYear",
+  });
+}
+
+async function lookupBlackHawkIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Black Hawk",
+    url: "https://services1.arcgis.com/QOAXA4I2iTKKdBuy/arcgis/rest/services/OpenGov_Layers/FeatureServer/5/query",
+    source: "Black Hawk County IA OpenGov parcels (land+bldg+dwlg)",
+    imapUrl: "https://www.blackhawkcounty.iowa.gov/",
+    outFields:
+      "PIN,propertyad,property_2,legal,deedholder,deedhold_1,landval,bldgval,dwlgval",
+    addressField: "propertyad",
+    idField: "PIN",
+    ownerFields: ["deedholder", "deedhold_1"],
+    legalField: "legal",
+    cityZipField: "property_2",
+    valueSumFields: ["landval", "bldgval", "dwlgval"],
+  });
+}
+
+async function lookupMarshallIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupIaCountyParcels(lat, lng, address, {
+    county: "Marshall",
+    url: "https://gis.marshallcountyia.gov/arcgis/rest/services/WebParcels/MapServer/0/query",
+    source: "Marshall County IA WebParcels (assessed_value)",
+    imapUrl: "https://www.marshallcountyia.gov/",
+    outFields:
+      "PIN,property_address,property_csz,property_description,title_owner,owner_name1,assessed_value,taxable_value,asr_assessed_value",
+    addressField: "property_address",
+    idField: "PIN",
+    ownerFields: ["title_owner", "owner_name1"],
+    legalField: "property_description",
+    cityZipField: "property_csz",
+    assessedField: "assessed_value",
+    marketField: "asr_assessed_value",
+    taxableField: "taxable_value",
+  });
+}
+
 /** Muskegon County MI PropertyViewer — SEV / Assessed / Taxable + Tax_Description. */
 const MUSKEGON_MI_PARCELS_URL =
   "https://maps.muskegoncountygis.com/arcgis/rest/services/PropertyViewer/MapServer/25/query";
@@ -52921,6 +53352,95 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IA") {
+    // Linn (Cedar Rapids / Marion / Hiawatha) before Johnson/Polk — east-central IA.
+    const linnIaHint =
+      county.includes("LINN") ||
+      addr.includes("CEDAR RAPIDS") ||
+      addr.includes("HIAWATHA") ||
+      (addr.includes("MARION") && /\b523\d{2}\b/.test(addr)) ||
+      /\b5240[0-9]\b/.test(addr) ||
+      /\b52233\b/.test(addr) ||
+      (input.lng >= -91.85 &&
+        input.lng <= -91.45 &&
+        input.lat >= 41.88 &&
+        input.lat <= 42.12 &&
+        !county.includes("JOHNSON") &&
+        !addr.includes("IOWA CITY"));
+    if (linnIaHint) {
+      return lookupLinnIa(input.lat, input.lng, input.address);
+    }
+
+    // Scott (Davenport / Bettendorf) — Quad Cities IA.
+    const scottIaHint =
+      county.includes("SCOTT") ||
+      addr.includes("DAVENPORT") ||
+      addr.includes("BETTENDORF") ||
+      /\b5280[0-9]\b/.test(addr) ||
+      /\b52722\b/.test(addr) ||
+      (input.lng >= -90.75 &&
+        input.lng <= -90.45 &&
+        input.lat >= 41.48 &&
+        input.lat <= 41.65);
+    if (scottIaHint) {
+      return lookupScottIa(input.lat, input.lng, input.address);
+    }
+
+    // Story (Ames) before Polk — keep Des Moines on Polk.
+    const storyIaHint =
+      county.includes("STORY") ||
+      addr.includes("AMES") ||
+      /\b5001[0-4]\b/.test(addr) ||
+      (input.lng >= -93.72 &&
+        input.lng <= -93.52 &&
+        input.lat >= 41.98 &&
+        input.lat <= 42.12 &&
+        !addr.includes("DES MOINES") &&
+        !county.includes("POLK"));
+    if (storyIaHint) {
+      return lookupStoryIa(input.lat, input.lng, input.address);
+    }
+
+    // Dubuque — northeast IA Mississippi.
+    const dubuqueIaHint =
+      county.includes("DUBUQUE") ||
+      addr.includes("DUBUQUE") ||
+      /\b5200[1-4]\b/.test(addr) ||
+      (input.lng >= -90.78 &&
+        input.lng <= -90.55 &&
+        input.lat >= 42.45 &&
+        input.lat <= 42.58);
+    if (dubuqueIaHint) {
+      return lookupDubuqueIa(input.lat, input.lng, input.address);
+    }
+
+    // Black Hawk (Waterloo / Cedar Falls) — northeast IA.
+    const blackHawkIaHint =
+      county.includes("BLACK HAWK") ||
+      addr.includes("WATERLOO") ||
+      addr.includes("CEDAR FALLS") ||
+      /\b5070[0-9]\b/.test(addr) ||
+      /\b50613\b/.test(addr) ||
+      (input.lng >= -92.55 &&
+        input.lng <= -92.2 &&
+        input.lat >= 42.42 &&
+        input.lat <= 42.58);
+    if (blackHawkIaHint) {
+      return lookupBlackHawkIa(input.lat, input.lng, input.address);
+    }
+
+    // Marshall (Marshalltown) — central IA.
+    const marshallIaHint =
+      county.includes("MARSHALL") ||
+      addr.includes("MARSHALLTOWN") ||
+      /\b50158\b/.test(addr) ||
+      (input.lng >= -93.05 &&
+        input.lng <= -92.8 &&
+        input.lat >= 42.0 &&
+        input.lat <= 42.12);
+    if (marshallIaHint) {
+      return lookupMarshallIa(input.lat, input.lng, input.address);
+    }
+
     // Johnson (Iowa City / Coralville / North Liberty) before Polk — eastern corridor.
     const johnsonIaHint =
       county.includes("JOHNSON") ||

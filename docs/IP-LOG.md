@@ -4228,3 +4228,27 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave31: Linn·Scott·Story·Dubuque·Black Hawk·Marshall IA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared Iowa county parcel helper + six dedicated county wrappers; Linn/Scott/Story/Dubuque/Black Hawk/Marshall routed before Johnson and the Polk fallback. Story Ames bbox stays north of Des Moines. |
+
+### Data-sourcing methods
+- **Linn IA** AGO `RealEstateParcel`/0 — SitusAddress LIKE → ValueAssessedTotal + ValueTotal + ValueTaxableTotal + OwnerDeed + TaxNet.
+- **Scott IA** AGO `Cadastral`/3 — PropertyAddress LIKE → TotVal + DeedHold + SalePrice/SaleDate.
+- **Story IA** `apps.storycounty.com` parcels MapServer/0 — FullSitus LIKE → AssessedTotalValue + FullTotalValue + OwnerName.
+- **Dubuque IA** AGO `AGOL_Land_Records`/6 — FullSitus LIKE → FullTotalValue + TaxableTotalValue + OwnerName.
+- **Black Hawk IA** Waterloo OpenGov parcels/5 — propertyad LIKE → landval+bldgval+dwlgval + deedholder.
+- **Marshall IA** `gis.marshallcountyia.gov` WebParcels/0 — property_address LIKE → assessed_value + taxable_value + title_owner.
+- Remaining Iowa public-value candidates after this wave: Jackson, Muscatine, Dallas (appraised polygons without situs), Woodbury (sale/tax without assessed total).
+- Address LIKE keeps whole-token street stems so Linn `403 6TH` does not match `26TH`.
+- Smokes: Cedar Rapids 6th → $122.1k; Davenport Main → $164.8k; Ames Fillmore → $380k; Dubuque Main → $206.6k; Waterloo Main → $87.0k; Marshalltown Church → $121.3k. Des Moines stayed on Polk; Iowa City stayed on Johnson.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
