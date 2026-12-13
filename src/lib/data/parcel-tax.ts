@@ -12654,6 +12654,9 @@ function fdorSitusScore(
     !phyCity ||
     phyCity.includes(city) ||
     city.includes(phyCity);
+  // A published city that disagrees with the searched city is the wrong parcel
+  // even when the house number matches (Belle Glade 110 vs Jupiter 110).
+  if (city && phyCity && !cityOk) return 40;
   const houseOnly = phy === house;
   const housePrefix = phy === house || phy.startsWith(`${house} `);
   // Token match so OAK does not steal SHADOW OAK, and SHORE does not steal BAYSHORE.
@@ -12698,11 +12701,20 @@ async function queryFdorCadastralByAddress(
   const timeoutMs = opts?.timeoutMs ?? 25_000;
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
+  const cityClause =
+    city != null
+      ? `PHY_CITY LIKE '${city.replace(/'/g, "''")}%' AND `
+      : "";
   const queries = [
+    ...variants.map(
+      (variant) =>
+        `${filterClause}${cityClause}PHY_ADDR1 LIKE '${parts.num} %${variant}%'`,
+    ),
     ...variants.map(
       (variant) => `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${variant}%'`,
     ),
     // Some rural Health extracts publish house number only (e.g. PHY_ADDR1='224').
+    `${filterClause}${cityClause}PHY_ADDR1 = '${parts.num}'`,
     `${filterClause}PHY_ADDR1 = '${parts.num}'`,
   ];
   let best: { attrs: Record<string, unknown>; score: number } | null = null;
@@ -12745,7 +12757,7 @@ async function queryFdorCadastralByAddress(
       continue;
     }
   }
-  return best && best.score < 50 ? best.attrs : null;
+  return best && best.score < 40 ? best.attrs : null;
 }
 
 async function queryFdorEnvelopeBestSitus(
@@ -12802,7 +12814,7 @@ async function queryFdorEnvelopeBestSitus(
       continue;
     }
   }
-  return best && best.score < 50 ? best.attrs : null;
+  return best && best.score < 40 ? best.attrs : null;
 }
 
 async function lookupFdorCadastralCounty(input: {

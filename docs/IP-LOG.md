@@ -3548,3 +3548,15 @@ No formula change.
 - Florida Health EHWATER extracts remain the owner/legal/JV path.
 - FL_Parcels FeatureServer envelope ∩ CountyName supplies SALE_PRC/OR_BOOK when the county extract leaves sales blank.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — FDOR city-safe situs (Belle Glade ≠ Jupiter)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Reject FDOR hits whose published `PHY_CITY` disagrees with the searched city; address queries try city-scoped `PHY_CITY` first |
+| `scripts/smoke-pr2-gaps.ts` | Soft-bar logs situs city; county/owner/legal/IMAP remain the pass bar because rural extracts use KEY HAVEN / PSJ / UNINCORPORATED aliases |
+
+### Data-sourcing methods
+- Palm Beach Health EHWATER/49: Belle Glade lookup must stay in Belle Glade rather than a same-house-number Jupiter/Boynton parcel.
+- Public GIS only; no MLS.

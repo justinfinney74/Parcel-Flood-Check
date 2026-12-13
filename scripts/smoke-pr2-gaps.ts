@@ -313,6 +313,15 @@ async function main() {
       const assessed = tax?.marketOrJustUsd ?? tax?.assessedUsd ?? null;
       const source = result.source ?? tax?.sourceLabel ?? "";
       const okCounty = c.expectCounty.test(county);
+      const situs = tax?.situsAddress ?? "";
+      const city = (geo.city || "").toUpperCase();
+      const situsCity = (situs.split(",")[1] ?? "").trim().toUpperCase();
+      const okSitusCity =
+        !city ||
+        !situsCity ||
+        /^\d{5}/.test(situsCity) ||
+        city.includes(situsCity) ||
+        situsCity.includes(city);
       const okOwner = Boolean(owner && String(owner).trim());
       const okLegal = Boolean(legal && String(legal).trim().length >= 4);
       const okImap = Boolean(tax?.imapUrl);
@@ -325,6 +334,8 @@ async function main() {
             note: result.note ?? null,
             county,
             okCounty,
+            situs: situs || null,
+            okSitusCity,
             owner,
             okOwner,
             legal: legal ? String(legal).slice(0, 100) : null,
