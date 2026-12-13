@@ -5388,3 +5388,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Fairfax APRTOT; disclose missing owner names.
+
+## 2026-12-13 — Alameda County CA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupAlamedaCa` TotalNetValue + Land/Imps; Oakland/Berkeley/Fremont routing before SF |
+
+### Data-sourcing methods
+- Alameda County Parcels FeatureServer/0 — SitusAddress then envelope/point; TotalNetValue Prop 13 assessed. Owner names not on this public extract. Latest document date/series when present.
+- Smoke: 1225 14th St, Oakland CA 94607 → APN 4-37-6-5, TotalNetValue $183,230. SF City Hall protect still green. Orange Anaheim protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 TotalNetValue; disclose missing owner names.
