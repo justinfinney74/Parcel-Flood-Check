@@ -49542,6 +49542,8 @@ type FirstDistrictSdCounty = {
   sourceLabel?: string;
   /** ArcGIS where for valued rows; string money fields cannot use `FIELD>0`. */
   valueWhere?: string;
+  /** Sum of public value fields when the layer stores ag/non-ag totals separately. */
+  combineValueFields?: string[];
 };
 
 function cleanDeedPart(v: unknown): string | null {
@@ -49613,7 +49615,12 @@ async function lookupFirstDistrictSdCounty(
   try {
     const valued = (row: Record<string, unknown> | null) => {
       if (!row) return null;
-      const v = num(readAttr(row, cfg.valueField));
+      const v = cfg.combineValueFields?.length
+        ? cfg.combineValueFields.reduce(
+            (sum, field) => sum + (num(readAttr(row, field)) ?? 0),
+            0,
+          )
+        : num(readAttr(row, cfg.valueField));
       return v != null && v > 0 ? row : null;
     };
     const house = address.trim().match(/^(\d+)/)?.[1] ?? null;
@@ -49668,7 +49675,12 @@ async function lookupFirstDistrictSdCounty(
         if (saleHit) attrs = { ...attrs, ...saleHit };
       }
     }
-    const market = num(readAttr(attrs, cfg.valueField));
+    const market = cfg.combineValueFields?.length
+      ? cfg.combineValueFields.reduce(
+          (sum, field) => sum + (num(readAttr(attrs, field)) ?? 0),
+          0,
+        )
+      : num(readAttr(attrs, cfg.valueField));
     const marketUsd = market != null && market > 0 ? Math.round(market) : null;
     const land = cfg.landField ? num(readAttr(attrs, cfg.landField)) : null;
     const improv = cfg.improvField ? num(readAttr(attrs, cfg.improvField)) : null;
@@ -50201,6 +50213,45 @@ const BUTTE_SD: FirstDistrictSdCounty = {
   sourceLabel: "Butte County SD District III parcels (TC_VALUE)",
 };
 
+const HAAKON_SD: FirstDistrictSdCounty = {
+  county: "Haakon",
+  url: "https://gis.districtiii.org/server/rest/services/HAAKON_COUNTY_WEB_LAYERS/MapServer/15/query",
+  situsField: "SITE_ADDRESS",
+  valueField: "SUB_TOTAL_VALUE",
+  ownerField: "DEEDHOLDER",
+  landField: "AG_SUB_TOTAL_VALUE",
+  improvField: "NONAG_SUB_TOTAL_VALUE",
+  yearBuiltField: "MAIN_YEAR_BUILT",
+  acresField: "acres",
+  idField: "PARCELID",
+  legalField: "LEGAL",
+  outFields:
+    "PARCELID,PARCEL_NUMBER,DEEDHOLDER,LEGAL,SITE_ADDRESS,CITY,SUB_TOTAL_VALUE,AG_SUB_TOTAL_VALUE,NONAG_SUB_TOTAL_VALUE,MAIN_YEAR_BUILT,acres",
+  sourceLabel: "Haakon County SD District III parcels (SUB_TOTAL_VALUE)",
+  valueWhere: "SUB_TOTAL_VALUE>0",
+};
+
+const ZIEBACH_SD: FirstDistrictSdCounty = {
+  county: "Ziebach",
+  url: "https://gis.districtiii.org/server/rest/services/ZIEBACH_COUNTY_WEB_LAYERS/MapServer/3/query",
+  situsField: "VALUES_SITUSADDRESS",
+  valueField: "VALUES_VALUETOTALNONAG",
+  ownerField: "DEED_HOLDER",
+  landField: "VALUES_VALUELANDNONAG",
+  improvField: "VALUES_VALUEBLDNONAG",
+  saleField: "SALE_PRICE_1",
+  saleDateField: "SALE_DATE_1",
+  yearBuiltField: "VALUES_BLDAYB",
+  acresField: "TOTAL_ACRES",
+  idField: "PARCEL_ID",
+  legalField: "LEGAL",
+  outFields:
+    "PARCEL_ID,DEED_HOLDER,LEGAL,VALUES_SITUSADDRESS,VALUES_OWNER1,VALUES_VALUETOTALNONAG,VALUES_VALUETOTALAG,VALUES_VALUELANDNONAG,VALUES_VALUEBLDNONAG,SALE_PRICE_1,SALE_DATE_1,SELLER_1,BUYER_1,VALUES_BLDAYB,TOTAL_ACRES",
+  sourceLabel: "Ziebach County SD District III parcels (non-ag + ag totals)",
+  valueWhere: "VALUES_VALUETOTALNONAG>0 OR VALUES_VALUETOTALAG>0",
+  combineValueFields: ["VALUES_VALUETOTALNONAG", "VALUES_VALUETOTALAG"],
+};
+
 const HAMLIN_SD: FirstDistrictSdCounty = {
   county: "Hamlin",
   url: "https://www.1stdistrict.org/arcgis/rest/services/Hamlin/hamlinmapnetpro/MapServer/8/query",
@@ -50571,7 +50622,7 @@ async function lookupElkKs(
 const JEFFERSON_KS_PARCELS_URL =
   "https://services1.arcgis.com/tpr1e2h7Rmn9C5oc/ArcGIS/rest/services/JFKS_GIS_ParcelOrion_Public_V4/FeatureServer/0/query";
 const JEFFERSON_KS_OUT_FIELDS =
-  "PID,PARCELNUM,KSPID,PropertyAddress,City,FinalTotal,FinalLand,FinalBuilding,PartyName,LegalDescription,ACRES,BOOK,PAGE,QuickRefID";
+  "PID,PARCELNUM,KSPID,PropertyAddress,City,FinalTotal,FinalLand,FinalBuilding,PartyName,LegalDescription,ACRES,BOOK,PAGE,QuickRefID,SaleDate,DeedDate,SaleTypeDesc";
 
 async function queryJeffersonKsByAddress(
   address: string,
@@ -50667,6 +50718,13 @@ async function lookupJeffersonKs(
     const acres = num(readAttr(attrs, "ACRES"));
     const book = readAttr(attrs, "BOOK");
     const page = readAttr(attrs, "PAGE");
+    const saleDateRaw = readAttr(attrs, "SaleDate") ?? readAttr(attrs, "DeedDate");
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number"
+          ? new Date(saleDateRaw).toISOString().slice(0, 10)
+          : String(saleDateRaw).trim() || null;
     return {
       status: marketUsd ? "ok" : "unavailable",
       source,
@@ -50701,7 +50759,7 @@ async function lookupJeffersonKs(
             yearBuilt: null,
             livingAreaSqft: null,
             lastSalePriceUsd: null,
-            lastSaleDate: null,
+            lastSaleDate: saleDate,
             deedBook: book != null && String(book).trim() ? String(book).trim() : null,
             deedPage: page != null && String(page).trim() ? String(page).trim() : null,
             imapUrl:
@@ -50717,7 +50775,7 @@ async function lookupJeffersonKs(
               ? [
                   {
                     id: "jefferson-ks-owner",
-                    dateLabel: null,
+                    dateLabel: saleDate,
                     amountUsd: null,
                     grantor: null,
                     grantee: owner,
@@ -59466,6 +59524,39 @@ async function lookupParcelTaxAdapters(input: {
     if (butteSdHint) {
       return lookupFirstDistrictSdCounty(
         BUTTE_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const haakonSdHint =
+      county.includes("HAAKON") ||
+      addr.includes("PHILIP") ||
+      addr.includes("MIDLAND") ||
+      /\b57567\b/.test(addr) ||
+      (input.lng >= -101.7 &&
+        input.lng <= -101.45 &&
+        input.lat >= 44.0 &&
+        input.lat <= 44.22);
+    if (haakonSdHint) {
+      return lookupFirstDistrictSdCounty(
+        HAAKON_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const ziebachSdHint =
+      county.includes("ZIEBACH") ||
+      addr.includes("DUPREE") ||
+      /\b57623\b/.test(addr) ||
+      (input.lng >= -101.65 &&
+        input.lng <= -101.55 &&
+        input.lat >= 45.02 &&
+        input.lat <= 45.07);
+    if (ziebachSdHint) {
+      return lookupFirstDistrictSdCounty(
+        ZIEBACH_SD,
         input.lat,
         input.lng,
         input.address,

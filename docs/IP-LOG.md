@@ -4851,6 +4851,26 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXVI: Haakon/Ziebach SD + Jefferson KS sale dates
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Haakon `SUB_TOTAL_VALUE`; Ziebach combined `VALUES_VALUETOTALNONAG` + `VALUES_VALUETOTALAG` with sale price/date; Jefferson KS `SaleDate`/`DeedDate` mapped to last sale date |
+
+### Data-sourcing methods
+- Haakon District III parcels layer 15 publishes numeric `SUB_TOTAL_VALUE`, `DEEDHOLDER`, `SITE_ADDRESS`, and legal.
+- Ziebach District III parcels layer 3 publishes owner, situs, legal, sale price/date, and separate non-ag/ag totals. Lookup sums the two public totals so mixed parcels are not understated. Latest `VAL_HIST_SUB_TOTAL_1` is history-only and is not used as the current value.
+- Jefferson ParcelOrion Public V4 now requests `SaleDate`/`DeedDate`/`SaleTypeDesc`. Sale price is still unpublished on that extract.
+- Hutchinson `TOTAL` is a tax-bill amount, so that county stays unwired for assessed-value routing. Jackson SD parcels remain owner/situs only.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 
 
 ### Premium / scoring
