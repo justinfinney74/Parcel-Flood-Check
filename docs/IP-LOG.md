@@ -3522,3 +3522,15 @@ No formula change.
 
 ### Original design / UI decisions
 - Short city names (Bell, Perry, Mayo, Jasper) match only as a geocode city or `, CITY` / `CITY, FL` token so street names such as Campbell / Perry St stay in the true county.
+
+## 2026-12-13 — FDOR rural situs ranking (1 ST / house-only PHY_ADDR1)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | FDOR address stems also try `1 ST` / bare ordinal; rank hits by house number + stem + city; house-only `PHY_ADDR1` (`224`, `120`) accepted when city agrees |
+| `src/lib/data/parcel-tax.ts` | Health envelope fallback picks situs-ranked parcels instead of the first valued neighbor when the street-center geocode misses |
+
+### Data-sourcing methods
+- Florida Health EHWATER county MapServers: Levy `25 SW 1 ST` stored without ordinal suffix; Suwannee/Lafayette/Taylor often publish house number only.
+- Public GIS only; no MLS. Sale slots on these extracts remain unpublished (`SALE_PRC1` 0).

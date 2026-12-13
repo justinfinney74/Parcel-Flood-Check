@@ -12560,7 +12560,70 @@ function fdorStreetStemVariants(stem: string): string[] {
   const out = [raw];
   if (ordinalToWord[raw]) out.push(ordinalToWord[raw]);
   if (wordToOrdinal[raw]) out.push(wordToOrdinal[raw]);
+  // Rural FDOR extracts often store "25 SW 1 ST" / "12 SE 1 ST" without the ordinal suffix.
+  const ordinalNum = raw.match(/^(\d+)(?:ST|ND|RD|TH)$/);
+  if (ordinalNum) {
+    out.push(ordinalNum[1]);
+    out.push(`${ordinalNum[1]} ST`);
+    out.push(`${ordinalNum[1]} AVE`);
+  }
+  const wordNum: Record<string, string> = {
+    FIRST: "1",
+    SECOND: "2",
+    THIRD: "3",
+    FOURTH: "4",
+    FIFTH: "5",
+    SIXTH: "6",
+    SEVENTH: "7",
+    EIGHTH: "8",
+    NINTH: "9",
+    TENTH: "10",
+  };
+  if (wordNum[raw]) {
+    out.push(wordNum[raw]);
+    out.push(`${wordNum[raw]} ST`);
+    out.push(`${wordNum[raw]} AVE`);
+  }
   return [...new Set(out)];
+}
+
+function fdorCityFromAddress(address: string): string | null {
+  const parts = address.split(",").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const city = parts[1].replace(/\b(FL|FLORIDA)\b.*$/i, "").trim();
+  return city ? city.toUpperCase() : null;
+}
+
+function fdorSitusScore(
+  attrs: Record<string, unknown>,
+  house: string,
+  variants: string[],
+  city: string | null,
+): number {
+  const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!phy || phy === "0" || phy === ".") return 90;
+  const phyCity = String(readAttr(attrs, "PHY_CITY") ?? "")
+    .toUpperCase()
+    .trim();
+  const cityOk =
+    !city ||
+    !phyCity ||
+    phyCity.includes(city) ||
+    city.includes(phyCity);
+  const houseOnly = phy === house;
+  const housePrefix = phy === house || phy.startsWith(`${house} `);
+  const stemHit = variants.some((v) => v && phy.includes(v));
+  if (housePrefix && stemHit && cityOk) return 0;
+  if (housePrefix && stemHit) return 1;
+  if (houseOnly && cityOk) return 2;
+  if (housePrefix && cityOk) return 3;
+  if (housePrefix) return 4;
+  if (stemHit && cityOk) return 5;
+  if (stemHit) return 6;
+  return 50;
 }
 
 async function queryFdorCadastralByAddress(
@@ -12585,9 +12648,17 @@ async function queryFdorCadastralByAddress(
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
   ).replace(/'/g, "''");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
-  for (const variant of fdorStreetStemVariants(streetStem)) {
-    // Prefer non-UPPER LIKE — UPPER(PHY_ADDR1) forces full scans / timeouts on statewide layers.
-    const where = `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${variant}%'`;
+  const variants = fdorStreetStemVariants(streetStem);
+  const city = fdorCityFromAddress(address);
+  const queries = [
+    ...variants.map(
+      (variant) => `${filterClause}PHY_ADDR1 LIKE '${parts.num} %${variant}%'`,
+    ),
+    // Some rural Health extracts publish house number only (e.g. PHY_ADDR1='224').
+    `${filterClause}PHY_ADDR1 = '${parts.num}'`,
+  ];
+  let best: { attrs: Record<string, unknown>; score: number } | null = null;
+  for (const where of queries) {
     const url = new URL(queryUrl);
     url.searchParams.set("where", where);
     url.searchParams.set(
@@ -12609,13 +12680,69 @@ async function queryFdorCadastralByAddress(
         error?: unknown;
       };
       if (json.error) continue;
-      const hit = json.features?.[0]?.attributes ?? null;
-      if (hit) return hit;
+      for (const feat of json.features ?? []) {
+        const score = fdorSitusScore(feat.attributes, parts.num, variants, city);
+        if (!best || score < best.score) {
+          best = { attrs: feat.attributes, score };
+        }
+      }
+      if (best && best.score <= 2) return best.attrs;
     } catch {
       continue;
     }
   }
-  return null;
+  return best && best.score < 50 ? best.attrs : null;
+}
+
+async function queryFdorEnvelopeBestSitus(
+  queryUrl: string,
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const streetStem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? parts.name
+  ).replace(/'/g, "''");
+  const variants = fdorStreetStemVariants(streetStem);
+  const city = fdorCityFromAddress(address);
+  let best: { attrs: Record<string, unknown>; score: number } | null = null;
+  for (const delta of [0.0005, 0.001, 0.002]) {
+    const url = new URL(queryUrl);
+    url.searchParams.set(
+      "geometry",
+      `${lng - delta},${lat - delta},${lng + delta},${lat + delta}`,
+    );
+    url.searchParams.set("geometryType", "esriGeometryEnvelope");
+    url.searchParams.set("inSR", "4326");
+    url.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+    url.searchParams.set("outFields", fdorOutFieldsForUrl(queryUrl));
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "20");
+    url.searchParams.set("f", "json");
+    try {
+      const res = await fetch(url.toString(), {
+        next: { revalidate: 86400 },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
+        features?: Array<{ attributes: Record<string, unknown> }>;
+        error?: unknown;
+      };
+      if (json.error) continue;
+      for (const feat of json.features ?? []) {
+        const score = fdorSitusScore(feat.attributes, parts.num, variants, city);
+        if (!best || score < best.score) best = { attrs: feat.attributes, score };
+      }
+      if (best && best.score <= 3) return best.attrs;
+    } catch {
+      continue;
+    }
+  }
+  return best && best.score < 50 ? best.attrs : null;
 }
 
 async function lookupFdorCadastralCounty(input: {
@@ -12672,12 +12799,44 @@ async function lookupFdorCadastralCounty(input: {
       const hasLegal = legal != null && legal.length >= 4;
       return hasPhy || hasOwn || hasJv || hasLegal;
     };
+    const byEnvelopeSitus = () =>
+      isFlParcels
+        ? Promise.resolve(null)
+        : queryFdorEnvelopeBestSitus(
+            input.queryUrl,
+            input.lat,
+            input.lng,
+            input.address,
+          ).catch(() => null);
     let attrs = preferSpatial
       ? (await bySpatial()) || (await byAddress())
       : (await byAddress()) || (await bySpatial());
+    const parts = parseStreetParts(input.address);
+    const house = parts?.num ?? null;
+    const situsHouse = (a: Record<string, unknown> | null) => {
+      const phy = String(readAttr(a ?? {}, "PHY_ADDR1") ?? "").trim();
+      const m = phy.match(/^(\d+)\b/);
+      return m?.[1] ?? (phy === house ? house : null);
+    };
+    if (house && attrs && situsHouse(attrs) !== house) {
+      const ranked =
+        (await byAddress()) ||
+        (await byEnvelopeSitus()) ||
+        null;
+      if (ranked && situsHouse(ranked) === house) attrs = ranked;
+    }
     if (!isUsableFdorHit(attrs)) {
       const alt = preferSpatial ? await byAddress() : await bySpatial();
       if (isUsableFdorHit(alt)) attrs = alt;
+    }
+    if (house && attrs && situsHouse(attrs) !== house) {
+      const ranked = await byEnvelopeSitus();
+      if (ranked && isUsableFdorHit(ranked) && situsHouse(ranked) === house) {
+        attrs = ranked;
+      } else if (ranked && isUsableFdorHit(ranked)) {
+        const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "").trim();
+        if (!phy || phy === "0" || phy === ".") attrs = ranked;
+      }
     }
     if (!isUsableFdorHit(attrs)) {
       return {

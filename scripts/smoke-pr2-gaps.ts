@@ -248,6 +248,21 @@ const CASES = [
     address: "10801 Perry Dr, Miami, FL 33176",
     expectCounty: /miami|dade/i,
   },
+  {
+    label: "Levy Williston 1 ST situs (not neighbor Noble Ave)",
+    address: "25 SE 1st Ave, Williston, FL 32696",
+    expectCounty: /levy/i,
+  },
+  {
+    label: "Suwannee Live Oak house-only situs",
+    address: "224 Pine Ave SW, Live Oak, FL 32064",
+    expectCounty: /suwannee/i,
+  },
+  {
+    label: "Lafayette Mayo house-only situs",
+    address: "120 W Main St, Mayo, FL 32066",
+    expectCounty: /lafayette/i,
+  },
 ] as const;
 
 async function main() {
