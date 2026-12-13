@@ -5252,3 +5252,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline FMV_TOTAL; disclose 40% assessed ASV_TOTAL.
+
+## 2026-12-13 — Orange County CA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupOrangeCa` LandVal + ImprovedVal; Anaheim/Santa Ana/Irvine routing before San Diego |
+
+### Data-sourcing methods
+- OC GIS LegalLotsAttributeOpenData FeatureServer/0 — SiteAddress then envelope/point; LandVal+ImprovedVal as Prop 13 assessed total. Owner names are not on this public extract.
+- Smoke: 1421 N Buckingham St, Anaheim CA 92801 → AssessmentNo 071-351-47, LandVal $283,519 + ImprovedVal $335,294 = $618,813. San Diego El Cajon protect still green (ASR_TOTAL $355,811). Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing owner names.
