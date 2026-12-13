@@ -50335,6 +50335,104 @@ async function lookupManitowocWi(
   });
 }
 
+/** ---- Wave23: Chippewa·Portage·Columbia·Calumet·Green·Dunn WI ---- */
+
+async function lookupChippewaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Chippewa",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Chippewa County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.chippewacountywi.gov/",
+    coname: "CHIPPEWA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupPortageWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Portage",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Portage County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.portage.wi.us/",
+    coname: "PORTAGE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupColumbiaWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Columbia",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Columbia County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.columbia.wi.us/",
+    coname: "COLUMBIA",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupCalumetWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Calumet",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Calumet County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.calumetcounty.org/",
+    coname: "CALUMET",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupGreenWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Green",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Green County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.greencountywi.org/",
+    coname: "GREEN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupDunnWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Dunn",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Dunn County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.dunn.wi.us/",
+    coname: "DUNN",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57188,6 +57286,28 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarathonWi(input.lat, input.lng, input.address);
   }
 
+  // Portage (Stevens Point / Plover) before Wood — central WI.
+  // countyHint is geocode city, so city of Portage (Columbia County) must not match.
+  const portageWiHint =
+    input.regionCode === "WI" &&
+    !/\b53901\b/.test(addr) &&
+    (addr.includes("STEVENS POINT") ||
+      addr.includes("PLOVER") ||
+      addr.includes("WHITING") ||
+      /\b54481\b/.test(addr) ||
+      /\b54482\b/.test(addr) ||
+      /\b54467\b/.test(addr) ||
+      (input.lng >= -89.75 &&
+        input.lng <= -89.4 &&
+        input.lat >= 44.4 &&
+        input.lat <= 44.7 &&
+        !county.includes("WOOD") &&
+        !county.includes("WAUPACA") &&
+        !county.includes("COLUMBIA")));
+  if (portageWiHint) {
+    return lookupPortageWi(input.lat, input.lng, input.address);
+  }
+
   // Wood (Wisconsin Rapids / Marshfield) — central WI, before Rock/Dane.
   const woodWiHint =
     input.regionCode === "WI" &&
@@ -57221,6 +57341,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.9));
   if (fondDuLacWiHint) {
     return lookupFondDuLacWi(input.lat, input.lng, input.address);
+  }
+
+  // Columbia WI (Portage city / Wisconsin Dells / Columbus) before Dodge/Dane.
+  const columbiaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("COLUMBIA") ||
+      addr.includes("WISCONSIN DELLS") ||
+      (/\bPORTAGE\b/.test(addr) && (/\b53901\b/.test(addr) || county.includes("COLUMBIA"))) ||
+      (addr.includes("COLUMBUS") && (/\b53925\b/.test(addr) || county.includes("COLUMBIA"))) ||
+      /\b53901\b/.test(addr) ||
+      /\b53925\b/.test(addr) ||
+      /\b53955\b/.test(addr) ||
+      (input.lng >= -89.7 &&
+        input.lng <= -89.0 &&
+        input.lat >= 43.3 &&
+        input.lat <= 43.75 &&
+        !county.includes("DANE") &&
+        !county.includes("DODGE") &&
+        !county.includes("SAUK")));
+  if (columbiaWiHint) {
+    return lookupColumbiaWi(input.lat, input.lng, input.address);
   }
 
   // Jefferson WI (Jefferson / Fort Atkinson / Lake Mills) before Dodge/Rock/Walworth.
@@ -57296,6 +57437,27 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWalworthWi(input.lat, input.lng, input.address);
   }
 
+  // Green (Monroe) before Rock — south-central WI / IL line.
+  const greenWiHint =
+    input.regionCode === "WI" &&
+    ((county.includes("GREEN") && !county.includes("GREEN LAKE")) ||
+      (/\bMONROE\b/.test(addr) && (/\b53566\b/.test(addr) || county.includes("GREEN"))) ||
+      addr.includes("BRODHEAD") ||
+      addr.includes("NEW GLARUS") ||
+      /\b53566\b/.test(addr) ||
+      /\b53520\b/.test(addr) ||
+      /\b53574\b/.test(addr) ||
+      (input.lng >= -89.85 &&
+        input.lng <= -89.4 &&
+        input.lat >= 42.5 &&
+        input.lat <= 42.85 &&
+        !county.includes("ROCK") &&
+        !county.includes("LAFAYETTE") &&
+        !county.includes("DANE")));
+  if (greenWiHint) {
+    return lookupGreenWi(input.lat, input.lng, input.address);
+  }
+
   // Rock (Janesville / Beloit) before Dane — south of Madison bbox.
   const rockWiHint =
     input.regionCode === "WI" &&
@@ -57355,6 +57517,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.6));
   if (brownWiHint) {
     return lookupBrownWi(input.lat, input.lng, input.address);
+  }
+
+  // Calumet (Chilton / Harrison) before Outagamie — Fox Valley east.
+  const calumetWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("CALUMET") ||
+      addr.includes("CHILTON") ||
+      addr.includes("NEW HOLSTEIN") ||
+      (addr.includes("HARRISON") && (/\b54915\b/.test(addr) || county.includes("CALUMET"))) ||
+      /\b53014\b/.test(addr) ||
+      /\b53015\b/.test(addr) ||
+      /\b54915\b/.test(addr) ||
+      (input.lng >= -88.4 &&
+        input.lng <= -88.05 &&
+        input.lat >= 43.95 &&
+        input.lat <= 44.3 &&
+        !county.includes("OUTAGAMIE") &&
+        !county.includes("WINNEBAGO") &&
+        !county.includes("MANITOWOC") &&
+        !county.includes("FOND DU LAC")));
+  if (calumetWiHint) {
+    return lookupCalumetWi(input.lat, input.lng, input.address);
   }
 
   // Outagamie (Appleton / Kaukauna / Little Chute) before Fond du Lac.
@@ -57453,6 +57637,43 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("POLK")));
   if (stCroixWiHint) {
     return lookupStCroixWi(input.lat, input.lng, input.address);
+  }
+
+  // Chippewa Falls before Eau Claire — Chippewa Valley north.
+  const chippewaWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("CHIPPEWA") ||
+      addr.includes("CHIPPEWA FALLS") ||
+      addr.includes("CORNELL") ||
+      addr.includes("LAKE HALLIE") ||
+      /\b54729\b/.test(addr) ||
+      /\b54732\b/.test(addr) ||
+      (input.lng >= -91.55 &&
+        input.lng <= -90.95 &&
+        input.lat >= 44.9 &&
+        input.lat <= 45.2 &&
+        !county.includes("EAU CLAIRE") &&
+        !county.includes("DUNN")));
+  if (chippewaWiHint) {
+    return lookupChippewaWi(input.lat, input.lng, input.address);
+  }
+
+  // Dunn (Menomonie) before Eau Claire — west-central WI.
+  const dunnWiHint =
+    input.regionCode === "WI" &&
+    (county.includes("DUNN") ||
+      addr.includes("MENOMONIE") ||
+      /\b54751\b/.test(addr) ||
+      (input.lng >= -92.15 &&
+        input.lng <= -91.7 &&
+        input.lat >= 44.7 &&
+        input.lat <= 45.05 &&
+        !county.includes("EAU CLAIRE") &&
+        !county.includes("ST. CROIX") &&
+        !county.includes("ST CROIX") &&
+        !county.includes("CHIPPEWA")));
+  if (dunnWiHint) {
+    return lookupDunnWi(input.lat, input.lng, input.address);
   }
 
   // Eau Claire / Altoona before Wood — west-central Chippewa Valley.

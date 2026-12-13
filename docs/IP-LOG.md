@@ -4084,3 +4084,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave23: Chippewa·Portage·Columbia·Calumet·Green·Dunn WI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Six statewide V1200 wrappers; Portage before Wood; Columbia before Dodge/Dane; Green before Rock; Calumet before Outagamie; Chippewa/Dunn before Eau Claire |
+
+### Data-sourcing methods
+- **Chippewa / Portage / Columbia / Calumet / Green / Dunn WI** — statewide V1200 `CONAME` filters + SITEADRESS/ADDNUM → CNTASSDVALUE + ESTFMKVALUE + OWNERNME1.
+- Columbia routing uses city Portage + 53901 so Portage County Stevens Point stays on the Portage adapter. Green excludes GREEN LAKE.
+- Smokes: Chippewa Falls Linden → $151k / $152k; Stevens Point Albert → $177k / $202k; Portage W Franklin → $153k / $170k; Chilton Main → $148k / $214k; Monroe 25th Ave → $260k / $265k; Menomonie Scritsmier → $194k / $285k.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
