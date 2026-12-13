@@ -4684,10 +4684,27 @@ No formula change.
 
 ### Data-sourcing methods
 - AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='FOREST' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A. Shared URL/out-fields with Marinette/Oconto.
-- Smoke: 4534 Folkman St, Wabeno WI 54566 → PARCELID 028000020000, ESTFMKVALUE $95,200, CNTASSDVALUE $57,200, owner ZACKARY G ASHBECK. Oconto protect re-smoked (5195 Sampson Rd → ESTFMKVALUE $396,400). Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+- Smoke: 4534 Folkman St, Wabeno WI 54566 → PARCELID 028000020000, ESTFMKVALUE $95,200, CNTASSDVALUE $57,200, owner ZACKARY G ASHBECK. Oconto protect re-smoked (5195 Sampson Rd → ESTFMKVALUE $396,400). Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300). Local unlock of Forest report returned the same parcel values; 47/47 multi-market smoke green.
 
 ### Premium / scoring
 No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Forest County Beacon public map.
+
+## 2026-12-13 — Vilas County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupVilasWi` statewide WI parcels CONAME=VILAS; ESTFMKVALUE + CNTASSDVALUE; routing before Oneida/Forest |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='VILAS' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 434 W Sherburn Street, Eagle River WI 54521 → PARCELID 221-100, ESTFMKVALUE $278,700, CNTASSDVALUE $251,000, owner TERRENCE G KRSEK. Forest protect re-smoked (4534 Folkman St → ESTFMKVALUE $95,200). Oneida Rhinelander protect still Oneida (RH-229-1). Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300). Local unlock returned the Eagle River parcel values.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Vilas County parcel maps page.
