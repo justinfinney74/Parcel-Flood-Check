@@ -4776,3 +4776,29 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura 
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura County query failures; Foster City 403; San Mateo countywide LANDVALUE missing; downtown Palo Alto/Mountain View/Cupertino outside the fire-district extract; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mendocino host unreachable.
+
+## 2026-12-13 — Humboldt County Accela assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHumboldtCa` public Accela_Parcels_Roads LAND+IMPR+NAME |
+| `src/lib/data/parcel-tax.ts` | Eureka miss falls through to the county layer; Eureka and Del Norte point fallbacks require situs match |
+
+### Data-sourcing methods
+- Humboldt County public `cty-gis-web.co.humboldt.ca.us/server/rest/services/Accela_Parcels_Roads/MapServer/2` publishes LAND, IMPR, NAME, FULLADDR, SITHSNBR, SITSTNAME, SITCITY, SITZIP, YEAR_BUILT, LEGAL, ACRES, USECODE, and RECDATE. Count 74,260. LAND>0: 67,531. Arcata LAND>0: 5,885. Fortuna LAND>0: 5,180.
+- Address query requires exact SITHSNBR and street stem, plus SITCITY when the searched address names a Humboldt city. Point fallback is kept only when situs still matches. TRANDATE is a layer refresh stamp and is not used. RECDATE is epoch ms and is stored as the recorded transfer date. Sale price is not on the extract.
+- Eureka city OpenGov remains the first Eureka adapter. When that extract misses or has no assessed amount, the county layer is queried. Eureka and Del Norte no longer accept a valued point parcel whose situs does not match the searched street. Duplicate Del Norte street addresses, such as two `1520 NAPA` parcels, stay unavailable unless the point parcel is one of those matches.
+- Retry gaps still blocked: Knox Tennessee public boundaries have owner/situs and no assessed dollars, and Knox rows are absent from that layer. Sacramento county REST remains 403 and the city open-data parcel layers checked here have no assessed dollars. Ventura `SDs/Parcels`, `QOZ_Parcels`, and `MyZoning` still fail query. Watsonville canopy parcels remain owner/situs only. Gilroy public parcel layers remain APN-only. Daly City public parcels remain situs-only. Mono and Lassen SCAG-style layers publish LAND_VAL/TAX fields with count >0 equal to 0. Kings Regrid extract is not an official county assessor service and was not shipped.
+
+### Samples
+- `1871 G St, Arcata, CA 95521` → APN 020-153-009-000 / 2017253 / Horvath Stephen A & Judith S Tr.
+- `12 N Main St, Fortuna, CA 95540` → APN 040-131-012-000 / 320000.
+- `376 Main St, Ferndale, CA 95536` → APN 031-092-012-000 / 386425.
+- `1335 Silva Rd, McKinleyville, CA 95519` → APN 508-041-001-000 / 716405.
+- `2475 Flat Rock Rd, Garberville, CA 95542` → APN 223-072-002-000 / 251358.
+- Eureka `2800 7th St` still returns the city OpenGov value 291312. Eureka `531 2nd St` is unavailable instead of `701 5TH ST`.
+- Del Norte `160 Shore Cliff Dr, Crescent City` → 304057. Del Norte `1000 9th St` is unavailable instead of `210 SEA VIEW CIR`.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City 403; San Mateo countywide LANDVALUE missing; downtown Palo Alto/Mountain View/Cupertino outside the fire-district extract; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mendocino host unreachable; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

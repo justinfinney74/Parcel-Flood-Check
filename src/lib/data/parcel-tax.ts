@@ -46254,13 +46254,6 @@ const DEL_NORTE_CA_PARCELS_URL =
 const DEL_NORTE_CA_OUT_FIELDS =
   "Asmt,AddressStr,AddressCit,AddressZip,Land,Structure,TotalAsses";
 
-function delNorteCaScore(attrs: Record<string, unknown>): number {
-  const tot = num(readAttr(attrs, "TotalAsses")) ?? 0;
-  const land = num(readAttr(attrs, "Land")) ?? 0;
-  const impr = num(readAttr(attrs, "Structure")) ?? 0;
-  return Math.max(tot, land + impr);
-}
-
 async function lookupDelNorteCa(
   lat: number,
   lng: number,
@@ -46272,23 +46265,62 @@ async function lookupDelNorteCa(
     const parts = parseStreetParts(address);
     const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
     const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
-    let attrs =
-      parts && stem
-        ? await queryArcgisWhereBest(
+    const delNorteMatches = (row: Record<string, unknown>): boolean => {
+      const situs = String(readAttr(row, "AddressStr") ?? "").toUpperCase().trim();
+      if (!situs) return false;
+      if (numStr && !situs.startsWith(`${numStr} `) && situs !== numStr) return false;
+      if (stem && !situs.includes(stem.toUpperCase())) return false;
+      return true;
+    };
+    let attrs: Record<string, unknown> | null = null;
+    if (parts && stem) {
+      const url = new URL(DEL_NORTE_CA_PARCELS_URL);
+      url.searchParams.set("where", `UPPER(AddressStr) LIKE '${numStr} %${stem}%'`);
+      url.searchParams.set("outFields", DEL_NORTE_CA_OUT_FIELDS);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "8");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes?: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        const matches = (json.features ?? [])
+          .map((f) => f.attributes)
+          .filter((row): row is Record<string, unknown> =>
+            Boolean(row && delNorteMatches(row)),
+          );
+        if (matches.length === 1) attrs = matches[0] ?? null;
+        else if (matches.length > 1) {
+          const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
             DEL_NORTE_CA_PARCELS_URL,
-            `UPPER(AddressStr) LIKE '${numStr}%${stem}%'`,
-            DEL_NORTE_CA_OUT_FIELDS,
-            delNorteCaScore,
-          )
-        : null;
-    if (!attrs || delNorteCaScore(attrs) <= 0) {
+            lat,
+            lng,
+          );
+          const pointId =
+            pointAttrs && delNorteMatches(pointAttrs)
+              ? String(readAttr(pointAttrs, "Asmt") ?? "")
+              : "";
+          attrs =
+            matches.find(
+              (row) => String(readAttr(row, "Asmt") ?? "") === pointId,
+            ) ?? null;
+        }
+      }
+    }
+    if (!attrs) {
       const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         DEL_NORTE_CA_PARCELS_URL,
         lat,
         lng,
       );
-      if (pointAttrs && delNorteCaScore(pointAttrs) > 0) attrs = pointAttrs;
-      else if (!attrs) attrs = pointAttrs;
+      if (pointAttrs && (!parts || delNorteMatches(pointAttrs))) {
+        attrs = pointAttrs;
+      }
     }
     if (!attrs) {
       return {
@@ -49534,6 +49566,16 @@ async function lookupEurekaCa(
     const parts = parseStreetParts(address);
     const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
     const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    const eurekaMatches = (row: Record<string, unknown>): boolean => {
+      const situsNum = String(readAttr(row, "SITHSNBR") ?? "").trim();
+      const street = String(readAttr(row, "SITSTNAME") ?? "").toUpperCase();
+      const full = String(readAttr(row, "FULLADDR") ?? "").toUpperCase();
+      if (numStr && situsNum !== numStr) return false;
+      if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+        return false;
+      }
+      return true;
+    };
     let attrs =
       parts && stem
         ? await queryArcgisWhereBest(
@@ -49543,14 +49585,19 @@ async function lookupEurekaCa(
             eurekaCaScore,
           )
         : null;
+    if (attrs && !eurekaMatches(attrs)) attrs = null;
     if ((!attrs || eurekaCaScore(attrs) <= 0) && parts && stem) {
       const fallback = await queryArcgisWhereBest(
         EUREKA_CA_PARCELS_URL,
-        `UPPER(FULLADDR) LIKE '${numStr}%${stem}%'`,
+        `SITHSNBR='${numStr}' AND UPPER(FULLADDR) LIKE '%${stem}%'`,
         EUREKA_CA_OUT_FIELDS,
         eurekaCaScore,
       );
-      if (fallback && eurekaCaScore(fallback) > eurekaCaScore(attrs ?? {})) {
+      if (
+        fallback &&
+        eurekaMatches(fallback) &&
+        eurekaCaScore(fallback) > eurekaCaScore(attrs ?? {})
+      ) {
         attrs = fallback;
       }
     }
@@ -49560,8 +49607,13 @@ async function lookupEurekaCa(
         lat,
         lng,
       );
-      if (pointAttrs && eurekaCaScore(pointAttrs) > 0) attrs = pointAttrs;
-      else if (!attrs) attrs = pointAttrs;
+      if (
+        pointAttrs &&
+        (!parts || eurekaMatches(pointAttrs)) &&
+        (eurekaCaScore(pointAttrs) > 0 || !attrs)
+      ) {
+        attrs = pointAttrs;
+      }
     }
     if (!attrs) {
       return {
@@ -49665,6 +49717,219 @@ async function lookupEurekaCa(
       source,
       note:
         e instanceof Error ? e.message : "Eureka CA parcel request failed",
+    };
+  }
+}
+
+/** Humboldt County CA — Accela owner parcels LAND+IMPR + owner. */
+const HUMBOLDT_CA_PARCELS_URL =
+  "https://cty-gis-web.co.humboldt.ca.us/server/rest/services/Accela_Parcels_Roads/MapServer/2/query";
+const HUMBOLDT_CA_OUT_FIELDS =
+  "APN,APN_12,NAME,FULLADDR,SITHSNBR,SITSTNAME,SITCITY,SITZIP,LAND,IMPR,YEAR_BUILT,LEGAL,ACRES,USECODE,DESCRIPTIO,RECDATE";
+
+const HUMBOLDT_CA_CITIES = [
+  "MCKINLEYVILLE",
+  "GARBERVILLE",
+  "WILLOW CREEK",
+  "FIELDS LANDING",
+  "MYRTLETOWN",
+  "HUMBOLDT HILL",
+  "FORTUNA",
+  "FERNDALE",
+  "ARCATA",
+  "EUREKA",
+  "TRINIDAD",
+  "RIO DELL",
+  "BLUE LAKE",
+  "REDWAY",
+  "SCOTIA",
+  "LOLETA",
+  "HOOPA",
+  "ORICK",
+  "CUTTEN",
+];
+
+function humboldtCaCity(address: string): string | null {
+  const addr = address.toUpperCase();
+  return HUMBOLDT_CA_CITIES.find((city) => addr.includes(city)) ?? null;
+}
+
+function humboldtCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPR")) ?? 0;
+  return land + impr;
+}
+
+function humboldtCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+  city: string | null,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SITHSNBR") ?? "").trim();
+  const street = String(readAttr(attrs, "SITSTNAME") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "FULLADDR") ?? "").toUpperCase();
+  const place = String(readAttr(attrs, "SITCITY") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  if (city && place !== city) return false;
+  return true;
+}
+
+async function queryHumboldtCaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = streetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const numStr = String(parts.num).replace(/'/g, "''");
+  const city = humboldtCaCity(address);
+  const cityClause = city ? ` AND UPPER(SITCITY)='${city.replace(/'/g, "''")}'` : "";
+  const where = `SITHSNBR='${numStr}' AND (UPPER(SITSTNAME) LIKE '%${stem}%' OR UPPER(FULLADDR) LIKE '%${stem}%')${cityClause}`;
+  const attrs = await queryArcgisWhereBest(
+    HUMBOLDT_CA_PARCELS_URL,
+    where,
+    HUMBOLDT_CA_OUT_FIELDS,
+    humboldtCaScore,
+  );
+  if (!attrs || !humboldtCaMatches(attrs, numStr, stem, city)) return null;
+  return attrs;
+}
+
+async function lookupHumboldtCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Humboldt County CA Accela parcels (LAND+IMPR + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name) : "";
+    const numStr = parts ? String(parts.num) : "";
+    const city = humboldtCaCity(address);
+    let attrs = await queryHumboldtCaByAddress(address);
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        HUMBOLDT_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || humboldtCaMatches(pointAttrs, numStr, stem, city))
+      ) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Humboldt County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN_12") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPR"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [
+        readAttr(attrs, "FULLADDR"),
+        readAttr(attrs, "SITCITY"),
+        readAttr(attrs, "SITZIP"),
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "NAME");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const landUseRaw =
+      readAttr(attrs, "DESCRIPTIO") ?? readAttr(attrs, "USECODE");
+    const legalRaw = readAttr(attrs, "LEGAL");
+    const saleDate = hanfordCaDate(readAttr(attrs, "RECDATE"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Humboldt",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Humboldt assessed).`
+                : "Humboldt LAND+IMPR — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://humboldtgov.org/1356/Assessor",
+        imapLabel: parcelId
+          ? `Humboldt APN ${parcelId}`
+          : "Humboldt County Assessor",
+        method:
+          "Exact SITHSNBR plus street stem, city-filtered when the address names a Humboldt city, then point fallback only if situs matches. LAND+IMPR + NAME. RECDATE is the recorded transfer date; sale price is not on the extract. LAND>0 67,531 of 74,260.",
+        disclaimer:
+          "Humboldt LAND/IMPR are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Humboldt County CA parcel request failed",
     };
   }
 }
@@ -61502,7 +61767,7 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSloCityCa(input.lat, input.lng, input.address);
   }
 
-  // Eureka / Humboldt sphere — county parcels remain situs-only.
+  // Eureka / Humboldt sphere — city OpenGov first, then county Accela LAND+IMPR.
   const eurekaCaHint =
     input.regionCode === "CA" &&
     (addr.includes("EUREKA") ||
@@ -61512,7 +61777,42 @@ async function lookupParcelTaxAdapters(input: {
         input.lat >= 40.74 &&
         input.lat <= 40.84));
   if (eurekaCaHint) {
-    return lookupEurekaCa(input.lat, input.lng, input.address);
+    const eureka = await lookupEurekaCa(input.lat, input.lng, input.address);
+    if (eureka.status === "ok" && (eureka.data?.assessedUsd ?? 0) > 0) {
+      return eureka;
+    }
+    return lookupHumboldtCa(input.lat, input.lng, input.address);
+  }
+
+  const humboldtCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("HUMBOLDT") ||
+      addr.includes("ARCATA") ||
+      addr.includes("FORTUNA") ||
+      addr.includes("MCKINLEYVILLE") ||
+      addr.includes("FERNDALE") ||
+      addr.includes("GARBERVILLE") ||
+      addr.includes("TRINIDAD") ||
+      addr.includes("RIO DELL") ||
+      addr.includes("BLUE LAKE") ||
+      addr.includes("WILLOW CREEK") ||
+      addr.includes("REDWAY") ||
+      addr.includes("SCOTIA") ||
+      addr.includes("LOLETA") ||
+      addr.includes("HOOPA") ||
+      addr.includes("ORICK") ||
+      /\b9551[19]\b/.test(addr) ||
+      /\b9552[1-9]\b/.test(addr) ||
+      /\b955[34][0-9]\b/.test(addr) ||
+      /\b9555[0-9]\b/.test(addr) ||
+      /\b9556[0-689]\b/.test(addr) ||
+      /\b9557[01]\b/.test(addr) ||
+      (input.lng >= -124.45 &&
+        input.lng <= -123.45 &&
+        input.lat >= 39.95 &&
+        input.lat <= 41.45));
+  if (humboldtCaHint) {
+    return lookupHumboldtCa(input.lat, input.lng, input.address);
   }
 
   const inyoCaHint =
