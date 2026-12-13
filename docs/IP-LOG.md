@@ -4779,4 +4779,23 @@ No formula change.
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
 
+## 2026-12-13 — Plains/metro deepen LXII: First District SD counties Deuel–Miner
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFirstDistrictSdCounty` for Deuel `ASSESSED_T`, Grant `TOTAL_AV`, Hamlin/Edmunds/Hand/Miner `TOTAL_TV`, Kingsbury/Roberts `ASSESSED_T`; Iroquois moved from Beadle to Kingsbury; Milbank ZIP 57252 kept on Grant |
+
+### Data-sourcing methods
+- First District `mapnetpro` public MapServers: Deuel/3, Grant/16 (`TAXPAYER_NAME` + `INQ_STREET_NAME`), Hamlin/8, Kingsbury/4, Roberts/2, Edmunds/2 (`SELL_PR`), Hand/7, Miner/2.
+- Address match reuses ordinal-stripped First District situs query, then envelope/point. Address hits are kept only when the parcel polygon is within ~2 km of the Census point, which drops duplicate situs strings in other towns. Sale/deed mapped when the county extract publishes `SALE_PR`/`SELLING_PR`/`SELL_PR` and `BOOK`/`PAGE`.
+- Clark owner-only and Moody legal-only remain unwired. Grant Parcel Sales layer 14 has `SALE_PRICE` but is a sales subset, so countywide values stay on layer 16.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 

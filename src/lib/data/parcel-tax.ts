@@ -49515,6 +49515,431 @@ async function lookupBeadleSd(
   }
 }
 
+type FirstDistrictSdCounty = {
+  county: string;
+  url: string;
+  situsField: string;
+  valueField: string;
+  ownerField: string;
+  landField?: string;
+  improvField?: string;
+  saleField?: string;
+  saleDateField?: string;
+  bookField?: string;
+  pageField?: string;
+  yearBuiltField?: string;
+  acresField?: string;
+  landUseField?: string;
+  idField: string;
+  legalField: string;
+  outFields: string;
+};
+
+function cleanDeedPart(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  if (!s || s === "0") return null;
+  return s;
+}
+
+async function firstDistrictHitNearPoint(
+  urlBase: string,
+  idField: string,
+  hit: Record<string, unknown> | null,
+  lat: number,
+  lng: number,
+): Promise<Record<string, unknown> | null> {
+  if (!hit) return null;
+  const id = readAttr(hit, idField);
+  if (id == null || String(id).trim() === "") return hit;
+  const safe = String(id).replace(/'/g, "''");
+  const numeric = /^-?\d+(\.\d+)?$/.test(safe);
+  const url = new URL(urlBase);
+  url.searchParams.set(
+    "where",
+    numeric ? `${idField}=${safe}` : `${idField}='${safe}'`,
+  );
+  url.searchParams.set("outFields", "*");
+  url.searchParams.set("returnGeometry", "true");
+  url.searchParams.set("outSR", "4326");
+  url.searchParams.set("resultRecordCount", "1");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      headers: { "User-Agent": "ParcelFloodCheck/1.0" },
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return hit;
+    const json = (await res.json()) as {
+      features?: Array<{
+        attributes: Record<string, unknown>;
+        geometry?: { rings?: number[][][] };
+      }>;
+    };
+    const feat = json.features?.[0];
+    const ring = feat?.geometry?.rings?.[0];
+    if (!ring?.length) return hit;
+    const avgLng = ring.reduce((s, p) => s + p[0], 0) / ring.length;
+    const avgLat = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+    const dLat = avgLat - lat;
+    const dLng = avgLng - lng;
+    // ~2 km at plains latitudes.
+    if (dLat * dLat + dLng * dLng > 0.0004) return null;
+    return feat?.attributes ?? hit;
+  } catch {
+    return hit;
+  }
+}
+
+async function lookupFirstDistrictSdCounty(
+  cfg: FirstDistrictSdCounty,
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = `${cfg.county} County SD First District parcels (${cfg.valueField})`;
+  try {
+    const valued = (row: Record<string, unknown> | null) => {
+      if (!row) return null;
+      const v = num(readAttr(row, cfg.valueField));
+      return v != null && v > 0 ? row : null;
+    };
+    const house = address.trim().match(/^(\d+)/)?.[1] ?? null;
+    const situsHasHouse = (row: Record<string, unknown> | null) => {
+      if (!row || !house) return false;
+      const situs = String(readAttr(row, cfg.situsField) ?? "");
+      return new RegExp(`(?:^|\\b)${house}\\b`).test(situs);
+    };
+    const addressHit = valued(
+      await queryFirstDistrictSdByAddress(cfg.url, address, {
+        situsField: cfg.situsField,
+        valueField: cfg.valueField,
+        outFields: cfg.outFields,
+      }),
+    );
+    const spatialHit =
+      valued(
+        await queryArcGisEnvelope<Record<string, unknown>>(cfg.url, lat, lng, {
+          outFields: cfg.outFields,
+          where: `${cfg.valueField}>0`,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        }),
+      ) || valued(await queryArcGisPoint<Record<string, unknown>>(cfg.url, lat, lng));
+    const addressNear = await firstDistrictHitNearPoint(
+      cfg.url,
+      cfg.idField,
+      addressHit,
+      lat,
+      lng,
+    );
+    // Keep an address hit only when its polygon is near the Census point.
+    // Duplicate situs strings in other towns (Wilmot vs Sisseton, Brandt vs
+    // Clear Lake) otherwise steal the lookup.
+    const attrs = addressNear
+      ? addressNear
+      : situsHasHouse(spatialHit)
+        ? spatialHit
+        : spatialHit || addressHit;
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: `No ${cfg.county} County SD parcel matched this address/point.`,
+      };
+    }
+    const market = num(readAttr(attrs, cfg.valueField));
+    const marketUsd = market != null && market > 0 ? Math.round(market) : null;
+    const land = cfg.landField ? num(readAttr(attrs, cfg.landField)) : null;
+    const improv = cfg.improvField ? num(readAttr(attrs, cfg.improvField)) : null;
+    const pin = readAttr(attrs, cfg.idField);
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, cfg.situsField);
+    const ownerRaw = readAttr(attrs, cfg.ownerField);
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const legalRaw = readAttr(attrs, cfg.legalField);
+    const legal =
+      legalRaw != null && String(legalRaw).trim().length >= 2
+        ? String(legalRaw).replace(/\s+/g, " ").trim()
+        : pickLegalDescription(attrs);
+    const sale = cfg.saleField ? num(readAttr(attrs, cfg.saleField)) : null;
+    const saleDateRaw = cfg.saleDateField
+      ? readAttr(attrs, cfg.saleDateField)
+      : null;
+    const saleDate =
+      saleDateRaw == null
+        ? null
+        : typeof saleDateRaw === "number" && saleDateRaw > 1800 && saleDateRaw < 3000
+          ? String(Math.round(saleDateRaw))
+          : String(saleDateRaw).trim() && String(saleDateRaw).trim() !== "0"
+            ? typeof saleDateRaw === "number"
+              ? new Date(saleDateRaw).toISOString().slice(0, 10)
+              : String(saleDateRaw).trim()
+            : null;
+    const deedBook = cfg.bookField ? cleanDeedPart(readAttr(attrs, cfg.bookField)) : null;
+    const deedPage = cfg.pageField ? cleanDeedPart(readAttr(attrs, cfg.pageField)) : null;
+    const yearBuilt = cfg.yearBuiltField
+      ? num(readAttr(attrs, cfg.yearBuiltField))
+      : null;
+    const acres = cfg.acresField ? num(readAttr(attrs, cfg.acresField)) : null;
+    const landUseRaw = cfg.landUseField ? readAttr(attrs, cfg.landUseField) : null;
+    const slug = cfg.county.toLowerCase();
+    return {
+      status: marketUsd ? "ok" : "unavailable",
+      source,
+      note: marketUsd
+        ? undefined
+        : `${cfg.county} County SD parcel matched; ${cfg.valueField} unavailable.`,
+      data: marketUsd
+        ? {
+            county: cfg.county,
+            regionCode: "SD",
+            parcelId: idStr,
+            situsAddress:
+              site != null ? String(site).replace(/\s+/g, " ").trim() : null,
+            assessedUsd: marketUsd,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            taxAmountEstimated: false,
+            valuationYear: null,
+            history: [
+              {
+                year: null,
+                assessedUsd: marketUsd,
+                taxableUsd: null,
+                marketOrJustUsd: marketUsd,
+                taxAmountUsd: null,
+                note:
+                  land != null || improv != null
+                    ? `Land $${land?.toLocaleString() ?? "—"} · building $${improv?.toLocaleString() ?? "—"} (${cfg.county} ${cfg.valueField}).`
+                    : `${cfg.county} County SD ${cfg.valueField} — educational, not a listing price.`,
+              },
+            ],
+            acres: acres != null && acres > 0 ? acres : null,
+            landUse:
+              landUseRaw != null && String(landUseRaw).trim()
+                ? String(landUseRaw).trim()
+                : null,
+            yearBuilt:
+              yearBuilt != null && yearBuilt > 1800 ? Math.round(yearBuilt) : null,
+            livingAreaSqft: null,
+            lastSalePriceUsd: sale != null && sale > 0 ? Math.round(sale) : null,
+            lastSaleDate: saleDate,
+            deedBook,
+            deedPage,
+            imapUrl: cfg.url.replace(/\/query$/, ""),
+            imapLabel: idStr ? `${cfg.county} ${idStr}` : `${cfg.county} County SD GIS`,
+            method: `${cfg.situsField} (ordinal-stripped) then envelope/point on First District ${cfg.county} parcels (${cfg.valueField} + ${cfg.ownerField}).`,
+            disclaimer: `${cfg.county} County SD assessed values are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the ${cfg.county} County Equalization office.`,
+            ownerName: owner,
+            legalDescription: legal,
+            ownershipHistory: owner
+              ? [
+                  {
+                    id: `${slug}-sd-owner`,
+                    dateLabel: null,
+                    amountUsd: null,
+                    grantor: null,
+                    grantee: owner,
+                    deedRef:
+                      deedBook || deedPage
+                        ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                        : null,
+                    source: `${cfg.county} ${cfg.ownerField}`,
+                  },
+                ]
+              : [],
+            priorSaleHistory:
+              sale != null && sale > 0
+                ? [
+                    {
+                      id: `${slug}-sd-sale`,
+                      dateLabel: saleDate,
+                      amountUsd: Math.round(sale),
+                      grantor: null,
+                      grantee: owner,
+                      deedRef:
+                        deedBook || deedPage
+                          ? `${deedBook ?? "—"}/${deedPage ?? "—"}`
+                          : null,
+                      source: `${cfg.county} ${cfg.saleField}`,
+                    },
+                  ]
+                : [],
+          }
+        : undefined,
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : `${cfg.county} County SD parcel request failed`,
+    };
+  }
+}
+
+const DEUEL_SD: FirstDistrictSdCounty = {
+  county: "Deuel",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Deuel/deuelmapnetpro/MapServer/3/query",
+  situsField: "PROP_STREE",
+  valueField: "ASSESSED_T",
+  ownerField: "OWNER1",
+  landField: "ASSESSED_L",
+  improvField: "ASSESSED_B",
+  saleField: "SELLING_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER1,LEGAL,PROP_STREE,ASSESSED_L,ASSESSED_B,ASSESSED_T,SELLING_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME",
+};
+
+const GRANT_SD: FirstDistrictSdCounty = {
+  county: "Grant",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Grant/grantmapnetpro/MapServer/16/query",
+  situsField: "INQ_STREET_NAME",
+  valueField: "TOTAL_AV",
+  ownerField: "TAXPAYER_NAME",
+  acresField: "LEGAL_ACRES",
+  idField: "PARCEL",
+  legalField: "LEGAL",
+  outFields: "PARCEL,TAXPAYER_NAME,LEGAL,INQ_STREET_NAME,TOTAL_AV,LEGAL_ACRES",
+};
+
+const HAMLIN_SD: FirstDistrictSdCounty = {
+  county: "Hamlin",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Hamlin/hamlinmapnetpro/MapServer/8/query",
+  situsField: "PROPERTY_A",
+  valueField: "TOTAL_TV",
+  ownerField: "OWNER_NAME",
+  landField: "LAND_TV",
+  improvField: "BUILD_TV",
+  saleField: "SALE_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER_NAME,LEGAL,PROPERTY_A,LAND_TV,BUILD_TV,TOTAL_TV,SALE_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME",
+};
+
+const KINGSBURY_SD: FirstDistrictSdCounty = {
+  county: "Kingsbury",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Kingsbury/kingsburymapnetpro/MapServer/4/query",
+  situsField: "PROP_STREE",
+  valueField: "ASSESSED_T",
+  ownerField: "OWNER1",
+  landField: "ASSESSED_L",
+  improvField: "ASSESSED_B",
+  saleField: "SALE_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER1,LEGAL,PROP_STREE,ASSESSED_L,ASSESSED_B,ASSESSED_T,SALE_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME",
+};
+
+const ROBERTS_SD: FirstDistrictSdCounty = {
+  county: "Roberts",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Roberts/robertsmapnetpro/MapServer/2/query",
+  situsField: "PROPERTY_A",
+  valueField: "ASSESSED_T",
+  ownerField: "OWNER",
+  landField: "ASSESSED_L",
+  improvField: "ASSESSED_B",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER,LEGAL,PROPERTY_A,ASSESSED_L,ASSESSED_B,ASSESSED_T,acres,CODE_NAME",
+};
+
+const EDMUNDS_SD: FirstDistrictSdCounty = {
+  county: "Edmunds",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Edmunds/edmundsmapnetpro/MapServer/2/query",
+  situsField: "PROPERTY_A",
+  valueField: "TOTAL_TV",
+  ownerField: "OWNER1",
+  landField: "LAND_TV",
+  improvField: "BUILD_TV",
+  saleField: "SELL_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "LEGAL_ACRE",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER1,LEGAL,PROPERTY_A,LAND_TV,BUILD_TV,TOTAL_TV,SELL_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,LEGAL_ACRE,CODE_NAME",
+};
+
+const HAND_SD: FirstDistrictSdCounty = {
+  county: "Hand",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Hand/handmapnetpro/MapServer/7/query",
+  situsField: "PROPERTY_A",
+  valueField: "TOTAL_TV",
+  ownerField: "OWNER_NAME",
+  landField: "LAND_TV",
+  improvField: "BUILD_TV",
+  saleField: "SALE_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER_NAME,LEGAL,PROPERTY_A,LAND_TV,BUILD_TV,TOTAL_TV,SALE_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME",
+};
+
+const MINER_SD: FirstDistrictSdCounty = {
+  county: "Miner",
+  url: "https://www.1stdistrict.org/arcgis/rest/services/Miner/minermapnetpro/MapServer/2/query",
+  situsField: "PROP_STREE",
+  valueField: "TOTAL_TV",
+  ownerField: "OWNER1",
+  landField: "LAND_TV",
+  improvField: "BUILD_TV",
+  saleField: "SALE_PR",
+  saleDateField: "SALE_YEAR",
+  bookField: "BOOK",
+  pageField: "PAGE",
+  yearBuiltField: "YEAR_BUILT",
+  acresField: "acres",
+  landUseField: "CODE_NAME",
+  idField: "RECORD",
+  legalField: "LEGAL",
+  outFields:
+    "RECORD,OWNER1,LEGAL,PROP_STREE,LAND_TV,BUILD_TV,TOTAL_TV,SALE_PR,SALE_YEAR,BOOK,PAGE,YEAR_BUILT,acres,CODE_NAME",
+};
+
 /** Lincoln County SD ParcelRelate — Address join to DBO.GIS_Parcels Value*. */
 const LINCOLN_SD_PARCELS_URL =
   "https://gis.lincolncountysd.gov/arcgis/rest/services/ParcelRelate/MapServer/0/query";
@@ -57506,7 +57931,7 @@ async function lookupParcelTaxAdapters(input: {
     const lincolnSdHint =
       county.includes("LINCOLN") ||
       addr.includes("CANTON") ||
-      addr.includes("TEA") ||
+      /\bTEA\b/.test(addr) ||
       addr.includes("HARRISBURG") ||
       addr.includes("LENNOX") ||
       addr.includes("WORTHING") ||
@@ -57522,6 +57947,27 @@ async function lookupParcelTaxAdapters(input: {
     if (lincolnSdHint) {
       return lookupLincolnSd(input.lat, input.lng, input.address);
     }
+    const hamlinSdHintEarly =
+      county.includes("HAMLIN") ||
+      addr.includes("HAYTI") ||
+      addr.includes("CASTLEWOOD") ||
+      addr.includes("HAZEL") ||
+      addr.includes("ESTELLINE") ||
+      addr.includes("LAKE NORDEN") ||
+      /\b5724[1]\b/.test(addr) ||
+      /\b5722[3]\b/.test(addr) ||
+      (input.lng >= -97.4 &&
+        input.lng <= -96.9 &&
+        input.lat >= 44.55 &&
+        input.lat <= 44.85);
+    if (hamlinSdHintEarly) {
+      return lookupFirstDistrictSdCounty(
+        HAMLIN_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
     const codingtonSdHint =
       county.includes("CODINGTON") ||
       addr.includes("WATERTOWN") ||
@@ -57532,11 +57978,10 @@ async function lookupParcelTaxAdapters(input: {
       /\b5720[1]\b/.test(addr) ||
       /\b5723[5]\b/.test(addr) ||
       /\b5724[3]\b/.test(addr) ||
-      /\b5725[2]\b/.test(addr) ||
       /\b5726[3]\b/.test(addr) ||
       (input.lng >= -97.9 &&
         input.lng <= -97.0 &&
-        input.lat >= 44.7 &&
+        input.lat >= 44.82 &&
         input.lat <= 45.1);
     if (codingtonSdHint) {
       return lookupCodingtonSd(input.lat, input.lng, input.address);
@@ -57550,7 +57995,6 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("CARPENTER") ||
       addr.includes("VIRGIL") ||
       addr.includes("YALE") ||
-      addr.includes("IROQUOIS") ||
       /\b5735[0]\b/.test(addr) ||
       /\b5733[2]\b/.test(addr) ||
       /\b5738[4]\b/.test(addr) ||
@@ -57562,6 +58006,173 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 44.6);
     if (beadleSdHint) {
       return lookupBeadleSd(input.lat, input.lng, input.address);
+    }
+    const deuelSdHint =
+      county.includes("DEUEL") ||
+      addr.includes("CLEAR LAKE") ||
+      addr.includes("GARY") ||
+      addr.includes("ASTORIA") ||
+      addr.includes("TORONTO") ||
+      addr.includes("BRANDT") ||
+      /\b5722[6]\b/.test(addr) ||
+      /\b5723[7]\b/.test(addr) ||
+      (input.lng >= -96.8 &&
+        input.lng <= -96.3 &&
+        input.lat >= 44.6 &&
+        input.lat <= 44.95);
+    if (deuelSdHint) {
+      return lookupFirstDistrictSdCounty(
+        DEUEL_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const robertsSdHint =
+      county.includes("ROBERTS") ||
+      addr.includes("SISSETON") ||
+      addr.includes("WILMOT") ||
+      addr.includes("ROSHOLT") ||
+      addr.includes("SUMMIT") ||
+      addr.includes("NEW EFFINGTON") ||
+      /\b5726[2]\b/.test(addr) ||
+      /\b5727[9]\b/.test(addr) ||
+      (input.lng >= -97.3 &&
+        input.lng <= -96.5 &&
+        input.lat >= 45.35 &&
+        input.lat <= 45.95);
+    if (robertsSdHint) {
+      return lookupFirstDistrictSdCounty(
+        ROBERTS_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const grantSdHint =
+      county.includes("GRANT") ||
+      addr.includes("MILBANK") ||
+      addr.includes("BIG STONE") ||
+      addr.includes("STRANDBURG") ||
+      addr.includes("REVILLO") ||
+      addr.includes("TWIN BROOKS") ||
+      /\b5725[2]\b/.test(addr) ||
+      /\b5727[3]\b/.test(addr) ||
+      (input.lng >= -97.0 &&
+        input.lng <= -96.4 &&
+        input.lat >= 45.05 &&
+        input.lat <= 45.45);
+    if (grantSdHint) {
+      return lookupFirstDistrictSdCounty(
+        GRANT_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const hamlinSdHint =
+      county.includes("HAMLIN") ||
+      addr.includes("HAYTI") ||
+      addr.includes("CASTLEWOOD") ||
+      addr.includes("HAZEL") ||
+      addr.includes("ESTELLINE") ||
+      addr.includes("LAKE NORDEN") ||
+      /\b5724[1]\b/.test(addr) ||
+      /\b5722[3]\b/.test(addr) ||
+      (input.lng >= -97.4 &&
+        input.lng <= -96.9 &&
+        input.lat >= 44.55 &&
+        input.lat <= 44.85);
+    if (hamlinSdHint) {
+      return lookupFirstDistrictSdCounty(
+        HAMLIN_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const kingsburySdHint =
+      county.includes("KINGSBURY") ||
+      addr.includes("DE SMET") ||
+      addr.includes("DESMET") ||
+      addr.includes("LAKE PRESTON") ||
+      addr.includes("ARLINGTON") ||
+      addr.includes("IROQUOIS") ||
+      addr.includes("OLDHAM") ||
+      addr.includes("BADGER") ||
+      /\b5723[1]\b/.test(addr) ||
+      /\b5724[9]\b/.test(addr) ||
+      (input.lng >= -97.8 &&
+        input.lng <= -97.2 &&
+        input.lat >= 44.2 &&
+        input.lat <= 44.55);
+    if (kingsburySdHint) {
+      return lookupFirstDistrictSdCounty(
+        KINGSBURY_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const edmundsSdHint =
+      county.includes("EDMUNDS") ||
+      addr.includes("IPSWICH") ||
+      addr.includes("BOWDLE") ||
+      addr.includes("ROSCOE") ||
+      addr.includes("HOSMER") ||
+      /\b5745[1]\b/.test(addr) ||
+      /\b5742[8]\b/.test(addr) ||
+      (input.lng >= -99.4 &&
+        input.lng <= -98.7 &&
+        input.lat >= 45.2 &&
+        input.lat <= 45.7);
+    if (edmundsSdHint) {
+      return lookupFirstDistrictSdCounty(
+        EDMUNDS_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const handSdHint =
+      county.includes("HAND") ||
+      addr.includes("MILLER") ||
+      addr.includes("ST LAWRENCE") ||
+      addr.includes("SAINT LAWRENCE") ||
+      addr.includes("REE HEIGHTS") ||
+      addr.includes("ROCKHAM") ||
+      /\b5736[2]\b/.test(addr) ||
+      /\b5737[3]\b/.test(addr) ||
+      (input.lng >= -99.3 &&
+        input.lng <= -98.6 &&
+        input.lat >= 44.3 &&
+        input.lat <= 44.8);
+    if (handSdHint) {
+      return lookupFirstDistrictSdCounty(
+        HAND_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+    }
+    const minerSdHint =
+      county.includes("MINER") ||
+      addr.includes("HOWARD") ||
+      addr.includes("CANOVA") ||
+      addr.includes("CARTHAGE") ||
+      addr.includes("FEDORA") ||
+      /\b5734[9]\b/.test(addr) ||
+      (input.lng >= -97.8 &&
+        input.lng <= -97.3 &&
+        input.lat >= 43.85 &&
+        input.lat <= 44.2);
+    if (minerSdHint) {
+      return lookupFirstDistrictSdCounty(
+        MINER_SD,
+        input.lat,
+        input.lng,
+        input.address,
+      );
     }
     if (addr.includes("SIOUX FALLS") || /\b5710[0-9]\b/.test(addr) || /\b5719[0-9]\b/.test(addr)) {
       const cityHit = await lookupSiouxFallsSd(input.lat, input.lng, input.address);
