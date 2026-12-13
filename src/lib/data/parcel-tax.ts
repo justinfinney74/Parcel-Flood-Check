@@ -53744,6 +53744,181 @@ async function lookupSumnerTn(
 }
 
 
+/** James City County VA parcels — CurTot current assessed total. */
+const JAMES_CITY_VA_PARCELS_URL =
+  "https://property.jamescitycountyva.gov/arcgis/rest/services/JCC/GIS_Data/FeatureServer/17/query";
+const JAMES_CITY_VA_OUT_FIELDS =
+  "PIN,Full_Address,LocAddr,City,Zip_Code,Owner1,Owner2,CurLand,CurImp,CurTot,Sale1Amt,Sale1D,LegalAc";
+
+async function queryJamesCityVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(JAMES_CITY_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(Full_Address) LIKE '${parts.num}%${stem}%' AND CurTot>0`,
+  );
+  url.searchParams.set("outFields", JAMES_CITY_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupJamesCityVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "James City County VA parcels (CurTot)";
+  try {
+    const attrs =
+      (await queryJamesCityVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        JAMES_CITY_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: JAMES_CITY_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        JAMES_CITY_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "CurTot")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No James City County VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "Full_Address") ?? readAttr(attrs, "LocAddr");
+    const city = readAttr(attrs, "City");
+    const zip = readAttr(attrs, "Zip_Code");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "Owner1"), readAttr(attrs, "Owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "Sale1Amt"));
+    const saleRaw = readAttr(attrs, "Sale1D");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    } else if (saleRaw != null && String(saleRaw).trim()) {
+      saleDate = String(saleRaw).trim().slice(0, 10);
+    }
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "james-city-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "James City Sale1D / Sale1Amt",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "LegalAc"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "James City",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim() ? `, ${String(city).trim()}` : ""
+              }, VA${zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""}`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "James City CurTot — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.jamescitycountyva.gov/384/Real-Estate-Assessments",
+        imapLabel: idStr
+          ? `James City County parcel ${idStr}`
+          : "James City Real Estate Assessments",
+        method:
+          "Address then envelope/point on JCC GIS_Data FeatureServer/17 (CurTot + sale).",
+        disclaimer:
+          "James City County assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with James City Real Estate Assessments.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "James City County VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -65487,6 +65662,29 @@ async function lookupParcelTaxAdapters(input: {
   if (fairfaxVaHint) {
     return lookupFairfaxVa(input.lat, input.lng, input.address);
   }
+
+  // James City County VA before Virginia Beach. Skip independent Williamsburg City.
+  const jamesCityVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("JAMES CITY") ||
+      addr.includes("JAMES CITY") ||
+      addr.includes("LANEXA") ||
+      addr.includes("TOANO") ||
+      addr.includes("NORGE") ||
+      (/\b23089\b/.test(addr) && !county.includes("WILLIAMSBURG")) ||
+      /\b23188\b/.test(addr) ||
+      (input.lng >= -77.0 &&
+        input.lng <= -76.6 &&
+        input.lat >= 37.2 &&
+        input.lat <= 37.5 &&
+        county.includes("JAMES CITY") &&
+        !county.includes("WILLIAMSBURG") &&
+        !county.includes("YORK") &&
+        !addr.includes("WILLIAMSBURG CITY")));
+  if (jamesCityVaHint) {
+    return lookupJamesCityVa(input.lat, input.lng, input.address);
+  }
+
 
   // Virginia Beach before remaining VA skip. Fairfax/Alexandria already handled.
   const virginiaBeachVaHint =
