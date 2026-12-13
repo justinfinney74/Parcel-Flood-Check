@@ -3560,3 +3560,15 @@ No formula change.
 ### Data-sourcing methods
 - Palm Beach Health EHWATER/49: Belle Glade lookup must stay in Belle Glade rather than a same-house-number Jupiter/Boynton parcel.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — FDOR city aliases / ZIP compatibility (Key West ↔ Key Haven)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | City mismatch is waived when `PHY_ZIPCD` matches the searched ZIP or a local alias applies (`KEY WEST`↔`KEY HAVEN`, `PORT ST JOE`↔`PSJ`, Miami unincorporated) |
+
+### Data-sourcing methods
+- Monroe Health EHWATER/43 stores `5 COCONUT DR` as `PHY_CITY=KEY HAVEN` with ZIP 33040; Key West searches must keep that parcel instead of a vacant-land neighbor.
+- Lake TaxParcels address queries skip leading direction tokens (`E MYERS`) and rank PropertyAddress hits by house/stem/city.
+- Public GIS only; no MLS.

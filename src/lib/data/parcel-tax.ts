@@ -12594,6 +12594,31 @@ function fdorCityFromAddress(address: string): string | null {
   return city ? city.toUpperCase() : null;
 }
 
+function fdorZipFromAddress(address: string): string | null {
+  const m = address.toUpperCase().match(/\b(\d{5})(?:-\d{4})?\b/);
+  return m?.[1] ?? null;
+}
+
+function fdorCityCompatible(
+  city: string | null,
+  phyCity: string,
+  zip: string | null,
+  phyZip: string,
+): boolean {
+  if (!city || !phyCity) return true;
+  if (phyCity.includes(city) || city.includes(phyCity)) return true;
+  if (zip && phyZip && phyZip.startsWith(zip)) return true;
+  const aliases: Record<string, string[]> = {
+    "KEY WEST": ["KEY HAVEN"],
+    "PORT ST JOE": ["PSJ", "PORT SAINT JOE"],
+    "PORT SAINT JOE": ["PSJ", "PORT ST JOE"],
+    MIAMI: ["UNINCORPORATED COUNTY", "UNINCORPORATED"],
+  };
+  return (aliases[city] ?? []).some(
+    (alias) => phyCity === alias || phyCity.includes(alias),
+  );
+}
+
 function fdorStreetLine(address: string): string {
   return (address.split(",")[0] ?? "")
     .trim()
@@ -12640,6 +12665,7 @@ function fdorSitusScore(
   variants: string[],
   city: string | null,
   streetName = "",
+  zip: string | null = null,
 ): number {
   const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "")
     .toUpperCase()
@@ -12649,13 +12675,13 @@ function fdorSitusScore(
   const phyCity = String(readAttr(attrs, "PHY_CITY") ?? "")
     .toUpperCase()
     .trim();
-  const cityOk =
-    !city ||
-    !phyCity ||
-    phyCity.includes(city) ||
-    city.includes(phyCity);
+  const phyZip = String(readAttr(attrs, "PHY_ZIPCD") ?? "")
+    .toUpperCase()
+    .trim();
+  const cityOk = fdorCityCompatible(city, phyCity, zip, phyZip);
   // A published city that disagrees with the searched city is the wrong parcel
   // even when the house number matches (Belle Glade 110 vs Jupiter 110).
+  // Same ZIP or a local alias (KEY HAVEN for KEY WEST) stays compatible.
   if (city && phyCity && !cityOk) return 40;
   const houseOnly = phy === house;
   const housePrefix = phy === house || phy.startsWith(`${house} `);
@@ -12701,6 +12727,7 @@ async function queryFdorCadastralByAddress(
   const timeoutMs = opts?.timeoutMs ?? 25_000;
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
+  const zip = fdorZipFromAddress(address);
   const cityClause =
     city != null
       ? `PHY_CITY LIKE '${city.replace(/'/g, "''")}%' AND `
@@ -12747,6 +12774,7 @@ async function queryFdorCadastralByAddress(
           variants,
           city,
           fdorStreetLine(address),
+          zip,
         );
         if (!best || score < best.score) {
           best = { attrs: feat.attributes, score };
@@ -12774,6 +12802,7 @@ async function queryFdorEnvelopeBestSitus(
   ).replace(/'/g, "''");
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
+  const zip = fdorZipFromAddress(address);
   let best: { attrs: Record<string, unknown>; score: number } | null = null;
   for (const delta of [0.0005, 0.001, 0.002]) {
     const url = new URL(queryUrl);
@@ -12806,6 +12835,7 @@ async function queryFdorEnvelopeBestSitus(
           variants,
           city,
           fdorStreetLine(address),
+          zip,
         );
         if (!best || score < best.score) best = { attrs: feat.attributes, score };
       }
@@ -14047,7 +14077,11 @@ async function queryLakeFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
+  const tokens = parts.name.split(/\s+/).filter(Boolean);
+  const stem = (
+    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? ""
+  ).replace(/'/g, "''");
+  if (!stem) return null;
   const where = `UPPER(PropertyAddress) LIKE '${parts.num} %${stem}%'`;
   const url = new URL(LAKE_FL_PARCELS_URL);
   url.searchParams.set("where", where);
@@ -14061,7 +14095,24 @@ async function queryLakeFlByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  const feats = json.features ?? [];
+  if (feats.length === 0) return null;
+  const city = fdorCityFromAddress(address);
+  const ranked = [...feats].sort((a, b) => {
+    const pa = String(a.attributes.PropertyAddress ?? "").toUpperCase();
+    const pb = String(b.attributes.PropertyAddress ?? "").toUpperCase();
+    const score = (p: string) => {
+      const houseHit = p.startsWith(`${parts.num} `) || p.startsWith(parts.num);
+      const stemHit = p.includes(stem);
+      const cityHit = !city || p.includes(city);
+      if (houseHit && stemHit && cityHit) return 0;
+      if (houseHit && stemHit) return 1;
+      if (houseHit) return 2;
+      return 9;
+    };
+    return score(pa) - score(pb);
+  });
+  return ranked[0]?.attributes ?? null;
 }
 
 async function lookupLakeFl(
