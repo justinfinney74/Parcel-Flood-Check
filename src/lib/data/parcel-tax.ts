@@ -45378,6 +45378,934 @@ async function lookupAndersonSc(
   }
 }
 
+/** Santa Barbara County CA — AGOL Assessor_Parcels_Public1 LandValue+StrImpr+Net_AV. */
+const SANTA_BARBARA_CA_PARCELS_URL =
+  "https://services.arcgis.com/KkJhFbLnXVqahKz2/arcgis/rest/services/Assessor_Parcels_Public1/FeatureServer/0/query";
+const SANTA_BARBARA_CA_OUT_FIELDS =
+  "APN,Situs1,Situs2,SNum,SStreet,SCity,SZip,LandValue,StrImpr,LivImpr,Net_AV,NetSecVal,LandUse,YearBuilt,SqFootage,Acreage,RollYear";
+
+function santaBarbaraCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "Net_AV")) ?? num(readAttr(attrs, "NetSecVal")) ?? 0;
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr =
+    (num(readAttr(attrs, "StrImpr")) ?? 0) + (num(readAttr(attrs, "LivImpr")) ?? 0);
+  return Math.max(net, land + impr);
+}
+
+async function lookupSantaBarbaraCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Santa Barbara County CA Assessor_Parcels_Public1 (LandValue+StrImpr+Net_AV)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SANTA_BARBARA_CA_PARCELS_URL,
+            `SNum='${numStr}' AND UPPER(SStreet) LIKE '%${stem}%'`,
+            SANTA_BARBARA_CA_OUT_FIELDS,
+            santaBarbaraCaScore,
+          )
+        : null;
+    if (!attrs || santaBarbaraCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SANTA_BARBARA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && santaBarbaraCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Santa Barbara County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr =
+      (num(readAttr(attrs, "StrImpr")) ?? 0) +
+      (num(readAttr(attrs, "LivImpr")) ?? 0);
+    const net =
+      num(readAttr(attrs, "Net_AV")) ?? num(readAttr(attrs, "NetSecVal"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr > 0
+          ? (land ?? 0) + impr
+          : null;
+    const situs1 = readAttr(attrs, "Situs1");
+    const situs2 = readAttr(attrs, "Situs2");
+    const situs =
+      [
+        situs1 != null && String(situs1).trim()
+          ? String(situs1).replace(/\s+/g, " ").trim()
+          : null,
+        situs2 != null && String(situs2).trim()
+          ? String(situs2).replace(/\s+/g, " ").trim()
+          : null,
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const yearBuilt = num(readAttr(attrs, "YearBuilt"));
+    const sqft = num(readAttr(attrs, "SqFootage"));
+    const acres = num(readAttr(attrs, "Acreage"));
+    const rollYear = num(readAttr(attrs, "RollYear"));
+    const use = readAttr(attrs, "LandUse");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Barbara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 && rollYear < 2100
+            ? Math.round(rollYear)
+            : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900 && rollYear < 2100
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr > 0
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr.toLocaleString()} · net $${assessedUsd?.toLocaleString() ?? "—"} (Santa Barbara assessed).`
+                : "Santa Barbara Net_AV — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1700 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.sbcassessor.com/",
+        imapLabel: parcelId
+          ? `Santa Barbara APN ${parcelId}`
+          : "Santa Barbara County Assessor",
+        method:
+          "SNum+SStreet then valued point on Assessor_Parcels_Public1 — LandValue+StrImpr+Net_AV (~120k). Owner name not on extract.",
+        disclaimer:
+          "Santa Barbara LandValue/StrImpr/Net_AV are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Santa Barbara County CA parcel request failed",
+    };
+  }
+}
+
+/** Butte County CA — gisportal Base_Parcels Land_Vl+Impr_Vl+Ttl_Vl + owner. */
+const BUTTE_CA_PARCELS_URL =
+  "https://gisportal.buttecounty.net/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const BUTTE_CA_OUT_FIELDS =
+  "APN,Owner,Own2,S_House,S_Str,S_Cty,S_ZIP,Land_Vl,Impr_Vl,Ttl_Vl,Tax_Amnt,Lgl_Desc,Yr_Blt,BldgSize,Lt_Acre,Use_Code,Ass_Yr";
+
+function butteCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "Ttl_Vl")) ?? 0;
+  const land = num(readAttr(attrs, "Land_Vl")) ?? 0;
+  const impr = num(readAttr(attrs, "Impr_Vl")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function lookupButteCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Butte County CA Base_Parcels (Land_Vl+Impr_Vl+Ttl_Vl)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            BUTTE_CA_PARCELS_URL,
+            `S_House LIKE '${numStr}%' AND UPPER(S_Str) LIKE '%${stem}%'`,
+            BUTTE_CA_OUT_FIELDS,
+            butteCaScore,
+          )
+        : null;
+    if (!attrs || butteCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        BUTTE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && butteCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Butte County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land_Vl"));
+    const impr = num(readAttr(attrs, "Impr_Vl"));
+    const tot = num(readAttr(attrs, "Ttl_Vl"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const owner1 = readAttr(attrs, "Owner");
+    const owner2 = readAttr(attrs, "Own2");
+    const ownerName =
+      pickOwnerName(attrs) ||
+      [owner1, owner2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") ||
+      null;
+    const house = readAttr(attrs, "S_House");
+    const street = readAttr(attrs, "S_Str");
+    const city = readAttr(attrs, "S_Cty");
+    const zip = readAttr(attrs, "S_ZIP");
+    const situs =
+      [
+        [house, street]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        [city, zip]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const tax = num(readAttr(attrs, "Tax_Amnt"));
+    const yearBuilt = num(readAttr(attrs, "Yr_Blt"));
+    const sqft = num(readAttr(attrs, "BldgSize"));
+    const acres = num(readAttr(attrs, "Lt_Acre"));
+    const rollYear = num(readAttr(attrs, "Ass_Yr"));
+    const use = readAttr(attrs, "Use_Code");
+    const legalRaw = readAttr(attrs, "Lgl_Desc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Butte",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 && rollYear < 2100
+            ? Math.round(rollYear)
+            : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900 && rollYear < 2100
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Butte assessed).`
+                : "Butte Ttl_Vl — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1700 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.buttecounty.net/367/Assessor",
+        imapLabel: parcelId ? `Butte APN ${parcelId}` : "Butte County Assessor",
+        method:
+          "S_House+S_Str then valued point on Butte Base_Parcels — Land_Vl+Impr_Vl+Ttl_Vl + Owner (~90k).",
+        disclaimer:
+          "Butte Land_Vl/Impr_Vl/Ttl_Vl are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: ownerName
+          ? [
+              {
+                id: "butte-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: ownerName,
+                deedRef: null,
+                source: "Butte Owner/Own2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Butte County CA parcel request failed",
+    };
+  }
+}
+
+/** Imperial County CA — AGOL Assesors_Parcels_Update_2026 Land+Imp_ + Assessee. */
+const IMPERIAL_CA_PARCELS_URL =
+  "https://services1.arcgis.com/fwUrSNrE506Uxp7v/arcgis/rest/services/Assesors_Parcels_Update_2026/FeatureServer/0/query";
+const IMPERIAL_CA_OUT_FIELDS =
+  "APN,Assessee,F_Situs1,F_Situs2,SitusNum,Situs_St,Land,Imp_,LandUse1,Acres,Legal";
+
+function imperialCaScore(attrs: Record<string, unknown>): number {
+  return (num(readAttr(attrs, "Land")) ?? 0) + (num(readAttr(attrs, "Imp_")) ?? 0);
+}
+
+async function lookupImperialCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Imperial County CA Assesors_Parcels_Update_2026 (Land+Imp_)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            IMPERIAL_CA_PARCELS_URL,
+            `SitusNum='${numStr}' AND UPPER(Situs_St) LIKE '%${stem}%'`,
+            IMPERIAL_CA_OUT_FIELDS,
+            imperialCaScore,
+          )
+        : null;
+    if (!attrs || imperialCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        IMPERIAL_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && imperialCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Imperial County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Imp_"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const ownerRaw = readAttr(attrs, "Assessee");
+    const ownerName =
+      pickOwnerName(attrs) ||
+      (ownerRaw != null && String(ownerRaw).trim()
+        ? String(ownerRaw).trim()
+        : null);
+    const situs =
+      [readAttr(attrs, "F_Situs1"), readAttr(attrs, "F_Situs2")]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const acres = num(readAttr(attrs, "Acres"));
+    const use = readAttr(attrs, "LandUse1");
+    const legalRaw = readAttr(attrs, "Legal");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Imperial",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Imperial assessed).`
+                : "Imperial Land+Imp_ — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          use != null && String(use).trim() ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://assessor.imperialcounty.org/",
+        imapLabel: parcelId
+          ? `Imperial APN ${parcelId}`
+          : "Imperial County Assessor",
+        method:
+          "SitusNum+Situs_St then valued point on Assesors_Parcels_Update_2026 — Land+Imp_ + Assessee (~82k).",
+        disclaimer:
+          "Imperial Land/Imp_ are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: ownerName
+          ? [
+              {
+                id: "imperial-assessee",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: ownerName,
+                deedRef: null,
+                source: "Imperial Assessee",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Imperial County CA parcel request failed",
+    };
+  }
+}
+
+/** Lake County CA — AGOL Parcels LAND+STRUC+NETVAL. */
+const LAKE_CA_PARCELS_URL =
+  "https://services.arcgis.com/W9F9wfM5YRkBzUKB/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const LAKE_CA_OUT_FIELDS =
+  "APN,SITUS1,SITUS2,SITUSNUM,SITUSSTR,SITUSZIP,LAND,STRUC,NETVAL,TAXYEAR,TAXAMT1,ACRES,DESCR,BUILT";
+
+function lakeCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NETVAL")) ?? 0;
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "STRUC")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupLakeCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lake County CA Parcels (AGOL LAND+STRUC+NETVAL)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            LAKE_CA_PARCELS_URL,
+            `SITUSNUM='${numStr}' AND UPPER(SITUSSTR) LIKE '%${stem}%'`,
+            LAKE_CA_OUT_FIELDS,
+            lakeCaScore,
+          )
+        : null;
+    if (!attrs || lakeCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LAKE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && lakeCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lake County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "STRUC"));
+    const net = num(readAttr(attrs, "NETVAL"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [readAttr(attrs, "SITUS1"), readAttr(attrs, "SITUS2")]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const tax = num(readAttr(attrs, "TAXAMT1"));
+    const yearBuilt = num(readAttr(attrs, "BUILT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const rollYear = num(readAttr(attrs, "TAXYEAR"));
+    const legalRaw = readAttr(attrs, "DESCR");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lake",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: tax != null && tax > 0 ? tax : null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 && rollYear < 2100
+            ? Math.round(rollYear)
+            : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900 && rollYear < 2100
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: tax != null && tax > 0 ? tax : null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Lake assessed).`
+                : "Lake NETVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt:
+          yearBuilt != null && yearBuilt > 1700 && yearBuilt < 2100
+            ? Math.round(yearBuilt)
+            : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lakecountyca.gov/150/Assessor-Recorder",
+        imapLabel: parcelId ? `Lake APN ${parcelId}` : "Lake County Assessor",
+        method:
+          "SITUSNUM+SITUSSTR then valued point on Lake Parcels — LAND+STRUC+NETVAL (~60k). Owner name not on extract.",
+        disclaimer:
+          "Lake LAND/STRUC/NETVAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Lake County CA parcel request failed",
+    };
+  }
+}
+
+/** Tehama County CA — AGOL public parcels LandValue+StructureV. */
+const TEHAMA_CA_PARCELS_URL =
+  "https://services2.arcgis.com/3iNbxbY9zhyxPvde/arcgis/rest/services/Tehama_County_Parcels_Public_2025_11_04/FeatureServer/0/query";
+const TEHAMA_CA_OUT_FIELDS =
+  "Crest_APN,Alt_APN,Situs1,LandValue,StructureV,TaxYear,ParcelDesc";
+
+function tehamaCaScore(attrs: Record<string, unknown>): number {
+  return (
+    (num(readAttr(attrs, "LandValue")) ?? 0) +
+    (num(readAttr(attrs, "StructureV")) ?? 0)
+  );
+}
+
+async function lookupTehamaCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Tehama County CA Parcels Public (LandValue+StructureV)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            TEHAMA_CA_PARCELS_URL,
+            `UPPER(Situs1) LIKE '${numStr}%${stem}%'`,
+            TEHAMA_CA_OUT_FIELDS,
+            tehamaCaScore,
+          )
+        : null;
+    if (!attrs || tehamaCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        TEHAMA_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && tehamaCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Tehama County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw =
+      readAttr(attrs, "Crest_APN") ?? readAttr(attrs, "Alt_APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "StructureV"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situsRaw = readAttr(attrs, "Situs1");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? String(situsRaw).replace(/\s+/g, " ").trim()
+        : null;
+    const rollYear = num(readAttr(attrs, "TaxYear"));
+    const legalRaw = readAttr(attrs, "ParcelDesc");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Tehama",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear:
+          rollYear != null && rollYear > 1900 && rollYear < 2100
+            ? Math.round(rollYear)
+            : null,
+        history: [
+          {
+            year:
+              rollYear != null && rollYear > 1900 && rollYear < 2100
+                ? Math.round(rollYear)
+                : null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Tehama assessed).`
+                : "Tehama LandValue+StructureV — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.tehama.gov/government/departments/assessor/",
+        imapLabel: parcelId
+          ? `Tehama APN ${parcelId}`
+          : "Tehama County Assessor",
+        method:
+          "Situs1 then valued point on Tehama_County_Parcels_Public_2025_11_04 — LandValue+StructureV (~37k). Owner name not on extract.",
+        disclaimer:
+          "Tehama LandValue/StructureV are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Tehama County CA parcel request failed",
+    };
+  }
+}
+
+/** Del Norte County CA — AGOL Parcels_20241125 Land+Structure+TotalAsses. */
+const DEL_NORTE_CA_PARCELS_URL =
+  "https://services3.arcgis.com/IkUDY1vRIUWiVvcz/arcgis/rest/services/Parcels_20241125/FeatureServer/0/query";
+const DEL_NORTE_CA_OUT_FIELDS =
+  "Asmt,AddressStr,AddressCit,AddressZip,Land,Structure,TotalAsses";
+
+function delNorteCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TotalAsses")) ?? 0;
+  const land = num(readAttr(attrs, "Land")) ?? 0;
+  const impr = num(readAttr(attrs, "Structure")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function lookupDelNorteCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Del Norte County CA Parcels_20241125 (Land+Structure+TotalAsses)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            DEL_NORTE_CA_PARCELS_URL,
+            `UPPER(AddressStr) LIKE '${numStr}%${stem}%'`,
+            DEL_NORTE_CA_OUT_FIELDS,
+            delNorteCaScore,
+          )
+        : null;
+    if (!attrs || delNorteCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        DEL_NORTE_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && delNorteCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Del Norte County CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "Asmt");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Land"));
+    const impr = num(readAttr(attrs, "Structure"));
+    const tot = num(readAttr(attrs, "TotalAsses"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const situs =
+      [readAttr(attrs, "AddressStr"), readAttr(attrs, "AddressCit")]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Del Norte",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · structure $${impr?.toLocaleString() ?? "—"} · total $${assessedUsd?.toLocaleString() ?? "—"} (Del Norte assessed).`
+                : "Del Norte TotalAsses — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.co.del-norte.ca.us/departments/Assessor",
+        imapLabel: parcelId
+          ? `Del Norte ASMT ${parcelId}`
+          : "Del Norte County Assessor",
+        method:
+          "AddressStr then valued point on Parcels_20241125 — Land+Structure+TotalAsses (~13k). Owner name not on extract.",
+        disclaimer:
+          "Del Norte Land/Structure/TotalAsses are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Del Norte County CA parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -54772,6 +55700,30 @@ async function lookupParcelTaxAdapters(input: {
     return lookupOrangeCa(input.lat, input.lng, input.address);
   }
 
+  const santaBarbaraCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("SANTA BARBARA") ||
+      addr.includes("SANTA BARBARA") ||
+      addr.includes("SANTA MARIA") ||
+      addr.includes("LOMPOC") ||
+      addr.includes("GOLETA") ||
+      addr.includes("CARPINTERIA") ||
+      addr.includes("ORCUTT") ||
+      addr.includes("MONTECITO") ||
+      addr.includes("BUELLTON") ||
+      addr.includes("SOLVANG") ||
+      /\b931[0-9]{2}\b/.test(addr) ||
+      /\b934[5-6][0-9]\b/.test(addr) ||
+      /\b9301[3-4]\b/.test(addr) ||
+      /\b9306[7]\b/.test(addr) ||
+      (input.lng >= -120.7 &&
+        input.lng <= -119.4 &&
+        input.lat >= 34.3 &&
+        input.lat <= 35.15));
+  if (santaBarbaraCaHint) {
+    return lookupSantaBarbaraCa(input.lat, input.lng, input.address);
+  }
+
   // San Bernardino before Riverside/LA: Inland Empire cities + 923/924 must not hit LA bbox.
   const sanBernardinoCaHint =
     input.regionCode === "CA" &&
@@ -54809,6 +55761,30 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 35.8));
   if (sanBernardinoCaHint) {
     return lookupSanBernardinoCa(input.lat, input.lng, input.address);
+  }
+
+  // Imperial before Riverside: El Centro/Brawley 922xx overlap the desert catch-all.
+  const imperialCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("IMPERIAL") ||
+      addr.includes("EL CENTRO") ||
+      addr.includes("BRAWLEY") ||
+      addr.includes("CALEXICO") ||
+      addr.includes("IMPERIAL") ||
+      addr.includes("CALIPATRIA") ||
+      addr.includes("HOLTVILLE") ||
+      addr.includes("BRAWLEY") ||
+      /\b9222[57]\b/.test(addr) ||
+      /\b9223[1-3]\b/.test(addr) ||
+      /\b9224[349]\b/.test(addr) ||
+      /\b9225[01]\b/.test(addr) ||
+      /\b9228[13]\b/.test(addr) ||
+      (input.lng >= -116.15 &&
+        input.lng <= -114.45 &&
+        input.lat >= 32.6 &&
+        input.lat <= 33.45));
+  if (imperialCaHint) {
+    return lookupImperialCa(input.lat, input.lng, input.address);
   }
 
   // Riverside before LA: shared -117.65 edge / Corona 928xx must not fall into LA bbox.
@@ -55195,6 +56171,60 @@ async function lookupParcelTaxAdapters(input: {
     return lookupReddingCa(input.lat, input.lng, input.address);
   }
 
+  const delNorteCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("DEL NORTE") ||
+      addr.includes("CRESCENT CITY") ||
+      addr.includes("FORT DICK") ||
+      addr.includes("SMITH RIVER") ||
+      /\b9553[1]\b/.test(addr) ||
+      /\b9554[38]\b/.test(addr) ||
+      /\b9556[7]\b/.test(addr) ||
+      (input.lng >= -124.4 &&
+        input.lng <= -123.5 &&
+        input.lat >= 41.45 &&
+        input.lat <= 42.05));
+  if (delNorteCaHint) {
+    return lookupDelNorteCa(input.lat, input.lng, input.address);
+  }
+
+  const tehamaCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("TEHAMA") ||
+      addr.includes("RED BLUFF") ||
+      addr.includes("CORNING") ||
+      addr.includes("LOS MOLINOS") ||
+      /\b9602[12]\b/.test(addr) ||
+      /\b9603[5]\b/.test(addr) ||
+      /\b9608[0]\b/.test(addr) ||
+      /\b9609[0]\b/.test(addr) ||
+      (input.lng >= -122.9 &&
+        input.lng <= -121.5 &&
+        input.lat >= 39.8 &&
+        input.lat <= 40.45));
+  if (tehamaCaHint) {
+    return lookupTehamaCa(input.lat, input.lng, input.address);
+  }
+
+  const butteCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("BUTTE") ||
+      addr.includes("CHICO") ||
+      addr.includes("OROVILLE") ||
+      addr.includes("PARADISE") ||
+      addr.includes("GRIDLEY") ||
+      addr.includes("BIGGS") ||
+      /\b9592[6-9]\b/.test(addr) ||
+      /\b9596[5-9]\b/.test(addr) ||
+      /\b9597[38]\b/.test(addr) ||
+      (input.lng >= -122.0 &&
+        input.lng <= -121.0 &&
+        input.lat >= 39.3 &&
+        input.lat <= 40.05));
+  if (butteCaHint) {
+    return lookupButteCa(input.lat, input.lng, input.address);
+  }
+
   // San Joaquin before Turlock: Stockton/Lodi/Tracy/Manteca 952xx.
   const sanJoaquinCaHint =
     input.regionCode === "CA" &&
@@ -55234,6 +56264,28 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.55));
   if (turlockCaHint) {
     return lookupTurlockCa(input.lat, input.lng, input.address);
+  }
+
+  // Lake before Sonoma: Lakeport/Clearlake 95422–95464 share the 954xx belt.
+  const lakeCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("LAKE") ||
+      addr.includes("LAKEPORT") ||
+      addr.includes("CLEARLAKE") ||
+      addr.includes("KELSEYVILLE") ||
+      addr.includes("LOWER LAKE") ||
+      addr.includes("NICE CA") ||
+      addr.includes("LUCERNE") ||
+      /\b9542[2-4]\b/.test(addr) ||
+      /\b9545[137]\b/.test(addr) ||
+      /\b9546[14]\b/.test(addr) ||
+      /\b9548[5]\b/.test(addr) ||
+      (input.lng >= -123.1 &&
+        input.lng <= -122.3 &&
+        input.lat >= 38.7 &&
+        input.lat <= 39.4));
+  if (lakeCaHint) {
+    return lookupLakeCa(input.lat, input.lng, input.address);
   }
 
   // Sonoma (Santa Rosa Area) before Napa: 954xx / Rohnert Park must not fall into Napa bbox.

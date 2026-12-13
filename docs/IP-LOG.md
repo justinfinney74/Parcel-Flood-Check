@@ -4355,3 +4355,36 @@ Camden/Alleghany NC assessed; Knox TN; Sacramento assessed REST; Anderson SC 500
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced assessed $.
+
+## 2026-12-13 — Santa Barbara, Butte, Imperial, Lake, Tehama, Del Norte CA assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSantaBarbaraCa` Assessor_Parcels_Public1 LandValue+StrImpr+Net_AV |
+| `src/lib/data/parcel-tax.ts` | `lookupButteCa` Base_Parcels Land_Vl+Impr_Vl+Ttl_Vl + Owner |
+| `src/lib/data/parcel-tax.ts` | `lookupImperialCa` Assesors_Parcels_Update_2026 Land+Imp_ + Assessee |
+| `src/lib/data/parcel-tax.ts` | `lookupLakeCa` AGOL Parcels LAND+STRUC+NETVAL |
+| `src/lib/data/parcel-tax.ts` | `lookupTehamaCa` Tehama_County_Parcels_Public LandValue+StructureV |
+| `src/lib/data/parcel-tax.ts` | `lookupDelNorteCa` Parcels_20241125 Land+Structure+TotalAsses |
+| `src/lib/data/parcel-tax.ts` | Routing: Imperial before Riverside; Lake before Sonoma; SB after Orange |
+
+### Data-sourcing methods
+- **Santa Barbara:** `services.arcgis.com/KkJhFbLnXVqahKz2/.../Assessor_Parcels_Public1/FeatureServer/0` (prior LUZO layer was APN-only). SNum+SStreet then valued point; ~120k LandValue>0.
+- **Butte:** `gisportal.buttecounty.net/.../Parcels/FeatureServer/0`; S_House+S_Str; Owner + Tax_Amnt; ~90k Ttl_Vl>0. AGOL CA_ButteCounty_Parcels_Public remains APN-only.
+- **Imperial:** `fwUrSNrE506Uxp7v/.../Assesors_Parcels_Update_2026`; Land/Imp_ stored as strings; Assessee owner; ~82k Land>0.
+- **Lake:** `W9F9wfM5YRkBzUKB/.../Parcels/FeatureServer/0`; previously thought value-less; LAND+NETVAL now populated (~60k).
+- **Tehama:** public 2025-11-04 extract; LandValue/StructureV strings; ~37k.
+- **Del Norte:** Parcels_20241125 Land+Structure+TotalAsses; ~13k.
+- Gap hunt: Humboldt county parcels still lack assessed $; gis14 Humboldt thematic is FL CAMA schema; Ventura OpenData_Base_Parcels APN-only; Camden/Alleghany/Knox/Sac/Merced unchanged.
+
+### Samples
+- Santa Barbara `1027 E Stowell Rd` Santa Maria → Net_AV 1414688.
+- Butte `3140 7th St` Biggs → Ttl_Vl 341700 / owner MOLINARI DANIEL A ETAL.
+- Imperial `897 Wensley Way` El Centro → Land 38275 + Imp 121391.
+- Lake `5505 Main St` Kelseyville → NETVAL 153381.
+- Tehama `15360 Frontier Dr` → Land 122400 + Structure 175440.
+- Del Norte `140 Skookum Ln` → TotalAsses 495393.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced assessed $; Humboldt assessed $.
