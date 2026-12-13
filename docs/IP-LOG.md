@@ -3668,3 +3668,22 @@ No formula change.
 - ACPA PublicParcel publishes `201 W UNIVERSITY AVE`; Gainesville_Parcels_35 does not list that house and previously returned `201 WILSHIRE BLVD`.
 - maps5.vcgov.org Open_Data FeatureServer/34 returned zero features; Health EHWATER/63 still has DeLand/Orange City/Port Orange situs.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — Direction stems, Broward address fields, Orange ZIP neighbors
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Hillsborough, Broward, Pasco, Leon, Bay, Marion, and Brevard address queries stem on the street name instead of a leading `N`/`S`/`E`/`W`. Hits must stay on the searched street and suffix; unpublished houses fall back to the closest published house on that street. Broward tax-roll queries request `BLDG_TOT_SQ_FOOTAGE` because `UNDER_AIR_SQFT` is not on the public layer. Miami-Dade address queries drop ordinal suffixes (`1ST` → `1`) and keep neighbor hits in the searched city. Brevard and Lake city/ZIP hints run before Orange so Titusville `32796` and Mount Dora `32757` are not claimed by Orange's `327` band |
+| `scripts/smoke-pr2-gaps.ts` | Hillsborough N Ashley, Leon S Monroe, Bay W 11th, Titusville 32796, Mount Dora 32757 |
+
+### Data-sourcing methods
+- Hillsborough HC_Parcels `str`/`SITE_ADDR`: `400 N Ashley Dr` previously matched `400 CHANNELSIDE` because stem `N` is a substring of many street names.
+- Leon Parnal `SITEADDR`: `111 S Monroe` previously ranked `111 W MADISON ST` because stem `S` matched `MADISON`.
+- Bay TEST_Parcels `ASTNAME`/`DSITEADDR`: `501 W 11th St` previously matched `501 WAHOO RD`.
+- Broward BCPA tax roll address WHERE failed on invalid `UNDER_AIR_SQFT`, so `115 S Andrews Ave` fell through to a neighboring polygon with a blank house number.
+- Brevard Parcel Property has `407 S WASHINGTON AVE`; house `400` on that street is unpublished, and stem `WASHINGTON` previously matched `400 PAUL WASHINGTON PL`.
+- Marion/Ocala parcels publish `109 SE 1ST AVE`; `110 SE 1st Ave` previously fell through to a different street after `%1ST%` also matched `21ST`/`71ST`.
+- Miami-Dade PaParcel stores `SE 1 AVE` without the ordinal; a countywide neighbor without city kept Hialeah `21 SE 1 AVE`.
+- Pasco assemblage layer publishes `8224 LITTLE ROAD` and not `7530 Little Rd`; the closest published house on that street is used when the exact house is absent.
+- Public GIS only; no MLS.

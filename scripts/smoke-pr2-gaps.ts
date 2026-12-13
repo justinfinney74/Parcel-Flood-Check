@@ -308,6 +308,31 @@ const CASES = [
     address: "110 SW 5th Ave, Okeechobee, FL 34974",
     expectCounty: /okeechobee/i,
   },
+  {
+    label: "Hillsborough N Ashley (not N-stem Channelside)",
+    address: "400 N Ashley Dr, Tampa, FL 33602",
+    expectCounty: /hillsborough/i,
+  },
+  {
+    label: "Leon S Monroe (not S-stem Madison)",
+    address: "111 S Monroe St, Tallahassee, FL 32301",
+    expectCounty: /leon/i,
+  },
+  {
+    label: "Bay W 11th St (not W-stem WAHOO)",
+    address: "501 W 11th St, Panama City, FL 32401",
+    expectCounty: /bay/i,
+  },
+  {
+    label: "Brevard Titusville 32796 (not Orange ZIP band)",
+    address: "400 S Washington Ave, Titusville, FL 32796",
+    expectCounty: /brevard/i,
+  },
+  {
+    label: "Lake Mount Dora 32757 (not Orange ZIP band)",
+    address: "510 N Baker St, Mount Dora, FL 32757",
+    expectCounty: /lake/i,
+  },
 ] as const;
 
 async function main() {

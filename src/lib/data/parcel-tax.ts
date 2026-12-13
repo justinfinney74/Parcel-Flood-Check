@@ -355,33 +355,82 @@ async function queryMiamiDadeByAddress(
     .replace(/\./g, "")
     .replace(/\s+/g, " ");
   if (!street || street.length < 5) return null;
-  const safe = street.replace(/'/g, "''");
-  const where = `UPPER(TRUE_SITE_ADDR) LIKE '${safe}%' OR UPPER(TRUE_SITE_ADDR_NO_UNIT) LIKE '${safe}%'`;
-  const url = new URL(
-    "https://gis.miamidade.gov/arcgis/rest/services/MD_Communications/MapServer/1/query",
+  // PaParcel stores "1 SE 1 AVE" / "16 SE 2 ST" without ordinal suffixes.
+  const variants = Array.from(
+    new Set([
+      street,
+      street.replace(/\b(\d+)(?:ST|ND|RD|TH)\b/g, "$1"),
+      street.replace(/\bAVENUE\b/g, "AVE").replace(/\bSTREET\b/g, "ST"),
+      street
+        .replace(/\b(\d+)(?:ST|ND|RD|TH)\b/g, "$1")
+        .replace(/\bAVENUE\b/g, "AVE")
+        .replace(/\bSTREET\b/g, "ST"),
+    ]),
   );
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", "*");
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  const feats = json.features ?? [];
-  if (feats.length === 0) return null;
-  // Prefer a taxable residential-scale folio when multi-hit (avoid huge public tracts)
-  const ranked = [...feats].sort((a, b) => {
-    const ta = num(a.attributes.CNTY_TAXABLE_VAL_CUR) ?? 0;
-    const tb = num(b.attributes.CNTY_TAXABLE_VAL_CUR) ?? 0;
-    if (ta !== tb) return tb - ta;
-    const aa = num(a.attributes.ASSESSED_VAL_CUR) ?? Number.MAX_SAFE_INTEGER;
-    const ab = num(b.attributes.ASSESSED_VAL_CUR) ?? Number.MAX_SAFE_INTEGER;
-    return aa - ab;
+  const situsOf = (attrs: Record<string, unknown>) =>
+    String(attrs.TRUE_SITE_ADDR ?? attrs.TRUE_SITE_ADDR_NO_UNIT ?? "");
+  const urlBase =
+    "https://gis.miamidade.gov/arcgis/rest/services/MD_Communications/MapServer/1/query";
+  for (const variant of variants) {
+    const safe = variant.replace(/'/g, "''");
+    const where = `UPPER(TRUE_SITE_ADDR) LIKE '${safe}%' OR UPPER(TRUE_SITE_ADDR_NO_UNIT) LIKE '${safe}%'`;
+    const url = new URL(urlBase);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", "*");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "8");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const hit = pickCountyAddressHit(json.features ?? [], address, situsOf);
+    if (hit) return hit;
+  }
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = fdorStreetStem(parts.name);
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  const dir = hints.dirs[0] ?? "";
+  const city = fdorCityFromAddress(address);
+  const neighborWheres = fdorStreetStemVariants(stem).flatMap((variant) => {
+    const safe = variant.replace(/'/g, "''");
+    const core = dir ? `${dir} ${safe}` : safe;
+    const streetWhere = `UPPER(TRUE_SITE_ADDR) LIKE '% ${core} %' OR UPPER(TRUE_SITE_ADDR) LIKE '% ${core}' OR UPPER(TRUE_SITE_ADDR_NO_UNIT) LIKE '% ${core} %' OR UPPER(TRUE_SITE_ADDR_NO_UNIT) LIKE '% ${core}'`;
+    return city
+      ? [`(${streetWhere}) AND UPPER(TRUE_SITE_CITY) LIKE '${city.replace(/'/g, "''")}%'`, streetWhere]
+      : [streetWhere];
   });
-  return ranked[0]?.attributes ?? null;
+  for (const where of neighborWheres) {
+    const url = new URL(urlBase);
+    url.searchParams.set("where", where);
+    url.searchParams.set("outFields", "*");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", "120");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = json.features ?? [];
+    const cityFeats = city
+      ? feats.filter((feat) => {
+          const siteCity = String(feat.attributes.TRUE_SITE_CITY ?? "")
+            .toUpperCase()
+            .trim();
+          return !siteCity || siteCity.includes(city) || city.includes(siteCity);
+        })
+      : feats;
+    const hit = pickCountyStreetNeighbor(
+      city && where.includes("TRUE_SITE_CITY") ? cityFeats : cityFeats.length ? cityFeats : feats,
+      address,
+      situsOf,
+    );
+    if (hit) return hit;
+  }
+  return null;
 }
 
 async function lookupMiamiDade(
@@ -10929,14 +10978,18 @@ async function queryHillsboroughByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  // Layer stores house# in str_num and street name in str (e.g. KENNEDY)
-  const where = `str_num='${parts.num}' AND UPPER(str) LIKE '%${stem}%'`;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  // Layer stores house# in str_num and street name in str (e.g. KENNEDY).
+  // Skip leading N/S/E/W so "400 N Ashley" does not match CHANNELSIDE.
+  const streetClause = countyStreetLikeClause("UPPER(str)", stem);
+  const siteClause = countyStreetLikeClause("UPPER(SITE_ADDR)", stem);
+  const where = `str_num='${parts.num}' AND ((${streetClause}) OR (${siteClause}))`;
   const url = new URL(HILLSBOROUGH_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", HILLSBOROUGH_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "5");
+  url.searchParams.set("resultRecordCount", "20");
   url.searchParams.set("orderByFields", "JUST DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -10948,7 +11001,12 @@ async function queryHillsboroughByAddress(
     const v = num(readAttr(f.attributes, "JUST")) ?? num(readAttr(f.attributes, "ASD_VAL"));
     return v != null && v > 0;
   });
-  return feats[0]?.attributes ?? null;
+  return pickCountyAddressHit(feats, address, (attrs) =>
+    String(
+      readAttr(attrs, "SITE_ADDR") ??
+        [readAttr(attrs, "str_num"), readAttr(attrs, "str")].filter(Boolean).join(" "),
+    ),
+  );
 }
 
 async function lookupHillsborough(
@@ -11388,7 +11446,7 @@ const BROWARD_OUT_FIELDS = [
   "LEGAL_LINE_4",
   "LEGAL_LINE_5",
   "BLDG_YEAR_BUILT",
-  "UNDER_AIR_SQFT",
+  "BLDG_TOT_SQ_FOOTAGE",
   "SALE_DATE_1",
   "STAMP_AMOUNT_1",
   "BOOK_1",
@@ -11482,13 +11540,15 @@ async function queryBrowardByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `SITUS_STREET_NUMBER='${parts.num}' AND UPPER(SITUS_STREET_NAME) LIKE '%${stem}%'`;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const streetClause = countyStreetLikeClause("UPPER(SITUS_STREET_NAME)", stem);
+  const where = `SITUS_STREET_NUMBER='${parts.num}' AND (${streetClause})`;
   const url = new URL(BROWARD_TAXROLL_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", BROWARD_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("resultRecordCount", "20");
   url.searchParams.set("orderByFields", "PRELIM_JUST_VALUE DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -11496,7 +11556,17 @@ async function queryBrowardByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  return pickCountyAddressHit(json.features ?? [], address, (attrs) =>
+    [
+      readAttr(attrs, "SITUS_STREET_NUMBER"),
+      readAttr(attrs, "SITUS_STREET_DIRECTION"),
+      readAttr(attrs, "SITUS_STREET_NAME"),
+      readAttr(attrs, "SITUS_STREET_TYPE"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" "),
+  );
 }
 
 async function lookupBroward(
@@ -11554,7 +11624,9 @@ async function lookupBroward(
     const sales = browardSaleSlots(attrs);
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "BLDG_YEAR_BUILT"));
-    const sqft = num(readAttr(attrs, "UNDER_AIR_SQFT"));
+    const sqft =
+      num(readAttr(attrs, "BLDG_TOT_SQ_FOOTAGE")) ??
+      num(readAttr(attrs, "BLDG_ADJ_SQ_FOOTAGE"));
     return {
       status: "ok",
       source,
@@ -12766,6 +12838,159 @@ function fdorTokenHit(phy: string, token: string): boolean {
   return new RegExp(`(?:^|\\s)${wordEsc}(?:\\s|$)`).test(phy);
 }
 
+/** Keep county address hits on the searched street; direction tokens are not stems. */
+function pickCountyAddressHit(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+  address: string,
+  situsOf: (attrs: Record<string, unknown>) => string,
+): Record<string, unknown> | null {
+  const parts = parseStreetParts(address);
+  if (!parts || feats.length === 0) return null;
+  const stem = fdorStreetStem(parts.name);
+  const variants = fdorStreetStemVariants(stem);
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  let best: Record<string, unknown> | null = null;
+  let bestScore = 99;
+  for (const feat of feats) {
+    const situs = situsOf(feat.attributes).toUpperCase().replace(/\s+/g, " ");
+    const stemHit = variants.some((v) => v && fdorTokenHit(situs, v));
+    if (!stemHit) continue;
+    const dirHit =
+      hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+    const houseHit =
+      situs === parts.num ||
+      situs.startsWith(`${parts.num} `) ||
+      new RegExp(`(?:^|\\s)${parts.num}(?:\\s|$)`).test(situs);
+    // WASHINGTON must not match PAUL WASHINGTON when the searched street is Washington Ave.
+    if (!countyExactStreet(situs, address)) continue;
+    const score = houseHit && dirHit ? 0 : houseHit ? 1 : dirHit ? 2 : 3;
+    if (score < bestScore) {
+      best = feat.attributes;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function countyStreetCore(line: string, house?: string): string[] {
+  const dirs = new Set(["N", "S", "E", "W", "NE", "NW", "SE", "SW"]);
+  const suffix = new Set([
+    "ST",
+    "AVE",
+    "BLVD",
+    "DR",
+    "LN",
+    "RD",
+    "CT",
+    "PL",
+    "HWY",
+    "PKWY",
+    "CIR",
+    "STREET",
+    "AVENUE",
+    "ROAD",
+    "DRIVE",
+    "COURT",
+  ]);
+  const tokens = line
+    .toUpperCase()
+    .replace(/,/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const core = tokens.filter((token, index) => {
+    if (index === 0 && (/^\d+[A-Z]?$/.test(token) || token === house)) return false;
+    if (dirs.has(token) || suffix.has(token)) return false;
+    if (token === "UNIT" || token === "APT" || token === "#") return false;
+    return true;
+  });
+  while (
+    core.length > 1 &&
+    /^\d+[A-Z]?$/.test(core[core.length - 1] ?? "") &&
+    core[core.length - 1] !== house
+  ) {
+    // Drop a trailing unit number, but keep a road number such as COUNTY ROAD 12.
+    const prev = core[core.length - 2] ?? "";
+    if (prev === "ROAD" || prev === "RD" || prev === "CR" || prev === "HWY") break;
+    core.pop();
+  }
+  return core;
+}
+
+function countyExactStreet(situs: string, address: string): boolean {
+  const parts = parseStreetParts(address);
+  if (!parts) return false;
+  const stem = fdorStreetStem(parts.name);
+  const variants = new Set(fdorStreetStemVariants(stem));
+  const searched = new Set([
+    ...countyStreetCore(fdorStreetLine(address), parts.num),
+    ...variants,
+  ]);
+  const core = countyStreetCore(situs, parts.num);
+  if (core.length === 0) return false;
+  if (!core.some((token) => variants.has(token) || searched.has(token))) return false;
+  if (!core.every((token) => searched.has(token) || variants.has(token))) return false;
+  const suffix = fdorStreetHints(fdorStreetLine(address)).suffix;
+  if (!suffix) return true;
+  const suffixWords: Record<string, string[]> = {
+    ST: ["ST", "STREET"],
+    AVE: ["AVE", "AVENUE"],
+    BLVD: ["BLVD", "BOULEVARD"],
+    DR: ["DR", "DRIVE"],
+    RD: ["RD", "ROAD"],
+    CT: ["CT", "COURT"],
+    LN: ["LN", "LANE"],
+    PL: ["PL", "PLACE"],
+  };
+  const accepted = suffixWords[suffix] ?? [suffix];
+  return accepted.some((token) => fdorTokenHit(situs.toUpperCase(), token));
+}
+
+function pickCountyStreetNeighbor(
+  feats: Array<{ attributes: Record<string, unknown> }>,
+  address: string,
+  situsOf: (attrs: Record<string, unknown>) => string,
+): Record<string, unknown> | null {
+  const parts = parseStreetParts(address);
+  if (!parts || feats.length === 0) return null;
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  let best: Record<string, unknown> | null = null;
+  let bestDelta = Number.POSITIVE_INFINITY;
+  let bestUnit = true;
+  for (const feat of feats) {
+    const situs = situsOf(feat.attributes).toUpperCase().replace(/\s+/g, " ");
+    if (!countyExactStreet(situs, address)) continue;
+    const dirHit =
+      hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(situs, d));
+    if (!dirHit) continue;
+    const house = situs.match(/^(\d+)\b/);
+    const delta = house
+      ? Math.abs(Number(house[1]) - Number(parts.num))
+      : 99_999;
+    const unit = /\b(UNIT|APT|#)\b/.test(situs) || /\s\d+[A-Z]?$/.test(situs);
+    if (
+      delta < bestDelta ||
+      (delta === bestDelta && bestUnit && !unit)
+    ) {
+      best = feat.attributes;
+      bestDelta = delta;
+      bestUnit = unit;
+    }
+  }
+  return best;
+}
+
+function countyStreetLikeClause(fieldSql: string, stem: string): string {
+  return fdorStreetStemVariants(stem)
+    .map((variant) => `${fieldSql} LIKE '%${variant.replace(/'/g, "''")}%'`)
+    .join(" OR ");
+}
+
+function countyStreetEqualsClause(fieldSql: string, stem: string): string {
+  return fdorStreetStemVariants(stem)
+    .map((variant) => `${fieldSql}='${variant.replace(/'/g, "''")}'`)
+    .join(" OR ");
+}
+
 function fdorSitusScore(
   attrs: Record<string, unknown>,
   house: string,
@@ -13712,21 +13937,40 @@ async function queryPascoByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(SITE_ADDRE) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(PASCO_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", PASCO_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "JUST_VALUE DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const situsOf = (attrs: Record<string, unknown>) =>
+    String(readAttr(attrs, "SITE_ADDRE") ?? "");
+  const exactClause = fdorStreetStemVariants(stem)
+    .map(
+      (variant) =>
+        `UPPER(SITE_ADDRE) LIKE '${parts.num} %${variant.replace(/'/g, "''")}%'`,
+    )
+    .join(" OR ");
+  const neighborClause = countyStreetLikeClause("UPPER(SITE_ADDRE)", stem);
+  const queries = [
+    { where: exactClause, count: "20", neighbor: false },
+    { where: neighborClause, count: "40", neighbor: true },
+  ];
+  for (const query of queries) {
+    const url = new URL(PASCO_PARCELS_URL);
+    url.searchParams.set("where", query.where);
+    url.searchParams.set("outFields", PASCO_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", query.count);
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = json.features ?? [];
+    const hit = query.neighbor
+      ? pickCountyStreetNeighbor(feats, address, situsOf)
+      : pickCountyAddressHit(feats, address, situsOf);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 async function lookupPasco(
@@ -13891,21 +14135,47 @@ async function queryBrevardByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `STREET_NUMBER='${parts.num}' AND UPPER(STREET_NAME) LIKE '%${stem}%'`;
-  const url = new URL(BREVARD_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", BREVARD_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "BLDG_VALUE DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const streetClause = countyStreetEqualsClause("UPPER(STREET_NAME)", stem);
+  const situsOf = (attrs: Record<string, unknown>) =>
+    [
+      readAttr(attrs, "STREET_NUMBER"),
+      readAttr(attrs, "STREET_DIRECTION_PREFIX"),
+      readAttr(attrs, "STREET_NAME"),
+      readAttr(attrs, "STREET_TYPE"),
+    ]
+      .map((x) => (x != null ? String(x).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+  const queries = [
+    {
+      where: `STREET_NUMBER='${parts.num}' AND (${streetClause})`,
+      count: "20",
+    },
+    // Exact house unpublished: stay on Washington Ave instead of PAUL WASHINGTON PL.
+    { where: streetClause, count: "80" },
+  ];
+  for (const query of queries) {
+    const url = new URL(BREVARD_PARCELS_URL);
+    url.searchParams.set("where", query.where);
+    url.searchParams.set("outFields", BREVARD_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", query.count);
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = json.features ?? [];
+    const hit =
+      query.count === "20"
+        ? pickCountyAddressHit(feats, address, situsOf)
+        : pickCountyStreetNeighbor(feats, address, situsOf);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 /**
@@ -14711,21 +14981,49 @@ async function queryMarionFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(situs_1) LIKE '${parts.num} %${stem}%'`;
-  const url = new URL(MARION_PARCELS_URL);
-  url.searchParams.set("where", where);
-  url.searchParams.set("outFields", MARION_OUT_FIELDS);
-  url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
-  url.searchParams.set("orderByFields", "tot_val DESC");
-  url.searchParams.set("f", "json");
-  const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
-  if (!res.ok) return null;
-  const json = (await res.json()) as {
-    features?: Array<{ attributes: Record<string, unknown> }>;
-  };
-  return json.features?.[0]?.attributes ?? null;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const situsOf = (attrs: Record<string, unknown>) =>
+    String(readAttr(attrs, "situs_1") ?? readAttr(attrs, "SITUS_1") ?? "");
+  const exactClause = fdorStreetStemVariants(stem)
+    .map(
+      (variant) =>
+        `UPPER(situs_1) LIKE '${parts.num} %${variant.replace(/'/g, "''")}%'`,
+    )
+    .join(" OR ");
+  const hints = fdorStreetHints(fdorStreetLine(address));
+  const dir = hints.dirs[0] ?? "";
+  const neighborClause = fdorStreetStemVariants(stem)
+    .map((variant) => {
+      const safe = variant.replace(/'/g, "''");
+      return dir
+        ? `UPPER(situs_1) LIKE '% ${dir} ${safe} %' OR UPPER(situs_1) LIKE '% ${dir} ${safe}'`
+        : `UPPER(situs_1) LIKE '% ${safe} %' OR UPPER(situs_1) LIKE '% ${safe}'`;
+    })
+    .join(" OR ");
+  const queries = [
+    { where: exactClause, count: "20", neighbor: false },
+    { where: neighborClause, count: "200", neighbor: true },
+  ];
+  for (const query of queries) {
+    const url = new URL(MARION_PARCELS_URL);
+    url.searchParams.set("where", query.where);
+    url.searchParams.set("outFields", MARION_OUT_FIELDS);
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("resultRecordCount", query.count);
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
+    if (!res.ok) continue;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+    };
+    const feats = json.features ?? [];
+    const hit = query.neighbor
+      ? pickCountyStreetNeighbor(feats, address, situsOf)
+      : pickCountyAddressHit(feats, address, situsOf);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 async function lookupMarionFl(
@@ -15707,13 +16005,20 @@ async function queryLeonFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `UPPER(SITEADDR) LIKE '${parts.num} %${stem}%'`;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const streetClause = fdorStreetStemVariants(stem)
+    .map(
+      (variant) =>
+        `UPPER(SITEADDR) LIKE '${parts.num} %${variant.replace(/'/g, "''")}%'`,
+    )
+    .join(" OR ");
+  const where = streetClause;
   const url = new URL(LEON_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", LEON_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("resultRecordCount", "20");
   url.searchParams.set("orderByFields", "PYR_MARKET DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -15721,7 +16026,9 @@ async function queryLeonFlByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  return pickCountyAddressHit(json.features ?? [], address, (attrs) =>
+    String(readAttr(attrs, "SITEADDR") ?? ""),
+  );
 }
 
 async function lookupLeonFl(
@@ -16635,13 +16942,16 @@ async function queryBayFlByAddress(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const stem = parts.name.split(" ")[0].replace(/'/g, "''");
-  const where = `AHSENO='${parts.num}' AND UPPER(ASTNAME) LIKE '%${stem}%'`;
+  const stem = fdorStreetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const nameClause = countyStreetLikeClause("UPPER(ASTNAME)", stem);
+  const siteClause = countyStreetLikeClause("UPPER(DSITEADDR)", stem);
+  const where = `AHSENO='${parts.num}' AND ((${nameClause}) OR (${siteClause}))`;
   const url = new URL(BAY_PARCELS_URL);
   url.searchParams.set("where", where);
   url.searchParams.set("outFields", BAY_OUT_FIELDS);
   url.searchParams.set("returnGeometry", "false");
-  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("resultRecordCount", "20");
   url.searchParams.set("orderByFields", "VASJUST DESC");
   url.searchParams.set("f", "json");
   const res = await fetch(url.toString(), { next: { revalidate: 86400 } });
@@ -16649,7 +16959,9 @@ async function queryBayFlByAddress(
   const json = (await res.json()) as {
     features?: Array<{ attributes: Record<string, unknown> }>;
   };
-  return json.features?.[0]?.attributes ?? null;
+  return pickCountyAddressHit(json.features ?? [], address, (attrs) =>
+    String(readAttr(attrs, "DSITEADDR") ?? readAttr(attrs, "ASTNAME") ?? ""),
+  );
 }
 
 async function lookupBayFl(
@@ -34091,6 +34403,70 @@ async function lookupParcelTaxAdapters(input: {
     return lookupVolusia(input.lat, input.lng, input.address);
   }
 
+  // Indian River before Brevard/Orange — Vero 3296x and the IR bbox sit near
+  // Brevard's south edge and must not fall through to Orange's metro bbox.
+  const indianRiverBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county.includes("INDIAN RIVER") ||
+      addr.includes("VERO BEACH") ||
+      addr.includes("SEBASTIAN") ||
+      addr.includes("FELLSMERE") ||
+      /\b3296[0-9]\b/.test(addr) ||
+      (input.lng >= -80.7 &&
+        input.lng <= -80.3 &&
+        input.lat >= 27.55 &&
+        input.lat <= 27.85));
+  if (indianRiverBeforeOrangeHint) {
+    return lookupIndianRiverFl(input.lat, input.lng, input.address);
+  }
+
+  // Brevard before Orange — Titusville 32796 was inside Orange's 3279x ZIP band.
+  const brevardBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county.includes("BREVARD") ||
+      county.includes("PALM BAY") ||
+      addr.includes("MELBOURNE") ||
+      addr.includes("PALM BAY") ||
+      addr.includes("TITUSVILLE") ||
+      addr.includes("COCOA") ||
+      addr.includes("MERRITT ISLAND") ||
+      addr.includes("CAPE CANAVERAL") ||
+      /\b329(0[0-9]|1[0-9]|2[0-9]|3[0-9]|4[0-9]|5[0-9]|7[0-9]|8[0-9]|9[0-9])\b/.test(
+        addr,
+      ) ||
+      /\b327(80|83|96)\b/.test(addr) ||
+      (input.lng >= -80.9 &&
+        input.lng <= -80.4 &&
+        input.lat >= 27.8 &&
+        input.lat <= 28.85));
+  if (brevardBeforeOrangeHint) {
+    return lookupBrevard(input.lat, input.lng, input.address);
+  }
+
+  // Lake cities/ZIPs before Orange — Mount Dora 32757 was inside Orange's 327 band.
+  // City tokens only; the Lake bbox overlaps western Orange (Winter Garden).
+  const lakeBeforeOrangeHint =
+    input.regionCode === "FL" &&
+    (county === "LAKE" ||
+      county.includes("LAKE COUNTY") ||
+      county === "LEESBURG" ||
+      county === "CLERMONT" ||
+      county === "EUSTIS" ||
+      county === "TAVARES" ||
+      county === "MOUNT DORA" ||
+      county === "GROVELAND" ||
+      addr.includes("MOUNT DORA") ||
+      addr.includes("LEESBURG") ||
+      addr.includes("CLERMONT") ||
+      addr.includes("EUSTIS") ||
+      addr.includes("TAVARES") ||
+      addr.includes("GROVELAND") ||
+      /\b32757\b/.test(addr) ||
+      /\b347(1[1-5]|31|3[67]|4[89]|5[356]|6[0-2]|8[78]|97)\b/.test(addr));
+  if (lakeBeforeOrangeHint) {
+    return lookupLakeFl(input.lat, input.lng, input.address);
+  }
+
   const orangeCountyCityCollision =
     county.includes("ORANGE PARK") ||
     county.includes("ORANGE CITY") ||
@@ -34110,8 +34486,9 @@ async function lookupParcelTaxAdapters(input: {
       /\bWINTER GARDEN,\s*FL\b/.test(addr) ||
       /, WINTER GARDEN\b/.test(addr) ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      // Orange-only 327xx band (exclude Seminole ZIPs + Volusia 32763/32764 above)
-      /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
+      // Orange-only 327xx band (exclude Seminole ZIPs, Lake 32757, Brevard 32796,
+      // and Volusia 32763/32764 above)
+      /\b327(03|12|51|68|89|9[0-57-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx (north edge stops short of Seminole core)
       (input.lng >= -81.65 &&
         input.lng <= -81.15 &&
