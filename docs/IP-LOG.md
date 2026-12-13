@@ -3572,3 +3572,17 @@ No formula change.
 - Monroe Health EHWATER/43 stores `5 COCONUT DR` as `PHY_CITY=KEY HAVEN` with ZIP 33040; Key West searches must keep that parcel instead of a vacant-land neighbor.
 - Lake TaxParcels address queries skip leading direction tokens (`E MYERS`) and rank PropertyAddress hits by house/stem/city.
 - Public GIS only; no MLS.
+
+## 2026-12-13 — FDOR same-street situs when the exact house is unpublished
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Street stem skips titles (`DR MARTIN LUTHER KING` → `MARTIN`) and maps `AVENUE`→`AVE`; if the geocode house is unpublished, envelope ranking keeps a same-street neighbor instead of a different-street vacant/point hit |
+| `scripts/smoke-pr2-gaps.ts` | Madison Range Ave civic sample |
+| `scripts/smoke-markets.mjs` | 90s report timeout with one retry so a hung GIS call does not fail CI on undici headers timeout |
+
+### Data-sourcing methods
+- Madison Health EHWATER/38 publishes `112/125 SW RANGE AVE` but not `108 SW RANGE AVE`; ranking prefers that street over `VACANT SE AMMONS AVE`.
+- Belle Glade Health/49 publishes Martin Luther King Blvd parcels; the searched `110` house is unpublished, so same-street ranking is the public fallback.
+- Public GIS only; no MLS.

@@ -239,6 +239,11 @@ const CASES = [
     expectCounty: /palm beach/i,
   },
   {
+    label: "Madison Range Ave same-street when house 108 unpublished",
+    address: "108 SW Range Ave, Madison, FL 32340",
+    expectCounty: /madison/i,
+  },
+  {
     label: "Homestead Campbell Drive (not Gilchrist BELL substring)",
     address: "3100 Campbell Dr, Homestead, FL 33033",
     expectCounty: /miami|dade/i,

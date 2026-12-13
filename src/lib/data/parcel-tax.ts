@@ -12639,6 +12639,16 @@ function fdorStreetLine(address: string): string {
     .replace(/\s+/g, " ");
 }
 
+function fdorStreetStem(name: string): string {
+  const tokens = name
+    .toUpperCase()
+    .replace(/\bAVENUE\b/g, "AVE")
+    .split(/\s+/)
+    .filter(Boolean);
+  const skip = /^(N|S|E|W|NE|NW|SE|SW|DR|MR|MRS|MS|JR|SR)$/;
+  return tokens.find((t) => !skip.test(t)) ?? tokens[0] ?? name;
+}
+
 function fdorStreetHints(name: string): {
   dirs: string[];
   suffix: string | null;
@@ -12698,6 +12708,8 @@ function fdorSitusScore(
   if (houseOnly && cityOk) return 4;
   if (housePrefix && cityOk) return 5;
   if (housePrefix) return 6;
+  // Same-street neighbor: keep direction/suffix so Avenue E beats Avenue D.
+  if (stemHit && dirHit && suffixHit && cityOk) return 6;
   if (stemHit && cityOk) return 7;
   if (stemHit) return 8;
   return 50;
@@ -12719,11 +12731,9 @@ async function queryFdorCadastralByAddress(
       : coNo != null
         ? `CO_NO=${coNo} AND `
         : "";
-  // Skip leading N/S/E/W so "1101 E 1ST ST" stems on 1ST, not E (LIKE '%E%' mismatches).
-  const tokens = parts.name.split(/\s+/).filter(Boolean);
-  const streetStem = (
-    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? stem
-  ).replace(/'/g, "''");
+  // Skip leading N/S/E/W and titles so "1101 E 1ST ST" stems on 1ST and
+  // "110 Dr Martin Luther King Jr Blvd" stems on MARTIN, not DR.
+  const streetStem = fdorStreetStem(parts.name || stem).replace(/'/g, "''");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
@@ -12796,10 +12806,7 @@ async function queryFdorEnvelopeBestSitus(
 ): Promise<Record<string, unknown> | null> {
   const parts = parseStreetParts(address);
   if (!parts) return null;
-  const tokens = parts.name.split(/\s+/).filter(Boolean);
-  const streetStem = (
-    tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? parts.name
-  ).replace(/'/g, "''");
+  const streetStem = fdorStreetStem(parts.name).replace(/'/g, "''");
   const variants = fdorStreetStemVariants(streetStem);
   const city = fdorCityFromAddress(address);
   const zip = fdorZipFromAddress(address);
@@ -12920,12 +12927,26 @@ async function lookupFdorCadastralCounty(input: {
       const m = phy.match(/^(\d+)\b/);
       return m?.[1] ?? (phy === house ? house : null);
     };
+    const scoreAttrs = (a: Record<string, unknown> | null) => {
+      if (!a || !parts) return 99;
+      const streetStem = fdorStreetStem(parts.name);
+      const variants = fdorStreetStemVariants(streetStem);
+      return fdorSitusScore(
+        a,
+        parts.num,
+        variants,
+        fdorCityFromAddress(input.address),
+        fdorStreetLine(input.address),
+        fdorZipFromAddress(input.address),
+      );
+    };
     if (house && attrs && situsHouse(attrs) !== house) {
       const ranked =
         (await byAddress()) ||
         (await byEnvelopeSitus()) ||
         null;
       if (ranked && situsHouse(ranked) === house) attrs = ranked;
+      else if (ranked && scoreAttrs(ranked) < scoreAttrs(attrs)) attrs = ranked;
     }
     if (!isUsableFdorHit(attrs)) {
       const alt = preferSpatial ? await byAddress() : await bySpatial();
@@ -12938,6 +12959,7 @@ async function lookupFdorCadastralCounty(input: {
       } else if (ranked && isUsableFdorHit(ranked)) {
         const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "").trim();
         if (!phy || phy === "0" || phy === ".") attrs = ranked;
+        else if (scoreAttrs(ranked) < scoreAttrs(attrs)) attrs = ranked;
       }
     }
     if (!isUsableFdorHit(attrs)) {
