@@ -46827,6 +46827,513 @@ async function lookupSantaCruzCityCa(
   }
 }
 
+/** Marin County CA incorporated cities — MarinMap CityPolicy LandValue+ImprovedValue + owner. */
+const MARIN_CA_CITY_BASE =
+  "https://gis.marinpublic.com/arcgis/rest/services/MarinMap/CityPolicy/MapServer";
+const MARIN_CA_OUT_FIELDS =
+  "Prop_ID,Owner,Owner2,SitusFormatted,SitusFormattedCity,LandValue,ImprovedValue,UseDescription,GrossLandSqFt";
+const MARIN_CA_CITY_LAYERS: Array<{ id: number; names: string[] }> = [
+  { id: 1, names: ["BELVEDERE"] },
+  { id: 2, names: ["CORTE MADERA"] },
+  { id: 3, names: ["FAIRFAX"] },
+  { id: 4, names: ["LARKSPUR"] },
+  { id: 5, names: ["MILL VALLEY"] },
+  { id: 6, names: ["NOVATO"] },
+  { id: 7, names: ["ROSS"] },
+  { id: 8, names: ["SAN ANSELMO"] },
+  { id: 9, names: ["SAN RAFAEL"] },
+  { id: 10, names: ["SAUSALITO"] },
+  { id: 11, names: ["TIBURON"] },
+];
+
+function marinCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LandValue")) ?? 0;
+  const impr = num(readAttr(attrs, "ImprovedValue")) ?? 0;
+  return land + impr;
+}
+
+function marinCaLayerUrl(id: number): string {
+  return `${MARIN_CA_CITY_BASE}/${id}/query`;
+}
+
+function marinCaCandidateLayers(address: string): number[] {
+  const addr = address.toUpperCase();
+  const hits = MARIN_CA_CITY_LAYERS.filter((layer) =>
+    layer.names.some((name) => addr.includes(name)),
+  ).map((layer) => layer.id);
+  return hits.length > 0 ? hits : MARIN_CA_CITY_LAYERS.map((layer) => layer.id);
+}
+
+async function lookupMarinCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Marin County CA CityPolicy city parcels (LandValue+ImprovedValue + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    const layers = marinCaCandidateLayers(address);
+    let attrs: Record<string, unknown> | null = null;
+    if (parts && stem) {
+      for (const id of layers) {
+        const hit = await queryArcgisWhereBest(
+          marinCaLayerUrl(id),
+          `UPPER(SitusFormatted) LIKE '${numStr}%${stem}%'`,
+          MARIN_CA_OUT_FIELDS,
+          marinCaScore,
+        );
+        if (hit && marinCaScore(hit) > marinCaScore(attrs ?? {})) attrs = hit;
+        if (attrs && marinCaScore(attrs) > 0 && layers.length === 1) break;
+      }
+    }
+    if (!attrs || marinCaScore(attrs) <= 0) {
+      for (const id of layers) {
+        const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+          marinCaLayerUrl(id),
+          lat,
+          lng,
+        );
+        if (pointAttrs && marinCaScore(pointAttrs) > 0) {
+          attrs = pointAttrs;
+          break;
+        }
+        if (!attrs && pointAttrs) attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Marin incorporated-city parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "Prop_ID");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LandValue"));
+    const impr = num(readAttr(attrs, "ImprovedValue"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situs =
+      [
+        readAttr(attrs, "SitusFormattedCity") ?? readAttr(attrs, "SitusFormatted"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "Owner");
+    const landUseRaw = readAttr(attrs, "UseDescription");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Marin",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Marin city assessed).`
+                : "Marin CityPolicy LandValue+ImprovedValue — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.marincounty.org/depts/ar",
+        imapLabel: parcelId
+          ? `Marin Prop_ID ${parcelId}`
+          : "Marin County Assessor",
+        method:
+          "City-name layer then SitusFormatted / point on MarinMap CityPolicy/1–11. Incorporated cities only (~64k LandValue>0). County BaseMap still lacks assessed $.",
+        disclaimer:
+          "Marin LandValue/ImprovedValue are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is incorporated cities, not unincorporated Marin.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Marin County CA parcel request failed",
+    };
+  }
+}
+
+/** City of San Luis Obispo CA — EnerGovSLO Owners_land_value+Owners_imp_value. */
+const SLO_CITY_CA_PARCELS_URL =
+  "https://egimpgis.tylertech.com/server/rest/services/TotalTyler/EnerGovSLO/FeatureServer/7/query";
+const SLO_CITY_CA_OUT_FIELDS =
+  "APN,simpleAPN,Owners_owner,Owners_assessee,Owners_situs_no,Owners_situs_dir,Owners_situs_st,Owners_situs_type,Owners_situs_comm,Owners_land_value,Owners_imp_value,Owners_legal_desc,Owners_primry_use";
+
+function sloCityCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "Owners_land_value")) ?? 0;
+  const impr = num(readAttr(attrs, "Owners_imp_value")) ?? 0;
+  return land + impr;
+}
+
+async function lookupSloCityCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of San Luis Obispo CA EnerGovSLO Parcels (Owners_land_value+Owners_imp_value)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SLO_CITY_CA_PARCELS_URL,
+            `Owners_situs_no=${Number(parts.num)} AND UPPER(Owners_situs_st) LIKE '%${stem}%'`,
+            SLO_CITY_CA_OUT_FIELDS,
+            sloCityCaScore,
+          )
+        : null;
+    if (!attrs || sloCityCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SLO_CITY_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && sloCityCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of San Luis Obispo parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN") ?? readAttr(attrs, "simpleAPN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "Owners_land_value"));
+    const impr = num(readAttr(attrs, "Owners_imp_value"));
+    const assessedUsd =
+      land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const situsNo = readAttr(attrs, "Owners_situs_no");
+    const situsDir = readAttr(attrs, "Owners_situs_dir");
+    const situsSt = readAttr(attrs, "Owners_situs_st");
+    const situsType = readAttr(attrs, "Owners_situs_type");
+    const situsCity = readAttr(attrs, "Owners_situs_comm");
+    const situs =
+      [
+        [situsNo, situsDir, situsSt, situsType]
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+        situsCity != null ? String(situsCity).trim() : "",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw =
+      readAttr(attrs, "Owners_owner") ?? readAttr(attrs, "Owners_assessee");
+    const legalRaw = readAttr(attrs, "Owners_legal_desc");
+    const landUseRaw = readAttr(attrs, "Owners_primry_use");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Luis Obispo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (SLO city assessed).`
+                : "SLO city Owners_land_value+Owners_imp_value — educational, not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.slocity.org/",
+        imapLabel: parcelId
+          ? `SLO city APN ${parcelId}`
+          : "City of San Luis Obispo Assessor extract",
+        method:
+          "Owners_situs_no+st then valued point on EnerGovSLO/FeatureServer/7 — land+imp (~15k). City extract; county parcels remain APN/assmt-only.",
+        disclaimer:
+          "SLO city land/improvement values are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of San Luis Obispo parcel request failed",
+    };
+  }
+}
+
+/** City of Santa Clara CA — GP_new Land Parcels LANDVAL+IMPVAL+TOTTAXVAL. */
+const SANTA_CLARA_CITY_CA_PARCELS_URL =
+  "https://map.santaclaraca.gov/maps/rest/services/LAYERS/GP_new/MapServer/1/query";
+const SANTA_CLARA_CITY_CA_ADDRESS_URL =
+  "https://map.santaclaraca.gov/maps/rest/services/LAYERS/Address2APNExpanded_ActiveOnly/MapServer/0/query";
+
+function santaClaraCityCaScore(attrs: Record<string, unknown>): number {
+  const tot = num(readAttr(attrs, "TOTTAXVAL")) ?? 0;
+  const land = num(readAttr(attrs, "LANDVAL")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPVAL")) ?? 0;
+  return Math.max(tot, land + impr);
+}
+
+async function querySantaClaraCityCaByAddress(
+  address: string,
+): Promise<{ attrs: Record<string, unknown>; situs: string | null } | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const stem = streetStem(parts.name).replace(/'/g, "''");
+  if (!stem) return null;
+  const addrUrl = new URL(SANTA_CLARA_CITY_CA_ADDRESS_URL);
+  addrUrl.searchParams.set(
+    "where",
+    `ADDRNUM=${Number(parts.num)} AND UPPER(FULLNAME) LIKE '%${stem}%'`,
+  );
+  addrUrl.searchParams.set(
+    "outFields",
+    "FULLADDR,ADDRNUM,FULLNAME,MUNICIPALITY,STADZIP5,STADLONG,STADLATT",
+  );
+  addrUrl.searchParams.set("returnGeometry", "false");
+  addrUrl.searchParams.set("resultRecordCount", "5");
+  addrUrl.searchParams.set("f", "json");
+  try {
+    const res = await fetch(addrUrl.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const hit = json.features?.[0]?.attributes;
+    if (!hit) return null;
+    const plat = num(readAttr(hit, "STADLATT"));
+    const plng = num(readAttr(hit, "STADLONG"));
+    if (plat == null || plng == null) return null;
+    const parcel = await queryArcGisPoint<Record<string, unknown>>(
+      SANTA_CLARA_CITY_CA_PARCELS_URL,
+      plat,
+      plng,
+    );
+    if (!parcel) return null;
+    const situs = [
+      readAttr(hit, "FULLADDR"),
+      readAttr(hit, "MUNICIPALITY"),
+      readAttr(hit, "STADZIP5"),
+    ]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    return { attrs: parcel, situs: situs || null };
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSantaClaraCityCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Santa Clara CA GP_new Land Parcels (LANDVAL+IMPVAL+TOTTAXVAL)";
+  try {
+    const joined = await querySantaClaraCityCaByAddress(address);
+    let attrs = joined?.attrs ?? null;
+    if (!attrs || santaClaraCityCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SANTA_CLARA_CITY_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && santaClaraCityCaScore(pointAttrs) > 0) {
+        attrs = pointAttrs;
+      } else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No City of Santa Clara parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LANDVAL"));
+    const impr = num(readAttr(attrs, "IMPVAL"));
+    const tot = num(readAttr(attrs, "TOTTAXVAL"));
+    const assessedUsd =
+      tot != null && tot > 0
+        ? tot
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const yearBuilt = num(readAttr(attrs, "YEARBUILT"));
+    const acres =
+      num(readAttr(attrs, "ACREAGE")) ?? num(readAttr(attrs, "LOTACRES"));
+    const landUseRaw = readAttr(attrs, "GPLANCRT");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: joined?.situs ?? null,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · taxable $${assessedUsd?.toLocaleString() ?? "—"} (Santa Clara city assessed).`
+                : "Santa Clara city TOTTAXVAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.santaclaraca.gov/",
+        imapLabel: parcelId
+          ? `Santa Clara city APN ${parcelId}`
+          : "City of Santa Clara parcels",
+        method:
+          "Address2APN FULLADDR → lat/lng point on GP_new/1; report-point fallback. LANDVAL+IMPVAL+TOTTAXVAL (~27k). City extract; county SCCProperty remains situs-only.",
+        disclaimer:
+          "Santa Clara city LANDVAL/IMPVAL/TOTTAXVAL are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Owner name is not on the city extract.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "City of Santa Clara parcel request failed",
+    };
+  }
+}
+
 const MOBILE_AL_PARCELS_URL =
   "https://maps.cityofmobile.org/arcgis/rest/services/EG_Data_MS/MapServer/1/query";
 const MOBILE_AL_ADDRESS_URL =
@@ -56985,6 +57492,64 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.45));
   if (solanoCaHint) {
     return lookupSolanoCa(input.lat, input.lng, input.address);
+  }
+
+  // Marin incorporated cities before Contra Costa/Alameda: San Rafael sits on the shared bay bbox.
+  const marinCaHint =
+    input.regionCode === "CA" &&
+    (county.includes("MARIN") ||
+      addr.includes("SAN RAFAEL") ||
+      addr.includes("NOVATO") ||
+      addr.includes("MILL VALLEY") ||
+      addr.includes("SAUSALITO") ||
+      addr.includes("LARKSPUR") ||
+      addr.includes("SAN ANSELMO") ||
+      addr.includes("FAIRFAX") ||
+      addr.includes("CORTE MADERA") ||
+      addr.includes("TIBURON") ||
+      addr.includes("BELVEDERE") ||
+      addr.includes("ROSS CA") ||
+      /\b9490[13]\b/.test(addr) ||
+      /\b9492[05]\b/.test(addr) ||
+      /\b9493[09]\b/.test(addr) ||
+      /\b9493[0]\b/.test(addr) ||
+      /\b9493[9]\b/.test(addr) ||
+      /\b9494[1579]\b/.test(addr) ||
+      /\b9495[7]\b/.test(addr) ||
+      /\b9496[05]\b/.test(addr) ||
+      (input.lng >= -122.75 &&
+        input.lng <= -122.4 &&
+        input.lat >= 37.8 &&
+        input.lat <= 38.2));
+  if (marinCaHint) {
+    return lookupMarinCa(input.lat, input.lng, input.address);
+  }
+
+  // City of Santa Clara before any later bay catch-alls.
+  const santaClaraCityCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SANTA CLARA") ||
+      /\b9505[0-4]\b/.test(addr) ||
+      (input.lng >= -122.0 &&
+        input.lng <= -121.92 &&
+        input.lat >= 37.32 &&
+        input.lat <= 37.42));
+  if (santaClaraCityCaHint) {
+    return lookupSantaClaraCityCa(input.lat, input.lng, input.address);
+  }
+
+  // City of San Luis Obispo — city EnerGov extract (county layer remains APN/assmt-only).
+  const sloCityCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SAN LUIS OBISPO") ||
+      /\b9340[1]\b/.test(addr) ||
+      /\b9340[5-6]\b/.test(addr) ||
+      (input.lng >= -120.72 &&
+        input.lng <= -120.6 &&
+        input.lat >= 35.22 &&
+        input.lat <= 35.32));
+  if (sloCityCaHint) {
+    return lookupSloCityCa(input.lat, input.lng, input.address);
   }
 
   const contraCostaCaHint =

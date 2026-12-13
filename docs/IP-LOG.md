@@ -4424,3 +4424,28 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Merced asse
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt assessed $; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin county values not on BaseMap.
+
+## 2026-12-13 — Marin incorporated cities, SLO city, Santa Clara city assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMarinCa` MarinMap CityPolicy layers 1–11 LandValue+ImprovedValue + Owner |
+| `src/lib/data/parcel-tax.ts` | `lookupSloCityCa` EnerGovSLO/7 Owners_land_value+Owners_imp_value + owner/situs |
+| `src/lib/data/parcel-tax.ts` | `lookupSantaClaraCityCa` GP_new/1 LANDVAL+IMPVAL+TOTTAXVAL via Address2APN lat/lng |
+| `src/lib/data/parcel-tax.ts` | Routing: Marin before Contra Costa/Alameda; Santa Clara city and SLO city before bay catch-alls |
+
+### Data-sourcing methods
+- **Marin incorporated:** county BaseMap still owner/situs only. Alternate public `gis.marinpublic.com/.../MarinMap/CityPolicy/MapServer/{1-11}` city parcel layers share Prop_ID/SitusFormatted/Owner/LandValue/ImprovedValue. LandValue>0 counts: Belvedere 940, Corte Madera 3528, Fairfax 2984, Larkspur 4203, Mill Valley 5496, Novato 18083, Ross 903, San Anselmo 4691, San Rafael 16977, Sausalito 3232, Tiburon 3531. Unincorporated Marin still uncovered.
+- **SLO city:** county `assmt` remains APN-like. City `egimpgis.tylertech.com/.../EnerGovSLO/FeatureServer/7` Owners_land_value+Owners_imp_value (~15k) + owner + situs. Address query Owners_situs_no + Owners_situs_st.
+- **Santa Clara city:** county SCCProperty / AGOL parcels still situs-only. City `map.santaclaraca.gov/.../GP_new/MapServer/1` LANDVAL+IMPVAL+TOTTAXVAL (~27k). Parcel layer has no street field; `Address2APNExpanded_ActiveOnly/MapServer/0` FULLADDR → STADLATT/STADLONG then parcel point.
+- Gap hunt: Camden/Alleghany OneMap parval and landval still 0; Mendocino `gis.mendocinocounty.org` DNS fail and AGOL Parcels_Public_ still situs-only.
+
+### Samples
+- Tiburon `28 Marinero Cir` → Prop_ID 058-390-11 Land+Imp 1543680 / owner KRYDER JOHN C &.
+- SLO city `993 Bluebell Way` → land 255000 + imp 130000 / owner Cohen Beverly.
+- Santa Clara city `2958 Chromite Dr` → APN 216-18-039 TOTTAXVAL 64109.
+- Merced `678 W 18th St` still sumTotal 31719345.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 401 / IMPACT absent; Sacramento assessed REST; Humboldt assessed $; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved.
