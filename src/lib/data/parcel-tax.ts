@@ -13243,6 +13243,11 @@ function remainingFlHealthKeyFromAddress(
   if (a.includes("KEY LARGO") || a.includes("ISLAMORADA") || a.includes("KEY WEST")) {
     return "MONROE";
   }
+  if (a.includes("MOUNT DORA") || a.includes("TAVARES") || a.includes("LEESBURG")) {
+    return "LAKE";
+  }
+  if (a.includes("NORTH PORT") || a.includes("VENICE")) return "SARASOTA";
+  if (a.includes("PALMETTO") || a.includes("BRADENTON")) return "MANATEE";
   if (
     a.includes("ATLANTIC BEACH") ||
     a.includes("NEPTUNE BEACH") ||
@@ -13515,9 +13520,30 @@ function remainingFlHealthRecord(
   };
 }
 
+function remainingFlRequestedCity(
+  address: string,
+  countyHint?: string | null,
+): string | null {
+  const hint = (countyHint || "")
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+COUNTY$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (hint) return hint;
+  const city = (address.split(",")[1] || "")
+    .toUpperCase()
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return city || null;
+}
+
 function remainingFlSitusLooksOff(
   record: ParcelTaxRecord,
   address: string,
+  countyHint?: string | null,
 ): boolean {
   const parts = parseStreetParts(address);
   if (!parts) return false;
@@ -13535,18 +13561,37 @@ function remainingFlSitusLooksOff(
   const stem =
     tokens.find((t) => !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t)) ?? tokens[0] ?? "";
   const situsTokens = situs.split(/[^A-Z0-9]+/).filter(Boolean);
-  return Boolean(stem) && !situsTokens.includes(stem);
+  if (Boolean(stem) && !situsTokens.includes(stem)) return true;
+  const dir = tokens.find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const situsDir = situsTokens.find((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  if (dir && situsDir && dir !== situsDir) return true;
+  const city = remainingFlRequestedCity(address, countyHint);
+  const situsCity = (situs.split(",")[1] || "")
+    .replace(/\bFL\b/g, "")
+    .replace(/\b\d{5}(?:-\d{4})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (
+    city &&
+    situsCity &&
+    !situsCity.includes(city) &&
+    !city.includes(situsCity)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function mergeRemainingFlHealth(
   current: ParcelTaxRecord,
   health: ParcelTaxRecord,
   address?: string,
+  countyHint?: string | null,
 ): ParcelTaxRecord {
   if (
     address &&
-    remainingFlSitusLooksOff(current, address) &&
-    !remainingFlSitusLooksOff(health, address)
+    remainingFlSitusLooksOff(current, address, countyHint) &&
+    !remainingFlSitusLooksOff(health, address, countyHint)
   ) {
     return {
       ...health,
@@ -13614,7 +13659,7 @@ async function deepenRemainingFlHealth(
     !result.data ||
     !result.data.ownerName ||
     !result.data.legalDescription ||
-    remainingFlSitusLooksOff(result.data, input.address) ||
+    remainingFlSitusLooksOff(result.data, input.address, input.countyHint) ||
     !(
       (result.data.lastSalePriceUsd != null && result.data.lastSalePriceUsd > 0) ||
       (result.data.priorSaleHistory ?? []).some(
@@ -13637,7 +13682,12 @@ async function deepenRemainingFlHealth(
       data: health,
     };
   }
-  const merged = mergeRemainingFlHealth(result.data, health, input.address);
+  const merged = mergeRemainingFlHealth(
+    result.data,
+    health,
+    input.address,
+    input.countyHint,
+  );
   return {
     ...result,
     status: "ok",
@@ -33093,7 +33143,8 @@ async function lookupParcelTaxAdapters(input: {
 
   // Exact remaining-county hint wins before overlapping metro ZIP/bbox bands.
   if (input.regionCode === "FL") {
-    const remainingKey = remainingFlHealthKey(county);
+    const remainingKey =
+      remainingFlHealthKey(county) ?? remainingFlHealthKeyFromAddress(addr);
     if (remainingKey === "ALACHUA") {
       return lookupAlachuaFl(input.lat, input.lng, input.address);
     }
@@ -33310,9 +33361,16 @@ async function lookupParcelTaxAdapters(input: {
   const sarasotaHint =
     input.regionCode === "FL" &&
     (county.includes("SARASOTA") ||
+      county.includes("NORTH PORT") ||
+      county.includes("VENICE") ||
       addr.includes("SARASOTA") ||
+      addr.includes("NORTH PORT") ||
+      addr.includes("VENICE") ||
       // Downtown Ringling / coastal Sarasota ZIP band often in Justin samples
-      /\b3423[0-9]\b/.test(addr));
+      /\b3423[0-9]\b/.test(addr) ||
+      /\b3427[0-9]\b/.test(addr) ||
+      /\b3428[0-9]\b/.test(addr) ||
+      /\b3429[0-3]\b/.test(addr));
 
   if (sarasotaHint) {
     return lookupSarasota(input.lat, input.lng, input.address);
@@ -33322,8 +33380,8 @@ async function lookupParcelTaxAdapters(input: {
   if (
     input.regionCode === "FL" &&
     input.lng >= -82.65 &&
-    input.lng <= -82.25 &&
-    input.lat >= 27.0 &&
+    input.lng <= -82.05 &&
+    input.lat >= 26.95 &&
     input.lat <= 27.45
   ) {
     return lookupSarasota(input.lat, input.lng, input.address);
@@ -34023,8 +34081,8 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("OCOEE") ||
       addr.includes("WINTER GARDEN") ||
       /\b328[0-9]{2}\b/.test(addr) ||
-      // Orange-only 327xx band (exclude Seminole ZIPs handled above)
-      /\b327(03|12|51|57|68|89|9[0-8])\b/.test(addr) ||
+      // Orange-only 327xx band (exclude Seminole ZIPs and Lake Mount Dora 32757)
+      /\b327(03|12|51|68|89|9[0-8])\b/.test(addr) ||
       // Orange County FL / Orlando metro approx
       (input.lng >= -81.65 &&
         input.lng <= -81.15 &&
@@ -34214,6 +34272,7 @@ async function lookupParcelTaxAdapters(input: {
       addr.includes("MOUNT DORA") ||
       addr.includes("GROVELAND") ||
       /\b347[0-9]{2}\b/.test(addr) ||
+      /\b3275[67]\b/.test(addr) ||
       // Lake County FL approx bbox
       (input.lng >= -81.95 &&
         input.lng <= -81.35 &&
