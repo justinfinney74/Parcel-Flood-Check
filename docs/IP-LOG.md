@@ -4708,3 +4708,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Vilas County parcel maps page.
+
+## 2026-12-13 — Langlade County WI Parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLangladeWi` statewide WI parcels CONAME=LANGLADE; ESTFMKVALUE + CNTASSDVALUE; routing before Vilas/Forest |
+
+### Data-sourcing methods
+- AGOL Wisconsin_Statewide_Parcels_DB FeatureServer/0 filtered CONAME='LANGLADE' — ADDNUM+STREETNAME / SITEADRESS then envelope/point with CONAME gate; ESTFMKVALUE + CNTASSDVALUE. Sale $ N/A.
+- Smoke: 1028 2nd Ave, Antigo WI 54409 → PARCELID 2010007, ESTFMKVALUE $190,700, CNTASSDVALUE $189,300, owner JOHN W LEVEQUE; VALERIE L LEVEQUE. Vilas/Forest protects still green. Douglas Omaha NE re-smoked green (26170 West Dodge Rd → TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline ESTFMKVALUE; disclose CNTASSDVALUE + sale $ N/A. iMap deep-link to Langlade County Beacon public map.
