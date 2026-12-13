@@ -48350,6 +48350,191 @@ async function lookupMilpitasCa(
   }
 }
 
+/** Morgan Hill / San Martin CA — Parcels_MorganHillPD LAND+IMPROVE/STRUCTURE. */
+const MORGAN_HILL_CA_PARCELS_URL =
+  "https://services5.arcgis.com/j3zjI85whGYUH0pL/arcgis/rest/services/Parcels_MorganHillPD/FeatureServer/0/query";
+const MORGAN_HILL_CA_OUT_FIELDS =
+  "APN,ASSESSEE,LAND,IMPROVE,STRUCTURE,SITUS_NUM,SITUS_DIR,SITUS_STRE,SITUS_TYPE,SITUS_CITY,SITUS_ZIP,YEAR_BUILT,TR_DATE,DOC_NO,ADDRESS,JURISDICT,ACRES,BLD_SQFT,USE_CODE";
+
+function morganHillCaScore(attrs: Record<string, unknown>): number {
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVE")) ?? 0;
+  const structure = num(readAttr(attrs, "STRUCTURE")) ?? 0;
+  return land + Math.max(impr, structure);
+}
+
+function morganHillCaDate(raw: unknown): string | null {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    return sanJoseCaDate(String(Math.trunc(raw)));
+  }
+  return sanJoseCaDate(raw);
+}
+
+async function lookupMorganHillCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Morgan Hill CA Parcels_MorganHillPD (LAND+IMPROVE/STRUCTURE + ASSESSEE)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numVal = parts ? Number(parts.num) : NaN;
+    let attrs =
+      parts && stem && Number.isFinite(numVal)
+        ? await queryArcgisWhereBest(
+            MORGAN_HILL_CA_PARCELS_URL,
+            `SITUS_NUM=${numVal} AND UPPER(SITUS_STRE) LIKE '%${stem}%'`,
+            MORGAN_HILL_CA_OUT_FIELDS,
+            morganHillCaScore,
+          )
+        : null;
+    if (!attrs || morganHillCaScore(attrs) <= 0) {
+      const fallback =
+        parts && stem
+          ? await queryArcgisWhereBest(
+              MORGAN_HILL_CA_PARCELS_URL,
+              `UPPER(ADDRESS) LIKE '${String(parts.num).replace(/'/g, "''")}%${stem}%'`,
+              MORGAN_HILL_CA_OUT_FIELDS,
+              morganHillCaScore,
+            )
+          : null;
+      if (
+        fallback &&
+        morganHillCaScore(fallback) > morganHillCaScore(attrs ?? {})
+      ) {
+        attrs = fallback;
+      }
+    }
+    if (!attrs || morganHillCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        MORGAN_HILL_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && morganHillCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Morgan Hill / San Martin parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPROVE"));
+    const structure = num(readAttr(attrs, "STRUCTURE"));
+    const imprUse =
+      impr != null || structure != null
+        ? Math.max(impr ?? 0, structure ?? 0)
+        : null;
+    const assessedUsd =
+      land != null || imprUse != null ? (land ?? 0) + (imprUse ?? 0) : null;
+    const situs =
+      [
+        readAttr(attrs, "ADDRESS"),
+        readAttr(attrs, "SITUS_CITY"),
+        readAttr(attrs, "SITUS_ZIP"),
+      ]
+        .map((v) => (v != null ? String(v).trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const living = num(readAttr(attrs, "BLD_SQFT"));
+    const acres = num(readAttr(attrs, "ACRES"));
+    const saleDate = morganHillCaDate(readAttr(attrs, "TR_DATE"));
+    const deedRaw = readAttr(attrs, "DOC_NO");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || imprUse != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${imprUse?.toLocaleString() ?? "—"} · sum $${assessedUsd?.toLocaleString() ?? "—"} (Morgan Hill area assessed).`
+                : "Morgan Hill LAND+IMPROVE — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yearBuilt != null && yearBuilt > 0 ? yearBuilt : null,
+        livingAreaSqft: living != null && living > 0 ? living : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://morganhill.ca.gov/",
+        imapLabel: parcelId
+          ? `Morgan Hill APN ${parcelId}`
+          : "Morgan Hill area parcels",
+        method:
+          "SITUS_NUM+SITUS_STRE then ADDRESS / valued point on Parcels_MorganHillPD/0 — LAND+IMPROVE/STRUCTURE (~15.5k Morgan Hill + ~1.7k San Martin Land>0). Gilroy city is not on this extract.",
+        disclaimer:
+          "Morgan Hill area LAND/IMPROVE/STRUCTURE are Prop 13 assessed amounts for tax education — not a listing price or insurance quote. Coverage is Morgan Hill, San Martin, and nearby unincorporated south county on this extract.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory:
+          deedRaw != null && String(deedRaw).trim()
+            ? [
+                {
+                  id: `morgan-hill-ca-${parcelId ?? "na"}-${String(deedRaw).trim()}`,
+                  dateLabel: saleDate,
+                  amountUsd: null,
+                  grantor: null,
+                  grantee: null,
+                  deedRef: String(deedRaw).trim(),
+                  source,
+                },
+              ]
+            : [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Morgan Hill CA parcel request failed",
+    };
+  }
+}
+
 /** Mariposa County CA — Parcels_with_Value Land+Homesite+Structure. */
 const MARIPOSA_CA_PARCELS_URL =
   "https://services2.arcgis.com/wEula7SYiezXcdRv/arcgis/rest/services/Parcels_with_Value/FeatureServer/0/query";
@@ -58799,6 +58984,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.48));
   if (milpitasCaHint) {
     return lookupMilpitasCa(input.lat, input.lng, input.address);
+  }
+
+  // Morgan Hill / San Martin after San Jose: south-county 95037/95046.
+  const morganHillCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("MORGAN HILL") ||
+      addr.includes("SAN MARTIN") ||
+      /\b9503[78]\b/.test(addr) ||
+      /\b95046\b/.test(addr) ||
+      (!addr.includes("GILROY") &&
+        !addr.includes("SAN JOSE") &&
+        !/\b9502[0]\b/.test(addr) &&
+        !/\b951[0-9]{2}\b/.test(addr) &&
+        input.lng >= -121.75 &&
+        input.lng <= -121.55 &&
+        input.lat >= 37.05 &&
+        input.lat <= 37.22));
+  if (morganHillCaHint) {
+    return lookupMorganHillCa(input.lat, input.lng, input.address);
   }
 
   // City of San Luis Obispo — city EnerGov extract (county layer remains APN/assmt-only).

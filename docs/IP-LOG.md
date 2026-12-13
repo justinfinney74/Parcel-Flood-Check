@@ -4537,3 +4537,23 @@ Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt ou
 
 ### Still blocked
 Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Mendocino county host unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
+
+## 2026-12-13 — Morgan Hill / San Martin assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMorganHillCa` Parcels_MorganHillPD LAND+IMPROVE/STRUCTURE + ASSESSEE |
+| `src/lib/data/parcel-tax.ts` | Routing: Morgan Hill / San Martin after San Jose, Campbell, and Milpitas |
+
+### Data-sourcing methods
+- Public `services5.arcgis.com/j3zjI85whGYUH0pL/.../Parcels_MorganHillPD/FeatureServer/0` publishes LAND+IMPROVE+STRUCTURE+ASSESSEE. Situs-city Land>0: Morgan Hill 15,462; San Martin 1,703; Gilroy only 2. SITUS_NUM+SITUS_STRE then ADDRESS / valued point. TR_DATE is YYYYMMDD numeric.
+- Gap hunt: Eureka OpenGov/32 remains Eureka-centric (16,287 Eureka of 17,013 Land>0; Arcata only 4). Arcata Parcel_Public owner/situs only. Santa Clara AGOL parcels situs-only. Sacramento SacCounty_TRL_Parcels is business-license, not assessed. Gilroy Streetlogix MapServer not started. Morgan Hill city hall sample is exempt $0; residential samples used instead.
+
+### Samples
+- Morgan Hill `55 Tennant Ave` → APN 81704070 Land 211946 + Imp 383886 = 595832 / owner Tennant Avenue LLC.
+- San Martin `50 Roosevelt Ave` → APN 77909047 Land 328093 + Imp 105754 = 433847 / owner Siboldi Carmela Trustee.
+- Gilroy `100 E 10th St` stays skipped; Campbell / San Jose smokes still route to prior adapters.
+
+### Still blocked
+Camden/Alleghany NC assessed; Knox TN 403; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 500; San Mateo LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; Mendocino unresolved; Kings/Mono/Lassen/Palo Alto/Cupertino/Mountain View assessed REST missing.
