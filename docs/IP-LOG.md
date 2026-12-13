@@ -5320,3 +5320,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTAPR1; disclose 40% assessed CNTASSDVAL.
+
+## 2026-12-13 — St. Louis County MO parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupStLouisMo` TOTAPVAL + TOTASSMT; Florissant/Chesterfield routing before Jackson MO default |
+
+### Data-sourcing methods
+- St. Louis County Parcels_WGS84_Pictometry FeatureServer/4 — PROP_ADRNUM+PROP_ADD then envelope/point; TOTAPVAL appraisal, TOTASSMT assessed, owner. Sale $ N/A.
+- Smoke: 2377 Farflung Dr, Florissant MO 63031 → LOCATOR 05K210103, TOTAPVAL $144,100, TOTASSMT $27,380, owner NEW RESIDENTIAL BORROWER 2022 SFR2 LLC. Jackson KC and Belton protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline TOTAPVAL; disclose TOTASSMT assessed fraction.
