@@ -4918,3 +4918,26 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino assessed REST missing; Gilroy; Watsonville downtown; Narragansett townwide assessed REST missing; Pawtucket citywide assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Los Gatos ParcelsWeb assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLosGatosCa` public Los Gatos ParcelsWeb LAND+IMPROVEMENT+NetAssessedValue+ASSESSEE |
+| `src/lib/data/parcel-tax.ts` | Los Gatos routing before the Campbell west-valley extract |
+
+### Data-sourcing methods
+- Public AGOL `services3.arcgis.com/JAU7IM34hqT9y9ew/.../Parcels/FeatureServer/0` publishes LAND, IMPROVEMENT, NetAssessedValue, ASSESSEE, SiteAddressFull, SITUS_HOUSE_NBR, SITUS_STREET_NAM, SITUS_CITY_NAME, YEAR_BUILT, TOTAL_SQ_FOOTAGE, and PARCEL_IN_ACRES. Count 18,993. LAND>0: 17,927. Los Gatos LAND>0: 12,498. The same extract also has partial Campbell, Saratoga, Monte Sereno, and San Jose fringe rows; those cities stay on their existing adapters.
+- Address query requires exact house number, street stem, and Los Gatos city. Point fallback is kept only when situs still matches. Sale price is not on the extract.
+- Campbell ParcelsPublic previously returned unavailable for Los Gatos `110 E Main St`. The town extract now returns that town-owned parcel with a zero assessed amount.
+- Watchdog check: board not idle. Running sidecars included this PR3 hunt, Plains metro, Nationwide WI assessor hunt, and Florida prior-sale sweep. No relaunch.
+- Retry gaps: Ventura parcel query still 500. Sacramento assessed REST still missing; the Sacramento County open-data hit is a county demographic polygon, and Assessed_Parcels_2_view is APN-only. Kings County GIS host still fails DNS. Foster City hosts still fail DNS.
+
+### Samples
+- `353 Market St, Los Gatos, CA 95032` → APN 40608027 / net 2225000 / BOEHNLEIN ANNA AND WOOLSON HARRISON.
+- `14135 Capri Dr, Los Gatos, CA 95032` → APN 40608015 / net 2043869.
+- `110 E Main St, Los Gatos, CA 95030` → APN 52934108 / owner LOS GATOS TOWN OF / assessed amount not published.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino citywide assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

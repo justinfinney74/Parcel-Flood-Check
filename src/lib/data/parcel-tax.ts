@@ -50648,6 +50648,187 @@ function campbellCaScore(attrs: Record<string, unknown>): number {
   return Math.max(tot, land + Math.max(impr, structure));
 }
 
+/** Los Gatos CA — town ParcelsWeb LAND+IMPROVEMENT+NetAssessedValue+ASSESSEE. */
+const LOS_GATOS_CA_PARCELS_URL =
+  "https://services3.arcgis.com/JAU7IM34hqT9y9ew/arcgis/rest/services/Parcels/FeatureServer/0/query";
+const LOS_GATOS_CA_OUT_FIELDS =
+  "APN,SiteAddressFull,SITUS_HOUSE_NBR,SITUS_STREET_NAM,SITUS_CITY_NAME,SITUS_ZIP_CODE,LAND,IMPROVEMENT,NetAssessedValue,ASSESSEE,YEAR_BUILT,TOTAL_SQ_FOOTAGE,PARCEL_IN_ACRES,LandUsedescription";
+
+function losGatosCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NetAssessedValue")) ?? 0;
+  const land = num(readAttr(attrs, "LAND")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENT")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+function losGatosCaStem(address: string, partsName: string): string {
+  const street = address.split(",")[0]?.toUpperCase() ?? "";
+  if (/\bSOUTH\b/.test(street) && (partsName === "S" || partsName.startsWith("S "))) return "SOUTH";
+  if (/\bNORTH\b/.test(street) && (partsName === "N" || partsName.startsWith("N "))) return "NORTH";
+  if (/\bEAST\b/.test(street) && (partsName === "E" || partsName.startsWith("E "))) return "EAST";
+  if (/\bWEST\b/.test(street) && (partsName === "W" || partsName.startsWith("W "))) return "WEST";
+  return streetStem(partsName);
+}
+
+function losGatosCaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  stem: string,
+): boolean {
+  const situsNum = String(readAttr(attrs, "SITUS_HOUSE_NBR") ?? "").trim();
+  const street = String(readAttr(attrs, "SITUS_STREET_NAM") ?? "").toUpperCase();
+  const full = String(readAttr(attrs, "SiteAddressFull") ?? "").toUpperCase();
+  const city = String(readAttr(attrs, "SITUS_CITY_NAME") ?? "").toUpperCase();
+  if (numStr && situsNum !== numStr) return false;
+  if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+    return false;
+  }
+  if (city && city !== "LOS GATOS") return false;
+  return true;
+}
+
+async function lookupLosGatosCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Town of Los Gatos CA ParcelsWeb (LAND+IMPROVEMENT+NetAssessedValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts
+      ? losGatosCaStem(address, parts.name).replace(/'/g, "''")
+      : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            LOS_GATOS_CA_PARCELS_URL,
+            `SITUS_HOUSE_NBR=${numStr} AND UPPER(SITUS_STREET_NAM) LIKE '%${stem}%' AND UPPER(SITUS_CITY_NAME)='LOS GATOS'`,
+            LOS_GATOS_CA_OUT_FIELDS,
+            losGatosCaScore,
+          )
+        : null;
+    if (attrs && !losGatosCaMatches(attrs, numStr, stem)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LOS_GATOS_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || losGatosCaMatches(pointAttrs, numStr, stem))) {
+        attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Los Gatos CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT"));
+    const net = num(readAttr(attrs, "NetAssessedValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const zipRaw = readAttr(attrs, "SITUS_ZIP_CODE");
+    const situs =
+      [
+        readAttr(attrs, "SiteAddressFull"),
+        "Los Gatos",
+        zipRaw != null && String(zipRaw).trim() && String(zipRaw).trim() !== "0"
+          ? String(zipRaw).trim()
+          : null,
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOTAL_SQ_FOOTAGE"));
+    const acres = num(readAttr(attrs, "PARCEL_IN_ACRES"));
+    const landUseRaw = readAttr(attrs, "LandUsedescription");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Los Gatos assessed).`
+                : "Los Gatos NetAssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.losgatosca.gov/",
+        imapLabel: parcelId
+          ? `Los Gatos APN ${parcelId}`
+          : "Los Gatos assessor parcels",
+        method:
+          "Exact SITUS_HOUSE_NBR plus street stem, city-filtered to Los Gatos, then point fallback only if situs matches. LAND+IMPROVEMENT+NetAssessedValue + ASSESSEE. Los Gatos LAND>0 12,498 of the town extract. Sale price is not on the extract.",
+        disclaimer:
+          "Los Gatos assessed values are Prop 13 public records for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Los Gatos CA parcel request failed",
+    };
+  }
+}
+
 async function lookupCampbellCa(
   lat: number,
   lng: number,
@@ -62748,6 +62929,18 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.47));
   if (sanJoseCaHint) {
     return lookupSanJoseCa(input.lat, input.lng, input.address);
+  }
+
+  // Los Gatos town extract before the Campbell west-valley layer, which only partially covers Los Gatos.
+  const losGatosCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("LOS GATOS") ||
+      /\b95030\b/.test(addr) ||
+      /\b95032\b/.test(addr));
+  if (losGatosCaHint) {
+    const losGatos = await lookupLosGatosCa(input.lat, input.lng, input.address);
+    if (losGatos.status === "ok") return losGatos;
+    return lookupCampbellCa(input.lat, input.lng, input.address);
   }
 
   // West-valley cities after San Jose: Campbell extract covers Campbell/Los Gatos/Saratoga/Monte Sereno.
