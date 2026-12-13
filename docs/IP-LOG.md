@@ -5814,3 +5814,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hampton TotVal1.
+
+## 2026-12-13 — Suffolk VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSuffolkVa` Total_Value + sale; Suffolk routing before Chesapeake |
+
+### Data-sourcing methods
+- Suffolk Parcels_Owners MapServer/0 joined land book — street number + name then envelope/point. Total_Value, land/improvement, owner, sale date, consideration, book/page, year built.
+- Smoke: 9164 Wigneil St → GPIN 0479-38-1829, Total_Value **$1,481,300**, owner MARTIN BRIAN H & M CAROLINE TR. Chesapeake and Norfolk protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+- Portsmouth ParcelsEPL query returned HTTP 500 and was not shipped.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Suffolk Total_Value.

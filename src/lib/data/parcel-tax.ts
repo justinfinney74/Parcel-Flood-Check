@@ -54996,6 +54996,193 @@ async function lookupHamptonVa(
 }
 
 
+/** Suffolk VA parcels joined to land book — Total_Value. */
+const SUFFOLK_VA_PARCELS_URL =
+  "https://suffolkgis.suffolk-va.net/hosting/rest/services/Parcel_Viewer/Parcels_Owners/MapServer/0/query";
+const SUFFOLK_VA_OUT_FIELDS =
+  "DBO.Parcels_Approved.GPIN,DBO.Parcels_Approved.NTI_STREETNUMBER,DBO.Parcels_Approved.NTI_STREETDIRECTION,DBO.Parcels_Approved.NTI_STREETNAME,DBO.Parcels_Approved.NTI_STREETMD,DBO.Parcels_Approved.NTI_ACREAGE,DBO.V_PARCEL_LANDBOOK.Owner,DBO.V_PARCEL_LANDBOOK.Value___Land,DBO.V_PARCEL_LANDBOOK.Improvement_Value,DBO.V_PARCEL_LANDBOOK.Total_Value,DBO.V_PARCEL_LANDBOOK.Consideration,DBO.V_PARCEL_LANDBOOK.SaleDate,DBO.V_PARCEL_LANDBOOK.Book,DBO.V_PARCEL_LANDBOOK.Page,DBO.V_PARCEL_LANDBOOK.YearStructBuilt,DBO.V_PARCEL_LANDBOOK.building_use";
+
+function suffolkAttr(attrs: Record<string, unknown>, key: string): unknown {
+  return readAttr(attrs, key) ?? attrs[key];
+}
+
+async function querySuffolkVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(SUFFOLK_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `DBO.Parcels_Approved.NTI_STREETNUMBER='${parts.num}' AND UPPER(DBO.Parcels_Approved.NTI_STREETNAME) LIKE '%${stem}%' AND DBO.V_PARCEL_LANDBOOK.Total_Value>0`,
+  );
+  url.searchParams.set("outFields", SUFFOLK_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupSuffolkVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Suffolk VA parcels (Total_Value)";
+  try {
+    const attrs =
+      (await querySuffolkVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        SUFFOLK_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: SUFFOLK_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        SUFFOLK_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs
+      ? num(suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.Total_Value"))
+      : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Suffolk VA parcel matched this address/point.",
+      };
+    }
+    const pin = suffolkAttr(attrs, "DBO.Parcels_Approved.GPIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const house = suffolkAttr(attrs, "DBO.Parcels_Approved.NTI_STREETNUMBER");
+    const street = [
+      suffolkAttr(attrs, "DBO.Parcels_Approved.NTI_STREETDIRECTION"),
+      suffolkAttr(attrs, "DBO.Parcels_Approved.NTI_STREETNAME"),
+      suffolkAttr(attrs, "DBO.Parcels_Approved.NTI_STREETMD"),
+    ]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const marketUsd = Math.round(total);
+    const ownerRaw = suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.Owner");
+    const owner =
+      ownerRaw != null && String(ownerRaw).trim().length >= 2
+        ? String(ownerRaw).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.Consideration"));
+    const saleDateRaw = suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.SaleDate");
+    const saleDate =
+      saleDateRaw != null && String(saleDateRaw).trim()
+        ? String(saleDateRaw).trim().slice(0, 10)
+        : null;
+    const book = suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.Book");
+    const page = suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.Page");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "suffolk-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Suffolk SaleDate / Consideration / Book-Page",
+            },
+          ]
+        : [];
+    const acres = num(suffolkAttr(attrs, "DBO.Parcels_Approved.NTI_ACREAGE"));
+    const yb = num(suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.YearStructBuilt"));
+    const use = suffolkAttr(attrs, "DBO.V_PARCEL_LANDBOOK.building_use");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Suffolk",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          house != null || street
+            ? `${house != null ? String(house).trim() : ""} ${street}`.replace(/\s+/g, " ").trim() +
+              ", SUFFOLK, VA"
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Suffolk Total_Value — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.suffolkva.us/170/Real-Estate-Assessor",
+        imapLabel: idStr ? `Suffolk parcel ${idStr}` : "Suffolk Real Estate Assessor",
+        method:
+          "Address then envelope/point on Parcels_Owners MapServer/0 joined land book (Total_Value).",
+        disclaimer:
+          "Suffolk assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Suffolk Real Estate Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Suffolk VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -66877,6 +67064,27 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("VIRGINIA BEACH")));
   if (norfolkVaHint) {
     return lookupNorfolkVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Suffolk VA before Chesapeake / Norfolk. Independent city.
+  const suffolkVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("SUFFOLK") ||
+      addr.includes("SUFFOLK") ||
+      /\b2343[2-9]\b/.test(addr) ||
+      (input.lng >= -76.75 &&
+        input.lng <= -76.35 &&
+        input.lat >= 36.6 &&
+        input.lat <= 36.95 &&
+        !county.includes("CHESAPEAKE") &&
+        !county.includes("PORTSMOUTH") &&
+        !county.includes("ISLE OF WIGHT") &&
+        !addr.includes("CHESAPEAKE") &&
+        !addr.includes("PORTSMOUTH") &&
+        !addr.includes("SMITHFIELD")));
+  if (suffolkVaHint) {
+    return lookupSuffolkVa(input.lat, input.lng, input.address);
   }
 
 
