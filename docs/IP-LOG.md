@@ -4941,3 +4941,26 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino citywide assessed REST missing; Gilroy; Watsonville downtown; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.
+
+## 2026-12-13 — Monte Sereno ParcelsWeb assessed unlock
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMonteSerenoCa` same Los Gatos ParcelsWeb extract, city-filtered to Monte Sereno |
+| `src/lib/data/parcel-tax.ts` | Monte Sereno routing before Los Gatos; zip 95030 tries Monte Sereno after a Los Gatos miss |
+
+### Data-sourcing methods
+- The Los Gatos public ParcelsWeb extract also publishes Monte Sereno rows. Count 1,308. LAND>0: 1,301. Saratoga and Campbell coverage on this extract remains partial, so those cities stay on the Campbell adapter.
+- Address query requires exact house number, street stem, and Monte Sereno city. Point fallback is kept only when situs still matches.
+- Zip 95030 is shared by Los Gatos and Monte Sereno. Named Monte Sereno routes first. A 95030 Los Gatos miss then tries Monte Sereno before Campbell.
+- Santa Cruz County `Assessor_Parcels`, `Real_Property_Parcels`, and `PublicOption_Parcels` remain owner/situs/use only and do not publish assessed dollars. Watsonville downtown stays uncovered for values.
+
+### Samples
+- `18726 Austin Way, Monte Sereno, CA 95030` → APN 39708087 / net 1467741 / SALVATORE WAYNE AND STELLA.
+- `15561 Quito Rd, Monte Sereno, CA 95030` → APN 39708009 / net 3693544.
+- `18041 Saratoga Los Gatos Rd, Monte Sereno` → APN 41017095 / owner MONTE SERENO CITY OF / assessed amount not published.
+- Los Gatos `353 Market St` still returns 2225000.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; San Mateo countywide LANDVALUE missing; Palo Alto city GIS TLS verification failure; downtown Palo Alto/Mountain View/Cupertino citywide assessed REST missing; Gilroy; Watsonville downtown; Santa Cruz County assessed REST missing; San Benito TLS timeout; Pismo Beach TLS timeout; Mono/Lassen LAND_VAL empty; Kings official assessed REST missing.

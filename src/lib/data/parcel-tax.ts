@@ -50687,6 +50687,160 @@ function losGatosCaMatches(
   return true;
 }
 
+async function lookupMonteSerenoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Monte Sereno CA ParcelsWeb (LAND+IMPROVEMENT+NetAssessedValue)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts
+      ? losGatosCaStem(address, parts.name).replace(/'/g, "''")
+      : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    const matches = (row: Record<string, unknown>): boolean => {
+      const situsNum = String(readAttr(row, "SITUS_HOUSE_NBR") ?? "").trim();
+      const street = String(readAttr(row, "SITUS_STREET_NAM") ?? "").toUpperCase();
+      const full = String(readAttr(row, "SiteAddressFull") ?? "").toUpperCase();
+      const city = String(readAttr(row, "SITUS_CITY_NAME") ?? "").toUpperCase();
+      if (numStr && situsNum !== numStr) return false;
+      if (stem && !street.includes(stem.toUpperCase()) && !full.includes(stem.toUpperCase())) {
+        return false;
+      }
+      if (city && city !== "MONTE SERENO") return false;
+      return true;
+    };
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            LOS_GATOS_CA_PARCELS_URL,
+            `SITUS_HOUSE_NBR=${numStr} AND UPPER(SITUS_STREET_NAM) LIKE '%${stem}%' AND UPPER(SITUS_CITY_NAME)='MONTE SERENO'`,
+            LOS_GATOS_CA_OUT_FIELDS,
+            losGatosCaScore,
+          )
+        : null;
+    if (attrs && !matches(attrs)) attrs = null;
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LOS_GATOS_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || matches(pointAttrs))) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Monte Sereno CA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT"));
+    const net = num(readAttr(attrs, "NetAssessedValue"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const zipRaw = readAttr(attrs, "SITUS_ZIP_CODE");
+    const situs =
+      [
+        readAttr(attrs, "SiteAddressFull"),
+        "Monte Sereno",
+        zipRaw != null && String(zipRaw).trim() && String(zipRaw).trim() !== "0"
+          ? String(zipRaw).trim()
+          : null,
+      ]
+        .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+        .filter(Boolean)
+        .join(", ") || null;
+    const ownerRaw = readAttr(attrs, "ASSESSEE");
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "TOTAL_SQ_FOOTAGE"));
+    const acres = num(readAttr(attrs, "PARCEL_IN_ACRES"));
+    const landUseRaw = readAttr(attrs, "LandUsedescription");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Santa Clara",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Monte Sereno assessed).`
+                : "Monte Sereno NetAssessedValue — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.montesereno.org/",
+        imapLabel: parcelId
+          ? `Monte Sereno APN ${parcelId}`
+          : "Monte Sereno assessor parcels",
+        method:
+          "Exact SITUS_HOUSE_NBR plus street stem, city-filtered to Monte Sereno, then point fallback only if situs matches. LAND+IMPROVEMENT+NetAssessedValue + ASSESSEE on the same ParcelsWeb extract used for Los Gatos. Monte Sereno LAND>0 1,301 of 1,308.",
+        disclaimer:
+          "Monte Sereno assessed values are Prop 13 public records for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).trim()
+            : pickOwnerName(attrs),
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Monte Sereno CA parcel request failed",
+    };
+  }
+}
+
 async function lookupLosGatosCa(
   lat: number,
   lng: number,
@@ -62931,6 +63085,15 @@ async function lookupParcelTaxAdapters(input: {
     return lookupSanJoseCa(input.lat, input.lng, input.address);
   }
 
+  // Monte Sereno shares the Los Gatos ParcelsWeb extract and zip 95030.
+  const monteSerenoCaHint =
+    input.regionCode === "CA" && addr.includes("MONTE SERENO");
+  if (monteSerenoCaHint) {
+    const monte = await lookupMonteSerenoCa(input.lat, input.lng, input.address);
+    if (monte.status === "ok") return monte;
+    return lookupCampbellCa(input.lat, input.lng, input.address);
+  }
+
   // Los Gatos town extract before the Campbell west-valley layer, which only partially covers Los Gatos.
   const losGatosCaHint =
     input.regionCode === "CA" &&
@@ -62940,6 +63103,10 @@ async function lookupParcelTaxAdapters(input: {
   if (losGatosCaHint) {
     const losGatos = await lookupLosGatosCa(input.lat, input.lng, input.address);
     if (losGatos.status === "ok") return losGatos;
+    if (/\b95030\b/.test(addr)) {
+      const monte = await lookupMonteSerenoCa(input.lat, input.lng, input.address);
+      if (monte.status === "ok") return monte;
+    }
     return lookupCampbellCa(input.lat, input.lng, input.address);
   }
 
