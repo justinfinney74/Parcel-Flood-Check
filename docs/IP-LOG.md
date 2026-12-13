@@ -5422,3 +5422,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Virginia Beach assessed sum; disclose missing owner names.
+
+## 2026-12-13 — Hamilton County TN parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupHamiltonTn` APPVALUE + ASSVALUE + SALE1; Chattanooga routing before Nashville |
+
+### Data-sourcing methods
+- Hamilton GIS Parcels MapServer/0 — ADDRESS then envelope/point; APPVALUE headline, ASSVALUE, owner, last sale book/page/consideration.
+- Smoke: 1222 E 38th St, Chattanooga TN 37407 → GISLINK 033167D F 01100, APPVALUE $1,317,700, ASSVALUE $527,080, owner MAUGHON CHRISTOPHER S. Nashville Davidson and Washington/Johnson City protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Hamilton APPVALUE; disclose ASSVALUE assessed fraction.
