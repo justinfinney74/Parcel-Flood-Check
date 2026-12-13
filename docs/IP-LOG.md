@@ -5541,3 +5541,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Prop 13 assessed sum; disclose missing situs/owner.
+
+## 2026-12-13 — Chesterfield County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupChesterfieldVa` TotalAssessment + sale; Chester/Midlothian routing before Henrico |
+
+### Data-sourcing methods
+- Chesterfield Cadastral_ProdA FeatureServer/3 ParcelsEnriched — Address then envelope/point; TotalAssessment, owner, sale date/price, year built, living area, deed book/page.
+- Smoke: 12000 Taylor Rd, Chesterfield VA 23838 → GPIN 6976465832, TotalAssessment $616,200, owner SCOTT CARROLL T & ALEXANDRA A. Henrico Glen Allen and Fairfax Annandale protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Chesterfield TotalAssessment.
