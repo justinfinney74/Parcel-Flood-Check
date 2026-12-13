@@ -54821,6 +54821,181 @@ async function lookupNewportNewsVa(
 }
 
 
+/** Hampton VA HRPDC 2026 parcels — TotVal1_Int. */
+const HAMPTON_VA_PARCELS_URL =
+  "https://webgis3.hampton.gov/server/rest/services/Web/HRPDC_2026/MapServer/0/query";
+const HAMPTON_VA_OUT_FIELDS =
+  "SDE.PropertyPolygons.LRSNTXT,SDE.PropertyPolygons.SITUS,SDE.RealMaster.GPIN,SDE.RealMaster.LocAddr,SDE.RealMaster.LocZip,SDE.RealMaster.Owner1,SDE.RealMaster.Owner2,SDE.RealMaster.LandVal1_Int,SDE.RealMaster.DwlgVal1_Int,SDE.RealMaster.TotVal1_Int";
+
+function hamptonAttr(
+  attrs: Record<string, unknown>,
+  key: string,
+): unknown {
+  return readAttr(attrs, key) ?? attrs[key];
+}
+
+async function queryHamptonVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(HAMPTON_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SDE.RealMaster.LocAddr) LIKE '${parts.num}%${stem}%' AND SDE.RealMaster.TotVal1_Int>0`,
+  );
+  url.searchParams.set("outFields", HAMPTON_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupHamptonVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Hampton VA parcels (TotVal1_Int)";
+  try {
+    const attrs =
+      (await queryHamptonVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        HAMPTON_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: HAMPTON_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        HAMPTON_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs
+      ? num(hamptonAttr(attrs, "SDE.RealMaster.TotVal1_Int"))
+      : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Hampton VA parcel matched this address/point.",
+      };
+    }
+    const gpin = hamptonAttr(attrs, "SDE.RealMaster.GPIN");
+    const lrsn = hamptonAttr(attrs, "SDE.PropertyPolygons.LRSNTXT");
+    const pin =
+      gpin != null && String(gpin).trim()
+        ? gpin
+        : lrsn;
+    const idStr = pin != null && String(pin).trim() ? String(pin).trim() : null;
+    const site =
+      hamptonAttr(attrs, "SDE.RealMaster.LocAddr") ??
+      hamptonAttr(attrs, "SDE.PropertyPolygons.SITUS");
+    const zip = hamptonAttr(attrs, "SDE.RealMaster.LocZip");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [
+      hamptonAttr(attrs, "SDE.RealMaster.Owner1"),
+      hamptonAttr(attrs, "SDE.RealMaster.Owner2"),
+    ]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Hampton",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, HAMPTON, VA${
+                zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""
+              }`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Hampton TotVal1 — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://hampton.gov/168/Assessor",
+        imapLabel: idStr ? `Hampton parcel ${idStr}` : "Hampton Assessor",
+        method:
+          "Address then envelope/point on HRPDC_2026 MapServer/0 (TotVal1_Int).",
+        disclaimer:
+          "Hampton assessed values are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Hampton Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: owner
+          ? [
+              {
+                id: "hampton-va-owner",
+                dateLabel: null,
+                amountUsd: null,
+                grantor: null,
+                grantee: owner,
+                deedRef: null,
+                source: "Hampton Owner1 / Owner2",
+              },
+            ]
+          : [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Hampton VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -66632,6 +66807,25 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("WILLIAMSBURG CITY")));
   if (jamesCityVaHint) {
     return lookupJamesCityVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Hampton VA before Newport News / Norfolk. Independent city.
+  const hamptonVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("HAMPTON") ||
+      addr.includes("HAMPTON") ||
+      /\b2366[1-9]\b/.test(addr) ||
+      (input.lng >= -76.42 &&
+        input.lng <= -76.22 &&
+        input.lat >= 36.97 &&
+        input.lat <= 37.12 &&
+        !county.includes("NEWPORT NEWS") &&
+        !county.includes("NORFOLK") &&
+        !addr.includes("NEWPORT NEWS") &&
+        !addr.includes("NORFOLK")));
+  if (hamptonVaHint) {
+    return lookupHamptonVa(input.lat, input.lng, input.address);
   }
 
 
