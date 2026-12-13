@@ -50825,6 +50825,104 @@ async function lookupLangladeWi(
   });
 }
 
+/** ---- Wave28: Ashland·Buffalo·Burnett·Crawford·Iron·Marquette WI ---- */
+
+async function lookupAshlandWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Ashland",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Ashland County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.ashland.wi.us/",
+    coname: "ASHLAND",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupBuffaloWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Buffalo",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Buffalo County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.buffalocounty.com/",
+    coname: "BUFFALO",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupBurnettWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Burnett",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Burnett County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.burnettcounty.com/",
+    coname: "BURNETT",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupCrawfordWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Crawford",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Crawford County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.crawfordcountywi.org/",
+    coname: "CRAWFORD",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupIronWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Iron",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Iron County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.iron.wi.gov/",
+    coname: "IRON",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
+async function lookupMarquetteWi(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  return lookupWiV1200County(lat, lng, address, {
+    county: "Marquette",
+    url: WI_V1200_STATEWIDE_URL,
+    source: "Marquette County WI statewide V1200 (CNTASSDVALUE)",
+    imapUrl: "https://www.co.marquette.wi.us/",
+    coname: "MARQUETTE",
+    assessedField: "CNTASSDVALUE",
+    marketField: "ESTFMKVALUE",
+  });
+}
+
 /** Fond du Lac County WI LRS — owners + values joined on PIN. */
 const FOND_DU_LAC_WI_OWNERS_URL =
   "https://services5.arcgis.com/PwbtiIod8IBSgKGS/arcgis/rest/services/LRS_Owners_AGOL/FeatureServer/0/query";
@@ -57905,6 +58003,26 @@ async function lookupParcelTaxAdapters(input: {
     return lookupWoodWi(input.lat, input.lng, input.address);
   }
 
+  // Marquette (Montello) before Green Lake/Adams — central WI.
+  const marquetteWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("MONTELLO") ||
+      addr.includes("WESTFIELD") ||
+      addr.includes("OXFORD") ||
+      /\b53949\b/.test(addr) ||
+      /\b53964\b/.test(addr) ||
+      /\b53952\b/.test(addr) ||
+      (input.lng >= -89.55 &&
+        input.lng <= -89.15 &&
+        input.lat >= 43.7 &&
+        input.lat <= 43.95 &&
+        !county.includes("GREEN LAKE") &&
+        !county.includes("ADAMS") &&
+        !county.includes("COLUMBIA")));
+  if (marquetteWiHint) {
+    return lookupMarquetteWi(input.lat, input.lng, input.address);
+  }
+
   // Green Lake (Green Lake / Princeton / Berlin) before Fond du Lac.
   const greenLakeWiHint =
     input.regionCode === "WI" &&
@@ -58073,6 +58191,21 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("IOWA")));
   if (lafayetteWiHint) {
     return lookupLafayetteWi(input.lat, input.lng, input.address);
+  }
+
+  // Crawford (Prairie du Chien) before Grant/Vernon — southwest WI.
+  const crawfordWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("PRAIRIE DU CHIEN") ||
+      /\b53821\b/.test(addr) ||
+      (input.lng >= -91.2 &&
+        input.lng <= -90.85 &&
+        input.lat >= 42.95 &&
+        input.lat <= 43.2 &&
+        !county.includes("GRANT") &&
+        !county.includes("VERNON")));
+  if (crawfordWiHint) {
+    return lookupCrawfordWi(input.lat, input.lng, input.address);
   }
 
   // Grant (Platteville / Lancaster) before Iowa/Green — southwest WI.
@@ -58369,6 +58502,24 @@ async function lookupParcelTaxAdapters(input: {
     return lookupPierceWi(input.lat, input.lng, input.address);
   }
 
+  // Burnett (Grantsburg) before Polk — northwest WI.
+  const burnettWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("GRANTSBURG") ||
+      addr.includes("SIREN") ||
+      /\b54840\b/.test(addr) ||
+      /\b54872\b/.test(addr) ||
+      (input.lng >= -92.85 &&
+        input.lng <= -92.4 &&
+        input.lat >= 45.7 &&
+        input.lat <= 46.05 &&
+        !county.includes("POLK") &&
+        !county.includes("WASHBURN") &&
+        !county.includes("DOUGLAS")));
+  if (burnettWiHint) {
+    return lookupBurnettWi(input.lat, input.lng, input.address);
+  }
+
   // Polk (Amery / St. Croix Falls) before St. Croix/Barron — northwest WI.
   const polkWiHint =
     input.regionCode === "WI" &&
@@ -58424,6 +58575,36 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("BAYFIELD")));
   if (douglasWiHint) {
     return lookupDouglasWi(input.lat, input.lng, input.address);
+  }
+
+  // Ashland before Bayfield — Chequamegon Bay east.
+  const ashlandWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("ASHLAND") ||
+      /\b54806\b/.test(addr) ||
+      (input.lng >= -90.95 &&
+        input.lng <= -90.7 &&
+        input.lat >= 46.5 &&
+        input.lat <= 46.65 &&
+        !county.includes("BAYFIELD") &&
+        !county.includes("IRON")));
+  if (ashlandWiHint) {
+    return lookupAshlandWi(input.lat, input.lng, input.address);
+  }
+
+  // Iron (Hurley) — far north WI.
+  const ironWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("HURLEY") ||
+      /\b54534\b/.test(addr) ||
+      (input.lng >= -90.3 &&
+        input.lng <= -90.05 &&
+        input.lat >= 46.4 &&
+        input.lat <= 46.55 &&
+        !county.includes("ASHLAND") &&
+        !county.includes("VILAS")));
+  if (ironWiHint) {
+    return lookupIronWi(input.lat, input.lng, input.address);
   }
 
   // Bayfield (Washburn / Bayfield) before Douglas — Chequamegon Bay.
@@ -58498,6 +58679,24 @@ async function lookupParcelTaxAdapters(input: {
         !county.includes("CHIPPEWA")));
   if (dunnWiHint) {
     return lookupDunnWi(input.lat, input.lng, input.address);
+  }
+
+  // Buffalo (Mondovi / Alma) before Trempealeau — west WI Mississippi.
+  const buffaloWiHint =
+    input.regionCode === "WI" &&
+    (addr.includes("MONDOVI") ||
+      (addr.includes("ALMA") && (/\b54610\b/.test(addr) || county.includes("BUFFALO"))) ||
+      /\b54755\b/.test(addr) ||
+      /\b54610\b/.test(addr) ||
+      (input.lng >= -91.95 &&
+        input.lng <= -91.6 &&
+        input.lat >= 44.3 &&
+        input.lat <= 44.65 &&
+        !county.includes("TREMPEALEAU") &&
+        !county.includes("PEPIN") &&
+        !county.includes("EAU CLAIRE")));
+  if (buffaloWiHint) {
+    return lookupBuffaloWi(input.lat, input.lng, input.address);
   }
 
   // Trempealeau (Arcadia / Whitehall) before Eau Claire/La Crosse.
