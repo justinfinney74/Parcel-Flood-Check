@@ -4606,3 +4606,26 @@ Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka; Ventura query 50
 
 ### Still blocked
 Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.
+
+## 2026-12-13 — South San Francisco and Burlingame city assessed unlocks
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSouthSanFranciscoCa` SouthSFParcelAnalysis ASSD_VAL+LAN_VAL+IMP_VAL/owner/sale |
+| `src/lib/data/parcel-tax.ts` | `lookupBurlingameCa` Parcels_Landuse string LAND_VALUE+IMPROVEMENT_VALUE+NET_VALUE/owner/sale |
+| `src/lib/data/parcel-tax.ts` | Routing: both before San Francisco; SF hint excludes SOUTH SAN FRANCISCO |
+
+### Data-sourcing methods
+- South San Francisco public `SouthSFParcelAnalysis/FeatureServer/2` publishes ASSD_VAL+LAN_VAL+IMP_VAL+owner names+SALE_PRICE. ASSD_VAL>0: 16,618 of 16,632. Address query uses STD_ADDR. City SSF_Parcels_Open_Data remains geometry-only.
+- Burlingame `gisservices.burlingame.gov/.../Parcels_Landuse/MapServer/0` publishes LAND_VALUE+IMPROVEMENT_VALUE+NET_VALUE as strings plus OWNER and sale fields. Valued string rows: 8,897 of 9,215. Numeric `LAND_VALUE>0` queries fail; lookups parse the strings.
+- Routing bug: address `South San Francisco` previously matched the San Francisco hint because it contains `SAN FRANCISCO`.
+- Gap hunt: Daly City Parcels_Public_AGOL and Foster City Parcels still lack assessed $. Millbrae council-map parcels situs-only. Lemoore TaxParcelsPublicSitus situs-only. Corcoran public parcel service token/500. San Mateo Geocortex LANDVALUE sits behind a tokenized map service and was not used.
+
+### Samples
+- South San Francisco `3864 Carter Dr` → APN 091-130-320 ASSD_VAL 95203 / owner MARIA GAMPER / MICHAEL RUDD. No longer routed to San Francisco.
+- Burlingame `1720 Broadway` → APN 026156130 NET_VALUE 168698 / owner CASEY MICHAEL T & KATHLEEN M.
+- San Bruno and San Francisco city hall still route to prior adapters.
+
+### Still blocked
+Knox TN 401; Sacramento assessed REST; Humboldt outside Eureka/Fortuna; Ventura query 500; San Mateo countywide LANDVALUE not on public FS; Marin unincorporated; Santa Clara County countywide; SLO County countywide; Gilroy city assessed REST missing; San Benito Tyler host TLS timeout; Watsonville/Aptos/Daly City/Foster City/Millbrae assessed REST missing; Mendocino unresolved; Kings countywide / Mono / Lassen / Palo Alto / Cupertino / Mountain View assessed REST missing.

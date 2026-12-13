@@ -47707,6 +47707,348 @@ async function lookupSanBrunoCa(
   }
 }
 
+/** South San Francisco CA — public parcel analysis ASSD_VAL+LAN_VAL+IMP_VAL. */
+const SSF_CA_PARCELS_URL =
+  "https://services6.arcgis.com/SAzG4Xt2MtnnJdpJ/ArcGIS/rest/services/SouthSFParcelAnalysis/FeatureServer/2/query";
+const SSF_CA_OUT_FIELDS =
+  "APN,FRM_APN,STD_ADDR,ADDR,CITY,ASSD_VAL,LAN_VAL,IMP_VAL,TOT_VAL,OWN1_FRST,OWN1_LAST,OWN2_FRST,OWN2_LAST,SALE_PRICE,SALE_DT,YR_BLT,LAND_ACRES,LAND_USE";
+
+function ssfCaScore(attrs: Record<string, unknown>): number {
+  const assessed = num(readAttr(attrs, "ASSD_VAL")) ?? 0;
+  const land = num(readAttr(attrs, "LAN_VAL")) ?? 0;
+  const impr = num(readAttr(attrs, "IMP_VAL")) ?? 0;
+  return Math.max(assessed, land + impr);
+}
+
+async function lookupSouthSanFranciscoCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of South San Francisco CA parcel analysis (ASSD_VAL+LAN_VAL+IMP_VAL)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            SSF_CA_PARCELS_URL,
+            `UPPER(STD_ADDR) LIKE '${numStr}%${stem}%'`,
+            SSF_CA_OUT_FIELDS,
+            ssfCaScore,
+          )
+        : null;
+    if (!attrs || ssfCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        SSF_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && ssfCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No South San Francisco parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "FRM_APN") ?? readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAN_VAL"));
+    const impr = num(readAttr(attrs, "IMP_VAL"));
+    const assessed = num(readAttr(attrs, "ASSD_VAL"));
+    const assessedUsd =
+      assessed != null && assessed > 0
+        ? assessed
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const street = readAttr(attrs, "STD_ADDR") ?? readAttr(attrs, "ADDR");
+    const city = readAttr(attrs, "CITY");
+    const situs =
+      [
+        street != null ? String(street).replace(/\s+/g, " ").trim() : "",
+        city != null ? String(city).trim() : "",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const owner = [
+      [readAttr(attrs, "OWN1_FRST"), readAttr(attrs, "OWN1_LAST")],
+      [readAttr(attrs, "OWN2_FRST"), readAttr(attrs, "OWN2_LAST")],
+    ]
+      .map((pair) =>
+        pair
+          .map((v) => (v != null ? String(v).trim() : ""))
+          .filter(Boolean)
+          .join(" "),
+      )
+      .filter(Boolean)
+      .join(" / ") || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleDate = sanJoseCaDate(readAttr(attrs, "SALE_DT"));
+    const yearBuilt = num(readAttr(attrs, "YR_BLT"));
+    const acres = num(readAttr(attrs, "LAND_ACRES"));
+    const landUseRaw = readAttr(attrs, "LAND_USE");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "ssf-parcel-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "South San Francisco owner / SALE_DT",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Mateo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (South San Francisco).`
+                : "South San Francisco ASSD_VAL — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.ssf.net/",
+        imapLabel: parcelId
+          ? `South San Francisco APN ${parcelId}`
+          : "South San Francisco parcels",
+        method:
+          "STD_ADDR then valued point on SouthSFParcelAnalysis/2 — ASSD_VAL (~16.6k ASSD_VAL>0). San Mateo County FeatureServers remain APN/situs-only.",
+        disclaimer:
+          "South San Francisco assessed values are Prop 13 amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "South San Francisco parcel request failed",
+    };
+  }
+}
+
+/** Burlingame CA — Parcels_Landuse LAND_VALUE+IMPROVEMENT_VALUE+NET_VALUE. */
+const BURLINGAME_CA_PARCELS_URL =
+  "https://gisservices.burlingame.gov/server/rest/services/Parcels_Landuse/MapServer/0/query";
+const BURLINGAME_CA_OUT_FIELDS =
+  "APN,OWNER,SECOND_OWNER,SITUS_ADDRESS,SITUS_NO_1,SITUS_STREET,SITUS_CITY,LAND_VALUE,IMPROVEMENT_VALUE,NET_VALUE,LAST_SALE_AMOUNT,DATE_OF_LAST_SALE,YEAR_BUILT,BLDG_AREA,LOT_SIZE,PRIMARY_USE,LEGAL_DESCRIPTIONS";
+
+function burlingameCaScore(attrs: Record<string, unknown>): number {
+  const net = num(readAttr(attrs, "NET_VALUE")) ?? 0;
+  const land = num(readAttr(attrs, "LAND_VALUE")) ?? 0;
+  const impr = num(readAttr(attrs, "IMPROVEMENT_VALUE")) ?? 0;
+  return Math.max(net, land + impr);
+}
+
+async function lookupBurlingameCa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "City of Burlingame CA Parcels Landuse (LAND_VALUE+IMPROVEMENT_VALUE+NET_VALUE)";
+  try {
+    const parts = parseStreetParts(address);
+    const stem = parts ? streetStem(parts.name).replace(/'/g, "''") : "";
+    const numStr = parts ? String(parts.num).replace(/'/g, "''") : "";
+    let attrs =
+      parts && stem
+        ? await queryArcgisWhereBest(
+            BURLINGAME_CA_PARCELS_URL,
+            `SITUS_NO_1='${numStr}' AND UPPER(SITUS_STREET) LIKE '%${stem}%'`,
+            BURLINGAME_CA_OUT_FIELDS,
+            burlingameCaScore,
+          )
+        : null;
+    if (!attrs || burlingameCaScore(attrs) <= 0) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        BURLINGAME_CA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && burlingameCaScore(pointAttrs) > 0) attrs = pointAttrs;
+      else if (!attrs) attrs = pointAttrs;
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Burlingame parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "APN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const land = num(readAttr(attrs, "LAND_VALUE"));
+    const impr = num(readAttr(attrs, "IMPROVEMENT_VALUE"));
+    const net = num(readAttr(attrs, "NET_VALUE"));
+    const assessedUsd =
+      net != null && net > 0
+        ? net
+        : land != null || impr != null
+          ? (land ?? 0) + (impr ?? 0)
+          : null;
+    const street = readAttr(attrs, "SITUS_ADDRESS");
+    const city = readAttr(attrs, "SITUS_CITY");
+    const situs =
+      [
+        street != null ? String(street).replace(/\s+/g, " ").trim() : "",
+        city != null ? String(city).trim() : "Burlingame",
+      ]
+        .filter(Boolean)
+        .join(", ") || null;
+    const o1 = readAttr(attrs, "OWNER");
+    const o2 = readAttr(attrs, "SECOND_OWNER");
+    const owner =
+      [o1, o2]
+        .filter((x) => x != null && String(x).trim())
+        .map((x) => String(x).trim())
+        .join(" / ") || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "LAST_SALE_AMOUNT"));
+    const saleDate = sanJoseCaDate(readAttr(attrs, "DATE_OF_LAST_SALE"));
+    const yearBuilt = num(readAttr(attrs, "YEAR_BUILT"));
+    const sqft = num(readAttr(attrs, "BLDG_AREA"));
+    const lotSqft = num(readAttr(attrs, "LOT_SIZE"));
+    const landUseRaw = readAttr(attrs, "PRIMARY_USE");
+    const legalRaw = readAttr(attrs, "LEGAL_DESCRIPTIONS");
+    const ownershipHistory: ParcelTransferRow[] = [];
+    if (owner || saleDate) {
+      ownershipHistory.push({
+        id: "burlingame-landuse-owner",
+        dateLabel: saleDate,
+        amountUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        grantor: null,
+        grantee: owner,
+        deedRef: null,
+        source: "Burlingame OWNER / DATE_OF_LAST_SALE",
+      });
+    }
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "San Mateo",
+        regionCode: "CA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · net $${assessedUsd?.toLocaleString() ?? "—"} (Burlingame assessed).`
+                : "Burlingame NET_VALUE — educational, not a listing price.",
+          },
+        ],
+        acres:
+          lotSqft != null && lotSqft > 0
+            ? Math.round((lotSqft / 43560) * 1000) / 1000
+            : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1800 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: salePrice != null && salePrice > 0 ? salePrice : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.burlingame.org/",
+        imapLabel: parcelId ? `Burlingame APN ${parcelId}` : "Burlingame parcels",
+        method:
+          "SITUS_NO_1+SITUS_STREET then valued point on Parcels_Landuse/0 — string LAND_VALUE+IMPROVEMENT_VALUE+NET_VALUE (~8.9k valued). San Mateo County FeatureServers remain APN/situs-only.",
+        disclaimer:
+          "Burlingame land/improvement/net values are Prop 13 assessed amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner,
+        legalDescription:
+          pickLegalDescription(attrs) ||
+          (legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).trim()
+            : null),
+        ownershipHistory,
+        priorSaleHistory: ownershipHistory.filter((h) => h.dateLabel != null),
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Burlingame parcel request failed",
+    };
+  }
+}
+
 /** City of Santa Clara CA — GP_new Land Parcels LANDVAL+IMPVAL+TOTTAXVAL. */
 const SANTA_CLARA_CITY_CA_PARCELS_URL =
   "https://map.santaclaraca.gov/maps/rest/services/LAYERS/GP_new/MapServer/1/query";
@@ -58579,9 +58921,38 @@ async function lookupParcelTaxAdapters(input: {
     return lookupMarylandImap(input.lat, input.lng, input.address);
   }
 
+  // South San Francisco / Burlingame before SF: "SAN FRANCISCO" is a substring of South SF.
+  const southSanFranciscoCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("SOUTH SAN FRANCISCO") ||
+      addr.includes("SOUTH SF") ||
+      /\b94080\b/.test(addr) ||
+      /\b94083\b/.test(addr) ||
+      (input.lng >= -122.48 &&
+        input.lng <= -122.38 &&
+        input.lat >= 37.63 &&
+        input.lat <= 37.68));
+  if (southSanFranciscoCaHint) {
+    return lookupSouthSanFranciscoCa(input.lat, input.lng, input.address);
+  }
+
+  const burlingameCaHint =
+    input.regionCode === "CA" &&
+    (addr.includes("BURLINGAME") ||
+      /\b94010\b/.test(addr) ||
+      /\b94011\b/.test(addr) ||
+      (input.lng >= -122.40 &&
+        input.lng <= -122.34 &&
+        input.lat >= 37.57 &&
+        input.lat <= 37.60));
+  if (burlingameCaHint) {
+    return lookupBurlingameCa(input.lat, input.lng, input.address);
+  }
+
   // CA: San Francisco before Los Angeles (SF city is not LA County)
   const sfHint =
     input.regionCode === "CA" &&
+    !addr.includes("SOUTH SAN FRANCISCO") &&
     (county.includes("SAN FRANCISCO") ||
       county.includes("SF") ||
       addr.includes("SAN FRANCISCO") ||
