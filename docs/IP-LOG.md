@@ -5661,3 +5661,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Address match now wins over an offset geocode point.
+
+## 2026-12-13 — Sumner County TN parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSumnerTn` appraisal; Gallatin/Hendersonville/Portland routing before Nashville |
+
+### Data-sourcing methods
+- Tennessee Comptroller hosted SUMNER_Dec2023_Parcels_CAMA_A FeatureServer/0 — situs stored as street then house number. Address query matches both tokens. Headline appraisal. Assessed value is not on this extract and is disclosed as unavailable. Tax year 2023.
+- Smoke: 1206 Church St, Portland TN 37148 → gislink 083001 03000, appraisal **$336,800**, owner BROWN BERRY G ETUX & PARNELL B. Nashville and Rutherford protects still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Sumner appraisal; disclose 2023 extract vintage and missing assessed value.
