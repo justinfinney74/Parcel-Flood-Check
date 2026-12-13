@@ -5371,3 +5371,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Lancaster CNTASSDVAL.
+
+## 2026-12-13 — Fairfax County VA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFairfaxVa` MAR address → PIN → ParcelPLUS APRTOT; Fairfax/Reston/Annandale routing after Alexandria |
+
+### Data-sourcing methods
+- Fairfax Master Address Repository FeatureServer/0 joined to ParcelPLUS Assessed Values MapServer/0 — STREET_NUM+STREET_NAME then PIN; APRTOT + land/building. Owner names not on this extract.
+- Smoke: 7202 Poplar St, Annandale VA 22003 → PIN 0711 32  0003, APRTOT $300,720. Alexandria 301 King St protect still green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Fairfax APRTOT; disclose missing owner names.
