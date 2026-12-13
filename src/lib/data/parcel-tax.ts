@@ -12594,11 +12594,52 @@ function fdorCityFromAddress(address: string): string | null {
   return city ? city.toUpperCase() : null;
 }
 
+function fdorStreetLine(address: string): string {
+  return (address.split(",")[0] ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\bSTREET\b/g, "ST")
+    .replace(/\bAVENUE\b/g, "AVE")
+    .replace(/\bBOULEVARD\b/g, "BLVD")
+    .replace(/\bDRIVE\b/g, "DR")
+    .replace(/\bLANE\b/g, "LN")
+    .replace(/\bROAD\b/g, "RD")
+    .replace(/\bCOURT\b/g, "CT")
+    .replace(/\bPLACE\b/g, "PL")
+    .replace(/\bNORTH\b/g, "N")
+    .replace(/\bSOUTH\b/g, "S")
+    .replace(/\bEAST\b/g, "E")
+    .replace(/\bWEST\b/g, "W")
+    .replace(/\s+/g, " ");
+}
+
+function fdorStreetHints(name: string): {
+  dirs: string[];
+  suffix: string | null;
+} {
+  const tokens = name.toUpperCase().split(/\s+/).filter(Boolean);
+  return {
+    dirs: tokens.filter((t) => /^(N|S|E|W|NE|NW|SE|SW)$/.test(t)),
+    suffix:
+      tokens.find((t) =>
+        /^(ST|AVE|BLVD|DR|LN|RD|CT|PL|HWY|PKWY|CIR)$/.test(t),
+      ) ?? null,
+  };
+}
+
+function fdorTokenHit(phy: string, token: string): boolean {
+  if (!token) return false;
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(phy);
+}
+
 function fdorSitusScore(
   attrs: Record<string, unknown>,
   house: string,
   variants: string[],
   city: string | null,
+  streetName = "",
 ): number {
   const phy = String(readAttr(attrs, "PHY_ADDR1") ?? "")
     .toUpperCase()
@@ -12615,14 +12656,21 @@ function fdorSitusScore(
     city.includes(phyCity);
   const houseOnly = phy === house;
   const housePrefix = phy === house || phy.startsWith(`${house} `);
-  const stemHit = variants.some((v) => v && phy.includes(v));
-  if (housePrefix && stemHit && cityOk) return 0;
-  if (housePrefix && stemHit) return 1;
-  if (houseOnly && cityOk) return 2;
-  if (housePrefix && cityOk) return 3;
-  if (housePrefix) return 4;
-  if (stemHit && cityOk) return 5;
-  if (stemHit) return 6;
+  // Token match so OAK does not steal SHADOW OAK, and SHORE does not steal BAYSHORE.
+  const stemHit = variants.some((v) => v && fdorTokenHit(phy, v));
+  const hints = fdorStreetHints(streetName);
+  const dirHit =
+    hints.dirs.length === 0 || hints.dirs.every((d) => fdorTokenHit(phy, d));
+  const suffixHit = !hints.suffix || fdorTokenHit(phy, hints.suffix);
+  if (housePrefix && stemHit && dirHit && suffixHit && cityOk) return 0;
+  if (housePrefix && stemHit && dirHit && suffixHit) return 1;
+  if (housePrefix && stemHit && cityOk) return 2;
+  if (housePrefix && stemHit) return 3;
+  if (houseOnly && cityOk) return 4;
+  if (housePrefix && cityOk) return 5;
+  if (housePrefix) return 6;
+  if (stemHit && cityOk) return 7;
+  if (stemHit) return 8;
   return 50;
 }
 
@@ -12681,7 +12729,13 @@ async function queryFdorCadastralByAddress(
       };
       if (json.error) continue;
       for (const feat of json.features ?? []) {
-        const score = fdorSitusScore(feat.attributes, parts.num, variants, city);
+        const score = fdorSitusScore(
+          feat.attributes,
+          parts.num,
+          variants,
+          city,
+          fdorStreetLine(address),
+        );
         if (!best || score < best.score) {
           best = { attrs: feat.attributes, score };
         }
@@ -12734,7 +12788,13 @@ async function queryFdorEnvelopeBestSitus(
       };
       if (json.error) continue;
       for (const feat of json.features ?? []) {
-        const score = fdorSitusScore(feat.attributes, parts.num, variants, city);
+        const score = fdorSitusScore(
+          feat.attributes,
+          parts.num,
+          variants,
+          city,
+          fdorStreetLine(address),
+        );
         if (!best || score < best.score) best = { attrs: feat.attributes, score };
       }
       if (best && best.score <= 3) return best.attrs;
@@ -12892,17 +12952,36 @@ async function lookupFdorCadastralCounty(input: {
       .filter(Boolean);
     const owner = pickOwnerName(attrs);
     const legal = pickLegalDescription(attrs);
-    const sales = fdorSaleSlots(
+    let sales = fdorSaleSlots(
       attrs,
       `${input.county} FDOR/PA cadastral SALE_PRC/OR_BOOK public fields`,
     );
+    if (sales.length === 0 && !isFlParcels) {
+      const flSalesAttrs = await queryFlParcelsSalesByCounty(
+        input.county,
+        input.address,
+        input.lat,
+        input.lng,
+      );
+      const flSales = flSalesAttrs
+        ? fdorSaleSlots(
+            flSalesAttrs,
+            `${input.county} FL_Parcels SALE_PRC1/2 / OR_BOOK`,
+          )
+        : [];
+      if (flSales.length) sales = flSales;
+    }
     const last = sales[0];
     const yearBuilt = num(readAttr(attrs, "ACT_YR_BLT"));
     const sqft = num(readAttr(attrs, "TOT_LVG_AR"));
     const dor = readAttr(attrs, "DOR_UC");
     return {
       status: "ok",
-      source: input.source,
+      source:
+        sales.length &&
+        String(sales[0]?.source ?? "").includes("FL_Parcels")
+          ? `${input.source} + FL_Parcels sale slots (public)`
+          : input.source,
       data: {
         county: input.county,
         regionCode: "FL",
@@ -12968,7 +13047,11 @@ async function lookupFdorCadastralCounty(input: {
                 ]
               : [],
         priorSaleHistory: sales,
-        sourceLabel: input.source,
+        sourceLabel:
+          sales.length &&
+          String(sales[0]?.source ?? "").includes("FL_Parcels")
+            ? `${input.source} + FL_Parcels sale slots (public)`
+            : input.source,
         fetchedAt: new Date().toISOString(),
       },
     };

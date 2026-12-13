@@ -263,6 +263,21 @@ const CASES = [
     address: "120 W Main St, Mayo, FL 32066",
     expectCounty: /lafayette/i,
   },
+  {
+    label: "Santa Rosa Gulf Breeze (not Gulf County)",
+    address: "1070 Shoreline Dr, Gulf Breeze, FL 32561",
+    expectCounty: /santa rosa/i,
+  },
+  {
+    label: "Manatee Holmes Beach (not Holmes County)",
+    address: "5801 Marina Dr, Holmes Beach, FL 34217",
+    expectCounty: /manatee/i,
+  },
+  {
+    label: "Okeechobee SW 5th Ave (not NE 5th St)",
+    address: "110 SW 5th Ave, Okeechobee, FL 34974",
+    expectCounty: /okeechobee/i,
+  },
 ] as const;
 
 async function main() {

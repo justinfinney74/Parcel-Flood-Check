@@ -3534,3 +3534,17 @@ No formula change.
 ### Data-sourcing methods
 - Florida Health EHWATER county MapServers: Levy `25 SW 1 ST` stored without ordinal suffix; Suwannee/Lafayette/Taylor often publish house number only.
 - Public GIS only; no MLS. Sale slots on these extracts remain unpublished (`SALE_PRC1` 0).
+
+## 2026-12-13 — FDOR situs direction/suffix rank + FL_Parcels sale merge
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Situs rank uses token stems (OAK ≠ SHADOW OAK) plus direction/suffix so `110 SW 5TH AVE` beats `110 NE 5TH ST` |
+| `src/lib/data/parcel-tax.ts` | When Health/FDOR sale slots are empty, merge FL_Parcels `SALE_PRC1/2` by county envelope |
+| `scripts/smoke-pr2-gaps.ts` | Gulf Breeze / Holmes Beach routing plus Okeechobee directional situs case |
+
+### Data-sourcing methods
+- Florida Health EHWATER extracts remain the owner/legal/JV path.
+- FL_Parcels FeatureServer envelope ∩ CountyName supplies SALE_PRC/OR_BOOK when the county extract leaves sales blank.
+- Public GIS only; no MLS.
