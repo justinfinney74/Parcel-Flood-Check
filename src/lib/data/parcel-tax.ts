@@ -49046,6 +49046,185 @@ async function lookupPimaAz(
   }
 }
 
+/** Washoe County NV Assessor parcels — TOTALAPR / TOTALASS + sale. */
+const WASHOE_NV_PARCELS_URL =
+  "https://gisenterprise.washoecounty.gov/server/rest/services/WashoeGIS/Parcels/FeatureServer/0/query";
+const WASHOE_NV_OUT_FIELDS =
+  "PIN,FIRSTNAME,LASTNAME,STREETNUM,STREETDIR,STREET,CITY,SITUSZIP,FullAddress,LANDASS,BUILDASS,TOTALASS,LANDAPR,BUILDAPR,TOTALAPR,SALEPRICE,SALEDATE,YEARBLT,SQFEET,ACREAGE,LAND_USE,SUBNAME,TAXYEAR";
+
+async function queryWashoeNvByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(WASHOE_NV_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `STREETNUM='${parts.num}' AND UPPER(STREET) LIKE '%${stem}%' AND (TOTALAPR>0 OR TOTALASS>0)`,
+  );
+  url.searchParams.set("outFields", WASHOE_NV_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupWashoeNv(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Washoe County NV Assessor parcels (TOTALAPR + TOTALASS)";
+  try {
+    const attrs =
+      (await queryWashoeNvByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        WASHOE_NV_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: WASHOE_NV_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        WASHOE_NV_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const apr = attrs ? num(readAttr(attrs, "TOTALAPR")) : null;
+    const assd = attrs ? num(readAttr(attrs, "TOTALASS")) : null;
+    const marketRaw = apr != null && apr > 0 ? apr : assd;
+    if (!attrs || marketRaw == null || marketRaw <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Washoe County NV parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const full = readAttr(attrs, "FullAddress");
+    const city = readAttr(attrs, "CITY");
+    const zip = readAttr(attrs, "SITUSZIP");
+    const situs = [
+      full != null ? String(full).replace(/\s+/g, " ").trim() : null,
+      city != null ? String(city).replace(/\s+/g, " ").trim() : null,
+      zip != null ? `NV ${String(zip).trim()}` : "NV",
+    ]
+      .filter((x) => x != null && String(x).trim())
+      .join(", ");
+    const marketUsd = Math.round(marketRaw);
+    const assessedUsd = assd != null && assd > 0 ? Math.round(assd) : marketUsd;
+    const first = readAttr(attrs, "FIRSTNAME");
+    const last = readAttr(attrs, "LASTNAME");
+    const owner = [first, last]
+      .filter((x) => x != null && String(x).trim())
+      .map((x) => String(x).replace(/\s+/g, " ").trim())
+      .join(" ") || pickOwnerName(attrs);
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const acres = num(readAttr(attrs, "ACREAGE"));
+    const sqft = num(readAttr(attrs, "SQFEET"));
+    const yb = num(readAttr(attrs, "YEARBLT"));
+    const use = readAttr(attrs, "LAND_USE");
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const saleDate = readAttr(attrs, "SALEDATE");
+    const sales: ParcelTransferRow[] =
+      owner || salePrice
+        ? [
+            {
+              id: "washoe-nv-sale",
+              dateLabel:
+                saleDate != null && String(saleDate).trim()
+                  ? String(saleDate).trim()
+                  : null,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Washoe SALEDATE / SALEPRICE / owner",
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Washoe",
+        regionCode: "NV",
+        parcelId: idStr,
+        situsAddress: situs || null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Washoe TOTALAPR headline; TOTALASS is 35% assessed — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? `Use ${String(use).trim()}` : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate:
+          saleDate != null && String(saleDate).trim()
+            ? String(saleDate).trim()
+            : null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.washoecounty.gov/assessor/",
+        imapLabel: idStr ? `Washoe County parcel ${idStr}` : "Washoe County Assessor",
+        method:
+          "STREETNUM+STREET then envelope/point on WashoeGIS/Parcels FeatureServer/0 (TOTALAPR + TOTALASS + SALEPRICE).",
+        disclaimer:
+          "Washoe County appraisal/assessed values and last sale are educational public records — not a listing price, appraisal quote, or insurance quote. Confirm with the Washoe County Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Washoe County NV parcel request failed",
+    };
+  }
+}
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -64810,6 +64989,25 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.2));
   if (fultonHint) {
     return lookupFultonGa(input.lat, input.lng, input.address);
+  }
+
+  // Washoe (Reno / Sparks) before Clark.
+  const washoeNvHint =
+    input.regionCode === "NV" &&
+    (county.includes("WASHOE") ||
+      addr.includes("RENO") ||
+      addr.includes("SPARKS") ||
+      addr.includes("INCLINE VILLAGE") ||
+      /\b895[0-9]{2}\b/.test(addr) ||
+      /\b894[3-5][0-9]\b/.test(addr) ||
+      (input.lng >= -120.05 &&
+        input.lng <= -119.4 &&
+        input.lat >= 39.3 &&
+        input.lat <= 39.75 &&
+        !county.includes("CLARK") &&
+        !addr.includes("LAS VEGAS")));
+  if (washoeNvHint) {
+    return lookupWashoeNv(input.lat, input.lng, input.address);
   }
 
   const clarkHint =
