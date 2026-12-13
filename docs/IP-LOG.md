@@ -4974,6 +4974,25 @@ No formula change.
 - Reno County KS public AGOL `Eagleview_Features` layer 3 publishes string `CURAPRTOT` / `CURAPRLND` / `CURAPRBLD` plus `OWNER1` and `PROPADD`. Lookup uses `CURAPRTOT IS NOT NULL AND CURAPRTOT <> '0'` because the money fields are strings. Routing covers Hutchinson, South Hutchinson, Nickerson, Haven, and Buhler before the Shawnee fallback.
 - Brown County SD `Parcels_2025` on AGOL org `H3Xuuu0h4PaTeWwU` has owner/situs/deed fields and no assessed total. Lawrence SD `parcels_yrbuilt` has owner/situs/year built and no assessed total. Harper KS open-records parcels have owner/situs/legal and no value fields. Coffey `CF_Parcels` remains PID/CAMA only. Wyandotte `Wyco_Parcels_Values` publishes 2014–2018 totals without situs or owner and is not used as a current assessed layer.
 
+## 2026-12-13 — Plains/metro deepen LXXIII: Chautauqua County KS EagleView FINALTOTAL
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Chautauqua County KS EagleView adapter (`CO_ABBR='CQ'`, `FINALTOTAL`) routed before Elk so Sedan / Cedar Vale stay on CQ |
+
+### Data-sourcing methods
+- Kansas DASC `forka/EagleView_Parcels` still publishes `FINALTOTAL` only for Chautauqua (`CQ`), Elk (`EK`), and Gray (`GY`). This pass wires remaining `CQ` rows with owner, situs, legal, land/building splits, and acres.
+- Routing covers Sedan, Cedar Vale, Peru, Niotaze, and ZIPs 67361/67024 before the Elk hint. Moline stays on Elk because that city is in Elk County; some CQ situs strings still use Moline as a mailing city.
+- Rechecked remaining public extracts this pass: McPherson `Ownership_EV` still owner/situs/`BookPage` only; Cloud/Osage/Logan/Harper open-records layers have owner/situs/legal without values; Sumner `SU_Parcels` remains PID/CAMA; Emporia KS Civic Gov parcels have owner/situs only; Franklin KS Appraiser Parcel Search remains situs/legal; Lyon `Lyon_County_Parcels` remains PID only; Dewey SD parcels have owner/situs/legal without assessed totals.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+
 ### Premium / scoring
 No formula change.
 

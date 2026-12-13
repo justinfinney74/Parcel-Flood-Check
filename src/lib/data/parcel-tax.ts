@@ -51269,6 +51269,24 @@ async function lookupKsValueCounty(
   }
 }
 
+const CHAUTAUQUA_KS: KsValueCounty = {
+  county: "Chautauqua",
+  url: "https://services.kansasgis.org/arcgis3/rest/services/forka/EagleView_Parcels/MapServer/0/query",
+  situsField: "PROPERTYADDRESS",
+  valueField: "FINALTOTAL",
+  valueWhere: "FINALTOTAL>0",
+  extraWhere: "CO_ABBR='CQ'",
+  ownerField: "OWNER1",
+  legalField: "LEGALDESCRIPTION",
+  landField: "FINALLAND",
+  improvField: "FINALBUILDING",
+  idField: "KSPID",
+  acresField: "ACRES",
+  outFields:
+    "KSPID,QUICKREFID,PROPERTYADDRESS,OWNER1,LEGALDESCRIPTION,FINALTOTAL,FINALLAND,FINALBUILDING,ACRES,CITY,TAXYR1,CO_ABBR",
+  sourceLabel: "Chautauqua County KS EagleView parcels (FINALTOTAL)",
+};
+
 const GRAY_KS: KsValueCounty = {
   county: "Gray",
   url: "https://services.kansasgis.org/arcgis3/rest/services/forka/EagleView_Parcels/MapServer/0/query",
@@ -57599,6 +57617,26 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 37.9);
     if (sedgwickKsHint) {
       return lookupSedgwickKs(input.lat, input.lng, input.address);
+    }
+    const chautauquaKsHint =
+      county.includes("CHAUTAUQUA") ||
+      addr.includes("SEDAN") ||
+      addr.includes("CEDAR VALE") ||
+      addr.includes("PERU, KS") ||
+      addr.includes("NIOTAZE") ||
+      /\b67361\b/.test(addr) ||
+      /\b67024\b/.test(addr) ||
+      (input.lng >= -96.55 &&
+        input.lng <= -96.12 &&
+        input.lat >= 37.05 &&
+        input.lat <= 37.18);
+    if (chautauquaKsHint) {
+      return lookupKsValueCounty(
+        CHAUTAUQUA_KS,
+        input.lat,
+        input.lng,
+        input.address,
+      );
     }
     const elkKsHint =
       county.includes("ELK") ||
