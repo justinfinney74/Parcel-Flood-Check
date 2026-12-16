@@ -55891,6 +55891,182 @@ async function lookupRoanokeCityVa(
 }
 
 
+/** Montgomery County OH Auditor parcels joined to CAMA — APPRTOTAL / ASSDTOTAL. */
+const MONTGOMERY_OH_PARCELS_URL =
+  "https://gis.mcohio.org/server/rest/services/VantagePoints/AUDGIS_B1/MapServer/7/query";
+const MONTGOMERY_OH_OUT_FIELDS =
+  "SDE.mc_parcel_polygon.TAXPINNO,SDE.WEB_CAMA.PARID,SDE.WEB_CAMA.PARLOC,SDE.WEB_CAMA.OWNER_NAME1,SDE.WEB_CAMA.OWNER_NAME2,SDE.WEB_CAMA.ACRES,SDE.WEB_CAMA.ASSDTOTAL,SDE.WEB_CAMA.APPRLAND,SDE.WEB_CAMA.APPRBLDG,SDE.WEB_CAMA.APPRTOTAL,SDE.WEB_CAMA.SALE_DATE,SDE.WEB_CAMA.SALE_PRICE";
+
+async function queryMontgomeryOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MONTGOMERY_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SDE.WEB_CAMA.PARLOC) LIKE '${parts.num}%${stem}%'`,
+  );
+  url.searchParams.set("outFields", MONTGOMERY_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const valued = feats.find(
+      (f) => (num(f.attributes["SDE.WEB_CAMA.APPRTOTAL"]) ?? 0) > 0,
+    );
+    return (valued ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMontgomeryOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Montgomery County OH Auditor parcels (APPRTOTAL + ASSDTOTAL)";
+  try {
+    const attrs =
+      (await queryMontgomeryOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MONTGOMERY_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MONTGOMERY_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MONTGOMERY_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(attrs["SDE.WEB_CAMA.APPRTOTAL"]) : null;
+    const assessed = attrs ? num(attrs["SDE.WEB_CAMA.ASSDTOTAL"]) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Montgomery County OH parcel matched this address/point.",
+      };
+    }
+    const pin = attrs["SDE.WEB_CAMA.PARID"] ?? attrs["SDE.mc_parcel_polygon.TAXPINNO"];
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = attrs["SDE.WEB_CAMA.PARLOC"];
+    const marketUsd = Math.round(market);
+    const assessedUsd =
+      assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const ownerRaw = [attrs["SDE.WEB_CAMA.OWNER_NAME1"], attrs["SDE.WEB_CAMA.OWNER_NAME2"]]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || null;
+    const salePrice = num(attrs["SDE.WEB_CAMA.SALE_PRICE"]);
+    const saleRaw = attrs["SDE.WEB_CAMA.SALE_DATE"];
+    const saleDate =
+      saleRaw != null && String(saleRaw).trim()
+        ? String(saleRaw).trim().slice(0, 10)
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "montgomery-oh-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Montgomery SALE_DATE / SALE_PRICE",
+            },
+          ]
+        : [];
+    const acres = num(attrs["SDE.WEB_CAMA.ACRES"]);
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Montgomery",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress:
+          site != null && String(site).trim()
+            ? `${String(site).replace(/\s+/g, " ").trim()}, OH`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Montgomery APPRTOTAL appraisal and ASSDTOTAL (35%) assessed — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.mcauditor.org/",
+        imapLabel: idStr
+          ? `Montgomery County parcel ${idStr}`
+          : "Montgomery County Auditor",
+        method:
+          "Address then envelope/point on AUDGIS_B1 MapServer/7 joined WEB_CAMA (APPRTOTAL + ASSDTOTAL).",
+        disclaimer:
+          "Montgomery County Auditor appraised and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Ohio assessed value is 35% of appraised value. Confirm with the Montgomery County Auditor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Montgomery County OH parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -72975,7 +73151,7 @@ async function lookupParcelTaxAdapters(input: {
   // Wood (Bowling Green / Perrysburg) BEFORE Lucas — Perrysburg lng overlaps Toledo bbox.
   const woodOhHint =
     input.regionCode === "OH" &&
-    (county.includes("WOOD") ||
+    (/\bWOOD\b/.test(county) ||
       addr.includes("BOWLING GREEN") ||
       addr.includes("PERRYSBURG") ||
       addr.includes("ROSSFORD") ||
@@ -73043,6 +73219,44 @@ async function lookupParcelTaxAdapters(input: {
   if (lucasOhHint) {
     return lookupLucasOh(input.lat, input.lng, input.address);
   }
+
+  // Montgomery OH (Dayton / Kettering / Miamisburg) before Greene bbox overlap.
+  const greeneOhZip = /\b(4538[57]|4543[0-4]|45324|45335)\b/.test(addr);
+  const montgomeryOhHint =
+    input.regionCode === "OH" &&
+    !greeneOhZip &&
+    !county.includes("GREENE") &&
+    !addr.includes("XENIA") &&
+    !addr.includes("BEAVERCREEK") &&
+    !addr.includes("FAIRBORN") &&
+    !addr.includes("BELLBROOK") &&
+    (county.includes("MONTGOMERY") ||
+      addr.includes("DAYTON") ||
+      addr.includes("KETTERING") ||
+      addr.includes("CENTERVILLE") ||
+      addr.includes("MIAMISBURG") ||
+      addr.includes("HUBER HEIGHTS") ||
+      addr.includes("VANDALIA") ||
+      addr.includes("TROTWOOD") ||
+      addr.includes("ENGLEWOOD") ||
+      addr.includes("OAKWOOD") ||
+      addr.includes("MORAINE") ||
+      addr.includes("WEST CARROLLTON") ||
+      addr.includes("GERMANTOWN") ||
+      addr.includes("CLAYTON") ||
+      /\b454[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -84.5 &&
+        input.lng <= -84.12 &&
+        input.lat >= 39.6 &&
+        input.lat <= 39.95 &&
+        !county.includes("WARREN") &&
+        !county.includes("BUTLER") &&
+        !county.includes("MIAMI") &&
+        !county.includes("PREBLE")));
+  if (montgomeryOhHint) {
+    return lookupMontgomeryOh(input.lat, input.lng, input.address);
+  }
+
 
   // Greene (Xenia / Beavercreek / Fairborn / Jamestown) — SW Ohio.
   const greeneOhHint =

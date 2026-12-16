@@ -5901,3 +5901,21 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Roanoke City totalval1. Roanoke County addresses are not routed to this city layer.
+
+## 2026-12-16 — Montgomery County OH parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMontgomeryOh` APPRTOTAL + ASSDTOTAL; Dayton-area routing before Greene. Wood OH hint now whole-word `WOOD` so Englewood/Norwood city hints no longer route to Wood County |
+
+### Data-sourcing methods
+- Montgomery Auditor AUDGIS_B1 MapServer/7 joined WEB_CAMA — qualified field names. Address via `UPPER(SDE.WEB_CAMA.PARLOC) LIKE 'num%stem%'`, then envelope/point. Comma-formatted string values parsed to integers. Market = APPRTOTAL, assessed = ASSDTOTAL (35%).
+- Smoke: 1205 Woodland Meadows Dr, Englewood OH → PARID B02 00517 0018, appraised **$296,430**, assessed $103,750, owner CORREALE MARGARET A TRUSTEE. Greene Beavercreek, Wood Bowling Green and Hamilton protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+- Retry notes: Fauquier agol host returns HTTP 500; Prince William CAMA public layer has no value fields; Loudoun parcel layers have no value fields; Mecklenburg and Wake already wired.
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Montgomery appraised value; disclose Ohio 35% assessment.
