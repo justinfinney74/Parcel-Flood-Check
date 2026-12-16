@@ -23424,6 +23424,11 @@ type SimpleParcelNorm = {
   saleYear: string | null;
   deedBook: string | null;
   deedPage: string | null;
+  prior?: {
+    assessed: number | null;
+    taxable: number | null;
+    tax: number | null;
+  } | null;
 };
 
 type SimpleParcelCfg = {
@@ -23586,6 +23591,18 @@ async function lookupSimpleParcel(
                 ? `Land $${n.land?.toLocaleString() ?? "—"} · improvements $${n.impr?.toLocaleString() ?? "—"}. ${cfg.valueNote}`
                 : cfg.valueNote,
           },
+          ...(n.prior
+            ? [
+                {
+                  year: n.year != null ? n.year - 1 : null,
+                  assessedUsd: pos(n.prior.assessed),
+                  taxableUsd: pos(n.prior.taxable),
+                  marketOrJustUsd: null,
+                  taxAmountUsd: pos(n.prior.tax),
+                  note: "Prior-roll values published on the same public layer.",
+                },
+              ]
+            : []),
         ],
         acres: pos(n.acres),
         landUse: n.landUse,
@@ -23768,6 +23785,63 @@ const WATERLOO_IA_CFG: SimpleParcelCfg = {
   disclaimer:
     "Black Hawk County land, building, and dwelling values are public roll amounts for tax education — not a listing price or insurance quote.",
   valueNote: "Assessed is the sum of land, building, and dwelling value.",
+};
+
+const NAPERVILLE_IL_CFG: SimpleParcelCfg = {
+  source: "City of Naperville IL tax parcels (assessed + taxable + tax, DuPage and Will sides)",
+  county: "DuPage/Will",
+  regionCode: "IL",
+  url: "https://services.arcgis.com/EZzgO87vB4k7XLB1/arcgis/rest/services/Tax_ParcelsIL/FeatureServer/0/query",
+  outFields:
+    "PARCELID,SITEADDRESS,PSTLCITY,PSTLZIP5,OWNERNME1,USEDSCRP,CLASSDSCRP,STATEDAREA,RESYRBLT,RESFLRAREA,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,TOTCNTTXOD,PRVASSDVAL,PRVTXBLVAL,TOTPRVTXTOD",
+  situsField: "SITEADDRESS",
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "SITEADDRESS")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "PSTLCITY"));
+    const zip = simpleParcelCleanStr(readAttr(a, "PSTLZIP5"));
+    const acresRaw = simpleParcelCleanStr(readAttr(a, "STATEDAREA"));
+    const acresM = acresRaw?.match(/^([\d.]+)\s*ac/i);
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PARCELID")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, city, ["IL", zip].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OWNERNME1")),
+      legal: null,
+      landUse:
+        simpleParcelCleanStr(readAttr(a, "USEDSCRP")) ??
+        simpleParcelCleanStr(readAttr(a, "CLASSDSCRP")),
+      assessed: num(readAttr(a, "CNTASSDVAL")),
+      market: null,
+      taxable: num(readAttr(a, "CNTTXBLVAL")),
+      taxNet: num(readAttr(a, "TOTCNTTXOD")),
+      land: null,
+      impr: null,
+      year: null,
+      acres: acresM ? Number(acresM[1]) : null,
+      yearBuilt: num(readAttr(a, "RESYRBLT")),
+      sqft: num(readAttr(a, "RESFLRAREA")),
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+      prior: {
+        assessed: num(readAttr(a, "PRVASSDVAL")),
+        taxable: num(readAttr(a, "PRVTXBLVAL")),
+        tax: num(readAttr(a, "TOTPRVTXTOD")),
+      },
+    };
+  },
+  imapUrl: "https://www.naperville.il.us/",
+  method:
+    "SITEADDRESS starts with the house number and contains every street token, then point fallback only if situs matches. CNTASSDVAL>0: 56,674 of 58,547 (Naperville city, both DuPage and Will County parcels; Will parcels use short numeric ids). CNTASSDVAL is the Illinois assessed value (about one third of market), CNTTXBLVAL the taxable value, TOTCNTTXOD the winter plus summer tax due. Prior-roll values are shown as a second history row. Market value and sale price are not on the layer.",
+  disclaimer:
+    "Naperville tax parcel values are public roll amounts for tax education (Illinois assessed value is about one third of market) — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is the Illinois assessed value; taxable value and tax due are from the same roll.",
 };
 
 /** Peoria County IL — county Tax_Parcels assessed value + owner + legal + year built + living area. */
@@ -66422,6 +66496,84 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -87.3 &&
         input.lat >= 41.4 &&
         input.lat <= 42.2);
+    const cookNamed =
+      addr.includes("CHICAGO") || /\b606\d{2}\b/.test(input.address);
+    const duPageIlNamed =
+      county.includes("DUPAGE") ||
+      county.includes("DU PAGE") ||
+      addr.includes("NAPERVILLE") ||
+      addr.includes("WHEATON") ||
+      addr.includes("DOWNERS GROVE") ||
+      addr.includes("LOMBARD") ||
+      addr.includes("GLEN ELLYN") ||
+      addr.includes("ELMHURST") ||
+      addr.includes("ADDISON") ||
+      addr.includes("BENSENVILLE") ||
+      addr.includes("VILLA PARK") ||
+      addr.includes("LISLE") ||
+      addr.includes("WOODRIDGE") ||
+      addr.includes("CAROL STREAM") ||
+      addr.includes("WARRENVILLE") ||
+      addr.includes("WEST CHICAGO") ||
+      addr.includes("WINFIELD") ||
+      addr.includes("BLOOMINGDALE") ||
+      addr.includes("ITASCA") ||
+      addr.includes("WOOD DALE") ||
+      addr.includes("ROSELLE") ||
+      addr.includes("CLARENDON HILLS") ||
+      addr.includes("WESTMONT") ||
+      addr.includes("WILLOWBROOK") ||
+      addr.includes("BURR RIDGE") ||
+      addr.includes("OAK BROOK") ||
+      addr.includes("DARIEN") ||
+      addr.includes("HINSDALE");
+    const duPageIlZip =
+      /\b(60101|60106|60108|60126|60137|60139|60143|60148|60157|60172|60181|60185|60186|60187|60188|60189|60190|60191|60514|60515|60516|60517|60521|60522|60523|60527|60532|60540|60555|60559|60561|60563|60564|60565|60566|60567)\b/.test(
+        addr,
+      );
+    const duPageIlBbox =
+      input.lng >= -88.27 &&
+      input.lng <= -87.92 &&
+      input.lat >= 41.69 &&
+      input.lat <= 41.99;
+    if (
+      !cookNamed &&
+      !duPageIlNamed &&
+      !duPageIlZip &&
+      duPageIlBbox &&
+      cookHint
+    ) {
+      const ck = await lookupCookIl(input.lat, input.lng, input.address);
+      if (ck.status === "ok") return ck;
+    }
+    if (!cookNamed && (duPageIlNamed || duPageIlZip || duPageIlBbox)) {
+      const napervilleNamed = addr.includes("NAPERVILLE");
+      const napervilleBbox =
+        input.lng >= -88.245 &&
+        input.lng <= -88.069 &&
+        input.lat >= 41.67 &&
+        input.lat <= 41.83;
+      if (
+        napervilleNamed ||
+        /\b(60540|60563|60564|60565)\b/.test(addr) ||
+        napervilleBbox
+      ) {
+        const nap = await lookupSimpleParcel(
+          NAPERVILLE_IL_CFG,
+          input.lat,
+          input.lng,
+          input.address,
+        );
+        if (nap.status === "ok") return nap;
+      }
+      const dp = await lookupDuPageIl(input.lat, input.lng, input.address);
+      if (dp.status === "ok") return dp;
+      if (cookHint) {
+        const ck = await lookupCookIl(input.lat, input.lng, input.address);
+        if (ck.status === "ok") return ck;
+      }
+      return dp;
+    }
     if (cookHint) {
       return lookupCookIl(input.lat, input.lng, input.address);
     }

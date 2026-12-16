@@ -5112,6 +5112,31 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Naperville IL (DuPage + Will) adapter and Illinois routing fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `NAPERVILLE_IL_CFG` on the shared `lookupSimpleParcel` helper: assessed + taxable + tax due + prior-roll row + owner + year built + floor area |
+| `src/lib/data/parcel-tax.ts` | `SimpleParcelNorm.prior` optional prior-roll values rendered as a second history row |
+| `src/lib/data/parcel-tax.ts` | Illinois routing: DuPage hint (named towns, zips, bbox) ahead of the Cook hint |
+
+### Data-sourcing methods
+- City of Naperville public AGOL `services.arcgis.com/EZzgO87vB4k7XLB1/.../Tax_ParcelsIL/FeatureServer/0`: PARCELID, SITEADDRESS, OWNERNME1, USEDSCRP, STATEDAREA, RESYRBLT, RESFLRAREA, CNTASSDVAL/CNTTXBLVAL/TOTCNTTXOD (current assessed, taxable, tax due), PRVASSDVAL/PRVTXBLVAL/TOTPRVTXOD (prior roll). Count 58,547; CNTASSDVAL>0 56,674. Covers Naperville's DuPage parcels (10-digit ids) and its Will County parcels (short numeric ids such as 39748).
+- Routing defect found and fixed: the Cook hint used a bounding box (lng -88.3..-87.3, lat 41.4..42.2) that contains all of DuPage, most of Will and Kane. Wheaton, Naperville and Itasca addresses were sent to the Cook adapter and returned unavailable, so the DuPage adapter was effectively unreachable. DuPage-named towns, DuPage zips, or the DuPage bbox now try Naperville (when applicable), then DuPage, then Cook. For bbox-only matches (no name or zip) Cook is tried first so border addresses such as Bartlett keep their Cook parcel. Chicago names and 606xx zips still go straight to Cook.
+- Illinois assessed value is about one third of market; reported as assessed only. Tax due is the layer's winter plus summer amount and is not marked estimated.
+
+### Samples
+- `14 Diehl Rd, Naperville` (Will side, id 39748) → assessed 86320 / taxable 75510 / tax 2641.04 / Victor Gerena.
+- `1245 Bauer Rd, Naperville` → 286870 / 286870 / 10376.58.
+- `104 S Webster St, Naperville` → 35530 / City Of Naperville.
+- `421 N County Farm Rd, Wheaton` → DuPage adapter 297793 (previously unavailable via Cook).
+- `1 Pierce Pl, Itasca` → DuPage parcel 0212504001 (previously unavailable via Cook; values unpublished).
+- `1200 W Bartlett Rd, Bartlett` → still Cook parcel 06343070210000 / 61000. Cook `233 S Wacker Dr` and Peoria `5108 S Dietrich Ln` unchanged.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing. Will County outside Naperville (Joliet, Bolingbrook, Plainfield) and Kane County IL still have no valued layer; they route to Cook and return unavailable.
+
 ## 2026-12-15 — Rock Island County IL, Dubuque County IA, Black Hawk County IA (shared config-driven helper)
 
 ### Original code
