@@ -1,5 +1,10 @@
 import { fetchArcGisJson, queryArcGisPoint, readAttr } from "./arcgis";
-import type { ParcelTaxRecord, ParcelTaxYear, SourceResult } from "../types";
+import type {
+  ParcelOwnershipTransfer,
+  ParcelTaxRecord,
+  ParcelTaxYear,
+  SourceResult,
+} from "../types";
 import {
   getCachedParcelTax,
   parcelTaxCacheKey,
@@ -23397,6 +23402,373 @@ async function lookupRichlandWa(
     };
   }
 }
+
+type SimpleParcelNorm = {
+  id: string | null;
+  situs: string;
+  situsDisplay: string | null;
+  owner: string | null;
+  legal: string | null;
+  landUse: string | null;
+  assessed: number | null;
+  market: number | null;
+  taxable: number | null;
+  taxNet: number | null;
+  land: number | null;
+  impr: number | null;
+  year: number | null;
+  acres: number | null;
+  yearBuilt: number | null;
+  sqft: number | null;
+  saleAmount: number | null;
+  saleYear: string | null;
+  deedBook: string | null;
+  deedPage: string | null;
+};
+
+type SimpleParcelCfg = {
+  source: string;
+  county: string;
+  regionCode: string;
+  url: string;
+  outFields: string;
+  situsField: string;
+  normalize: (attrs: Record<string, unknown>) => SimpleParcelNorm;
+  imapUrl: string;
+  method: string;
+  disclaimer: string;
+  valueNote: string;
+};
+
+function simpleParcelTok(token: string): string {
+  return token
+    .toUpperCase()
+    .replace(/^(\d+)(ST|ND|RD|TH)$/, "$1")
+    .replace(/^ROUTE$/, "RTE")
+    .replace(/^HIGHWAY$/, "HWY");
+}
+
+function simpleParcelCleanStr(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).replace(/\s+/g, " ").trim();
+  return s ? s : null;
+}
+
+function simpleParcelMatches(
+  norm: SimpleParcelNorm,
+  numStr: string,
+  name: string,
+): boolean {
+  const tokens = norm.situs
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean)
+    .map(simpleParcelTok);
+  if (numStr && tokens[0] !== numStr) return false;
+  const nameTokens = name
+    .split(" ")
+    .map((token) => simpleParcelTok(token.trim()))
+    .filter((token) => token && !/^[NSEW]$/.test(token));
+  return nameTokens.every((token) => tokens.includes(token));
+}
+
+async function lookupSimpleParcel(
+  cfg: SimpleParcelCfg,
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const { source } = cfg;
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const stem = simpleParcelTok(streetStem(name)).replace(/'/g, "''");
+    const safeNum = numStr.replace(/'/g, "''");
+    let chosen: SimpleParcelNorm | null = null;
+    let matched: SimpleParcelNorm[] = [];
+    if (parts && stem) {
+      const url = new URL(cfg.url);
+      url.searchParams.set(
+        "where",
+        `${cfg.situsField} LIKE '${safeNum} %' AND UPPER(${cfg.situsField}) LIKE '%${stem}%'`,
+      );
+      url.searchParams.set("outFields", cfg.outFields);
+      url.searchParams.set("returnGeometry", "false");
+      url.searchParams.set("resultRecordCount", "20");
+      url.searchParams.set("f", "json");
+      const res = await fetch(url.toString(), {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ attributes?: Record<string, unknown> }>;
+          error?: unknown;
+        };
+        if (!json.error) {
+          matched = (json.features ?? [])
+            .map((feat) => feat.attributes)
+            .filter((a): a is Record<string, unknown> => Boolean(a))
+            .map(cfg.normalize)
+            .filter((norm) => simpleParcelMatches(norm, numStr, name));
+        }
+      }
+      const ids = new Set(matched.map((norm) => norm.id ?? ""));
+      if (ids.size === 1) chosen = matched[0];
+    }
+    if (!chosen) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        cfg.url,
+        lat,
+        lng,
+      );
+      if (pointAttrs) {
+        const norm = cfg.normalize(pointAttrs);
+        if (!parts || simpleParcelMatches(norm, numStr, name)) {
+          const ids = new Set(matched.map((m) => m.id ?? ""));
+          if (ids.size <= 1 || ids.has(norm.id ?? "")) chosen = norm;
+        }
+      }
+    }
+    if (!chosen) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? `Multiple ${cfg.county} County parcels share this street address and the point did not identify one of them.`
+            : `No ${cfg.county} County parcel matched this address/point.`,
+      };
+    }
+    const n = chosen;
+    const pos = (v: number | null) => (v != null && v > 0 ? v : null);
+    const sale = n.saleAmount != null && n.saleAmount > 1000 ? n.saleAmount : null;
+    const saleRow: ParcelOwnershipTransfer[] =
+      sale != null
+        ? [
+            {
+              id: `${cfg.county}-sale-${n.saleYear ?? "last"}`,
+              dateLabel: n.saleYear,
+              amountUsd: sale,
+              grantor: null,
+              grantee: n.owner,
+              deedRef: null,
+              source: source,
+            },
+          ]
+        : [];
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: cfg.county,
+        regionCode: cfg.regionCode,
+        parcelId: n.id,
+        situsAddress: n.situsDisplay,
+        assessedUsd: pos(n.assessed),
+        taxableUsd: pos(n.taxable),
+        marketOrJustUsd: pos(n.market),
+        taxAmountUsd: pos(n.taxNet),
+        taxAmountEstimated: false,
+        valuationYear: n.year,
+        history: [
+          {
+            year: n.year,
+            assessedUsd: pos(n.assessed),
+            taxableUsd: pos(n.taxable),
+            marketOrJustUsd: pos(n.market),
+            taxAmountUsd: pos(n.taxNet),
+            note:
+              n.land != null || n.impr != null
+                ? `Land $${n.land?.toLocaleString() ?? "—"} · improvements $${n.impr?.toLocaleString() ?? "—"}. ${cfg.valueNote}`
+                : cfg.valueNote,
+          },
+        ],
+        acres: pos(n.acres),
+        landUse: n.landUse,
+        yearBuilt: n.yearBuilt != null && n.yearBuilt > 1600 ? n.yearBuilt : null,
+        livingAreaSqft: pos(n.sqft),
+        lastSalePriceUsd: sale,
+        lastSaleDate: null,
+        deedBook: n.deedBook,
+        deedPage: n.deedPage,
+        imapUrl: cfg.imapUrl,
+        imapLabel: n.id
+          ? `${cfg.county} County parcel ${n.id}`
+          : `${cfg.county} County Assessor`,
+        method: cfg.method,
+        disclaimer: cfg.disclaimer,
+        ownerName: n.owner,
+        legalDescription: n.legal,
+        ownershipHistory: saleRow,
+        priorSaleHistory: saleRow,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : `${cfg.county} County parcel request failed`,
+    };
+  }
+}
+
+const ROCK_ISLAND_IL_CLASS: Record<string, string> = {
+  R: "Residential",
+  C: "Commercial",
+  I: "Industrial",
+  F: "Farm",
+  A: "Agricultural",
+};
+
+const ROCK_ISLAND_IL_CFG: SimpleParcelCfg = {
+  source: "Rock Island County IL parcels (assessed + estimated market + last sale)",
+  county: "Rock Island",
+  regionCode: "IL",
+  url: "https://services.arcgis.com/jRdW2C5yC2ODnIA7/arcgis/rest/services/EnerGov_Parcels/FeatureServer/0/query",
+  outFields:
+    "NEW_PIN,NAME,PRP_ADDR,PRP_CTYST,PRP_ZIP,PROPCLS,ORIG_CUR,ESTMKT,SLSYR1,SLSAMT1,CYRBUILT,GISACRE,LGL_DESC,RES_LAND,RES_BLDG,FRM_LAND,FRM_BLDG",
+  situsField: "PRP_ADDR",
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "PRP_ADDR")) ?? "";
+    const cityRaw = simpleParcelCleanStr(readAttr(a, "PRP_CTYST")) ?? "";
+    const zip = simpleParcelCleanStr(readAttr(a, "PRP_ZIP")) ?? "";
+    const cls = simpleParcelCleanStr(readAttr(a, "PROPCLS"));
+    const sy = num(readAttr(a, "SLSYR1"));
+    const land = (num(readAttr(a, "RES_LAND")) ?? 0) + (num(readAttr(a, "FRM_LAND")) ?? 0);
+    const impr = (num(readAttr(a, "RES_BLDG")) ?? 0) + (num(readAttr(a, "FRM_BLDG")) ?? 0);
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "NEW_PIN")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, cityRaw.replace(/\s+IL$/, ""), ["IL", zip].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "NAME")),
+      legal: simpleParcelCleanStr(readAttr(a, "LGL_DESC")),
+      landUse: cls ? (ROCK_ISLAND_IL_CLASS[cls] ?? cls) : null,
+      assessed: num(readAttr(a, "ORIG_CUR")),
+      market: num(readAttr(a, "ESTMKT")),
+      taxable: null,
+      taxNet: null,
+      land: land > 0 ? land : null,
+      impr: impr > 0 ? impr : null,
+      year: null,
+      acres: num(readAttr(a, "GISACRE")),
+      yearBuilt: num(readAttr(a, "CYRBUILT")),
+      sqft: null,
+      saleAmount: num(readAttr(a, "SLSAMT1")),
+      saleYear: sy != null && sy > 1900 ? String(Math.trunc(sy)) : null,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.rockislandcountyil.gov/",
+  method:
+    "PRP_ADDR starts with the house number and contains every street token (ordinals like 11TH normalized to 11), then point fallback only if situs matches. Shared addresses stay unavailable unless the point parcel identifies one. ORIG_CUR>0: 63,849 of 66,728. ORIG_CUR is the Illinois assessed value (one third of the county estimated market ESTMKT). Last sale is SLSAMT1/SLSYR1 (year only); sale amounts at or below $1,000 are ignored.",
+  disclaimer:
+    "Rock Island County assessed and estimated market values are public roll amounts for tax education (Illinois assessed value is about one third of market) — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is the Illinois assessed value; market is the county's estimated market value.",
+};
+
+const DUBUQUE_IA_CFG: SimpleParcelCfg = {
+  source: "Dubuque County IA assessor parcels (full + taxable value)",
+  county: "Dubuque",
+  regionCode: "IA",
+  url: "https://services5.arcgis.com/lCfrR7MoHN9FsfMi/arcgis/rest/services/AGOL_Land_Records/FeatureServer/3/query",
+  outFields:
+    "PIN,OwnerName,FullSitus,PropertyClass,FullLandValue,FullBuildingValue,FullDwellingValue,FullTotalValue,TaxableTotalValue,NetAcres,DeededBook,DeededPage,TaxYear,Legal",
+  situsField: "FullSitus",
+  normalize: (a) => {
+    const situs = simpleParcelCleanStr(readAttr(a, "FullSitus")) ?? "";
+    const bldg =
+      (num(readAttr(a, "FullBuildingValue")) ?? 0) +
+      (num(readAttr(a, "FullDwellingValue")) ?? 0);
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PIN")),
+      situs,
+      situsDisplay: situs ? `${situs}, IA` : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OwnerName")),
+      legal: simpleParcelCleanStr(readAttr(a, "Legal")),
+      landUse: simpleParcelCleanStr(readAttr(a, "PropertyClass")),
+      assessed: num(readAttr(a, "FullTotalValue")),
+      market: num(readAttr(a, "FullTotalValue")),
+      taxable: num(readAttr(a, "TaxableTotalValue")),
+      taxNet: null,
+      land: num(readAttr(a, "FullLandValue")),
+      impr: bldg > 0 ? bldg : null,
+      year: num(readAttr(a, "TaxYear")),
+      acres: num(readAttr(a, "NetAcres")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: simpleParcelCleanStr(readAttr(a, "DeededBook")),
+      deedPage: simpleParcelCleanStr(readAttr(a, "DeededPage")),
+    };
+  },
+  imapUrl: "https://www.dubuquecounty.org/",
+  method:
+    "FullSitus starts with the house number and contains every street token (ROUTE normalized to RTE), then point fallback only if situs matches. FullTotalValue>0: 52,375 of 53,080; only 40,931 parcels publish a situs, so some rural parcels resolve only by point. Iowa full value is the assessed actual value; taxable value is the rolled-back amount. Deeded book/page is the latest deed, not necessarily a sale; sale price is not on the public extract.",
+  disclaimer:
+    "Dubuque County full and taxable values are public roll amounts for tax education — not a listing price or insurance quote.",
+  valueNote:
+    "Full value is the assessed actual value; taxable value is the Iowa rollback amount.",
+};
+
+const WATERLOO_IA_CFG: SimpleParcelCfg = {
+  source: "Black Hawk County IA tax parcels (land + building + dwelling value)",
+  county: "Black Hawk",
+  regionCode: "IA",
+  url: "https://maps.cityofwaterlooiowa.com/arcgisserver/rest/services/LandRecords/TaxParcels/MapServer/0/query",
+  outFields:
+    "PIN,deedholder,propertyad,property_2,class_subc,landval,bldgval,dwlgval,bookpage,legal",
+  situsField: "propertyad",
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "propertyad")) ?? "";
+    const cityLine = simpleParcelCleanStr(readAttr(a, "property_2"));
+    const land = num(readAttr(a, "landval"));
+    const impr =
+      (num(readAttr(a, "bldgval")) ?? 0) + (num(readAttr(a, "dwlgval")) ?? 0);
+    const total = (land ?? 0) + impr;
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PIN")),
+      situs: addr,
+      situsDisplay: addr ? [addr, cityLine].filter(Boolean).join(", ") : null,
+      owner: simpleParcelCleanStr(readAttr(a, "deedholder")),
+      legal: simpleParcelCleanStr(readAttr(a, "legal")),
+      landUse: simpleParcelCleanStr(readAttr(a, "class_subc")),
+      assessed: total > 0 ? total : null,
+      market: total > 0 ? total : null,
+      taxable: null,
+      taxNet: null,
+      land,
+      impr: impr > 0 ? impr : null,
+      year: null,
+      acres: null,
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: simpleParcelCleanStr(readAttr(a, "bookpage")),
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.cityofwaterlooiowa.gov/",
+  method:
+    "propertyad starts with the house number and contains every street token, then point fallback only if situs matches. Assessed is land + building + dwelling value; machinery value is not added. landval>0: 74,323 of 76,159; 54,240 parcels publish a property address. bookpage is the latest transfer instrument, not necessarily a sale; sale price, tax, and taxable values are not on the public extract.",
+  disclaimer:
+    "Black Hawk County land, building, and dwelling values are public roll amounts for tax education — not a listing price or insurance quote.",
+  valueNote: "Assessed is the sum of land, building, and dwelling value.",
+};
 
 /** Peoria County IL — county Tax_Parcels assessed value + owner + legal + year built + living area. */
 const PEORIA_IL_PARCELS_URL =
@@ -66078,6 +66450,35 @@ async function lookupParcelTaxAdapters(input: {
       const peoria = await lookupPeoriaIl(input.lat, input.lng, input.address);
       if (peoria.status === "ok" || peoriaIlNamed || peoriaIlZip) return peoria;
     }
+    const rockIslandIlNamed =
+      county.includes("ROCK ISLAND") ||
+      addr.includes("ROCK ISLAND") ||
+      addr.includes("MOLINE") ||
+      addr.includes("SILVIS") ||
+      addr.includes("MILAN") ||
+      addr.includes("COAL VALLEY") ||
+      addr.includes("CORDOVA") ||
+      addr.includes("PORT BYRON") ||
+      addr.includes("SHERRARD") ||
+      addr.includes("ORION");
+    const rockIslandIlZip =
+      /\b612(0[1-4]|32|36|37|39|40|42|44|56|57|59|60|64|65|72|73|75|78|79|81|82|84)\b/.test(
+        addr,
+      );
+    const rockIslandIlBbox =
+      input.lng >= -91.07 &&
+      input.lng <= -90.16 &&
+      input.lat >= 41.33 &&
+      input.lat <= 41.77;
+    if (rockIslandIlNamed || rockIslandIlZip || rockIslandIlBbox) {
+      const ri = await lookupSimpleParcel(
+        ROCK_ISLAND_IL_CFG,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (ri.status === "ok" || rockIslandIlNamed || rockIslandIlZip) return ri;
+    }
     return lookupDuPageIl(input.lat, input.lng, input.address);
   }
 
@@ -66151,6 +66552,56 @@ async function lookupParcelTaxAdapters(input: {
     if (linnIaNamed || linnIaZip || linnIaBbox) {
       const linn = await lookupLinnIa(input.lat, input.lng, input.address);
       if (linn.status === "ok" || linnIaNamed || linnIaZip) return linn;
+    }
+    const dubuqueIaNamed =
+      county.includes("DUBUQUE") ||
+      addr.includes("DUBUQUE") ||
+      addr.includes("ASBURY") ||
+      addr.includes("EPWORTH") ||
+      addr.includes("PEOSTA") ||
+      addr.includes("DYERSVILLE") ||
+      addr.includes("FARLEY") ||
+      addr.includes("CASCADE") ||
+      addr.includes("DURANGO");
+    const dubuqueIaZip = /\b520(0[1-3]|04|39|45|46|68|73|32)\b/.test(addr);
+    const dubuqueIaBbox =
+      input.lng >= -91.13 &&
+      input.lng <= -90.49 &&
+      input.lat >= 42.29 &&
+      input.lat <= 42.67;
+    if (dubuqueIaNamed || dubuqueIaZip || dubuqueIaBbox) {
+      const dbq = await lookupSimpleParcel(
+        DUBUQUE_IA_CFG,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (dbq.status === "ok" || dubuqueIaNamed || dubuqueIaZip) return dbq;
+    }
+    const blackHawkIaNamed =
+      county.includes("BLACK HAWK") ||
+      addr.includes("WATERLOO") ||
+      addr.includes("CEDAR FALLS") ||
+      addr.includes("EVANSDALE") ||
+      addr.includes("HUDSON") ||
+      addr.includes("RAYMOND") ||
+      addr.includes("DUNKERTON") ||
+      addr.includes("JESUP");
+    const blackHawkIaZip =
+      /\b507(0[1-7])\b/.test(addr) || /\b(50613|50614|50643|50626|50630)\b/.test(addr);
+    const blackHawkIaBbox =
+      input.lng >= -92.56 &&
+      input.lng <= -92.06 &&
+      input.lat >= 42.29 &&
+      input.lat <= 42.65;
+    if (blackHawkIaNamed || blackHawkIaZip || blackHawkIaBbox) {
+      const bh = await lookupSimpleParcel(
+        WATERLOO_IA_CFG,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (bh.status === "ok" || blackHawkIaNamed || blackHawkIaZip) return bh;
     }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }

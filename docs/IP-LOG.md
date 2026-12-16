@@ -5112,6 +5112,33 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Rock Island County IL, Dubuque County IA, Black Hawk County IA (shared config-driven helper)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupSimpleParcel` — config-driven address/point lookup for county layers (`SimpleParcelCfg` + `normalize`); adding another county is a config, not a new function |
+| `src/lib/data/parcel-tax.ts` | `ROCK_ISLAND_IL_CFG`, `DUBUQUE_IA_CFG`, `WATERLOO_IA_CFG` plus routing in the Illinois and Iowa branches |
+
+### Data-sourcing methods
+- **Rock Island County IL** `services.arcgis.com/jRdW2C5yC2ODnIA7/.../EnerGov_Parcels/FeatureServer/0`: NEW_PIN, NAME, PRP_ADDR, PRP_CTYST, ORIG_CUR (Illinois assessed), ESTMKT (county estimated market, exactly 3x assessed), SLSYR1/SLSAMT1 (last sale year + amount), CYRBUILT, GISACRE, LGL_DESC. Count 66,728; ORIG_CUR>0 63,849. Covers Moline, Rock Island, East Moline, Silvis, Milan, Coal Valley, Cordova and others.
+- **Dubuque County IA** `services5.arcgis.com/lCfrR7MoHN9FsfMi/.../AGOL_Land_Records/FeatureServer/3` (Parcels): PIN, OwnerName, FullSitus, PropertyClass, FullLand/Building/Dwelling/TotalValue, TaxableTotalValue, NetAcres, DeededBook/Page, TaxYear, Legal. Count 53,080; FullTotalValue>0 52,375; only 40,931 carry a situs, so some rural parcels resolve by point only.
+- **Black Hawk County IA** (Waterloo, Cedar Falls) `maps.cityofwaterlooiowa.com/arcgisserver/rest/services/LandRecords/TaxParcels/MapServer/0`: PIN, deedholder, propertyad, property_2 (city/state/zip), class_subc, landval, bldgval, dwlgval, bookpage, legal. Count 76,159; landval>0 74,323; 54,240 carry a property address. Assessed is land+building+dwelling; machinery value is not added.
+- Matching: situs starts with the house number and contains every parsed street token. Ordinals (11TH to 11) and ROUTE/HIGHWAY are normalized; single-letter directions are optional. Query stem is pushed into the where clause. Point fallback is kept only when situs matches. Multiple distinct parcels on one situs stay unavailable unless the point parcel is one of them.
+- Value labeling: Rock Island ORIG_CUR is reported as assessed and ESTMKT as market; the last sale is reported only when above $1,000 and as a year label, not a fabricated date. Iowa full value is the assessed actual value; Dubuque taxable value is the rollback amount. Dubuque and Black Hawk expose no sale price or tax bill.
+
+### Samples
+- `3404 11th Ave, Moline, IL` → PIN 0834316001 / assessed 53926 / market 161794 / last sale 145000 (2005) / built 1979 / VICKREY ARLETTE A/WYNN S.
+- `40 Velie Dr, Rock Island, IL` → 66110 / 198350 / sale 260000.
+- `29771 Route 52 N, Dubuque County IA` → full 268200 / taxable 268200 / DOMEYER, JAMES.
+- `27744 Hogan Rd, Dubuque County IA` → 328415 / GOEBEL, JOSEPH A REVOCABLE TRUST ETAL.
+- `2806 Waterloo Rd, Cedar Falls, IA` → 294490 / DUNNIGAN, BENJAMIN D.
+- `12706 Kimball Ave, Waterloo, IA` → 139180 / GARTHOFF, JAMES E.
+- Linn `4081 Charter Oak Ln SE` still 255400; Peoria `5108 S Dietrich Ln` still 54080.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing. Remaining candidates seen: Will/DuPage-area `Tax_ParcelsIL` (58,547 rows, assessed + taxable + tax, county not yet identified), Scott County IA, Kane County IL (no values on parcel layer), Woodbury IA (sale/tax only).
+
 ## 2026-12-15 — Peoria County IL assessed parcels
 
 ### Original code
