@@ -24501,6 +24501,84 @@ const OAKLAND_MI_CFG: SimpleParcelCfg = {
     "Assessed is Michigan State Equalized Value (about half of market); taxable is the capped taxable value.",
 };
 
+const HENRICO_VA_CFG: SimpleParcelCfg = {
+  source: "Henrico County VA tax parcels + CAMA (land + improvements + sale + building)",
+  county: "Henrico",
+  areaLabel: "Henrico County",
+  regionCode: "VA",
+  url: "https://portal.henrico.gov/mapping/rest/services/Layers/Tax_Parcels_and_CAMA_Data_External/MapServer/0/query",
+  outFields:
+    "PID,GPIN,HOUSE_NUMBER,PRE_DIR,ST_NAME,ST_TYPE,SUF_DIR,UNIT,FULL_ADDRESS,CITY,ZIP_CODE,LAST_SALE_DATE,LAST_SALE_PRICE,USE_DESCRIPTION,PARCEL_ACREAGE,TAX_YEAR,LAND_VALUE_CURRENT,IMPROVEMENTS_VALUE_CURRENT,LAND_VALUE_PRIOR,IMPROVEMENTS_VALUE_PRIOR,YEAR_BUILT,SQFT_FINISHED,DEED_BOOK,DEED_PAGE,LEGAL_DESCRIPTION",
+  situsField: "FULL_ADDRESS",
+  addressWhere: (num, stem) =>
+    `HOUSE_NUMBER=${/^\d+$/.test(num) ? num : "-1"} AND UPPER(ST_NAME) LIKE '%${stem}%'`,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const hn = num(readAttr(a, "HOUSE_NUMBER"));
+    const stName = simpleParcelCleanStr(readAttr(a, "ST_NAME"));
+    const line = [
+      hn != null ? String(Math.trunc(hn)) : null,
+      simpleParcelCleanStr(readAttr(a, "PRE_DIR")),
+      ...(stName
+        ? [stName, simpleParcelCleanStr(readAttr(a, "ST_TYPE"))]
+        : [simpleParcelCleanStr(readAttr(a, "FULL_ADDRESS"))]),
+      simpleParcelCleanStr(readAttr(a, "SUF_DIR")),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const unit = simpleParcelCleanStr(readAttr(a, "UNIT"));
+    const zip = simpleParcelCleanStr(readAttr(a, "ZIP_CODE"));
+    const ms = num(readAttr(a, "LAST_SALE_DATE"));
+    const saleDate =
+      ms != null && ms > Date.UTC(1900, 0, 1)
+        ? new Date(ms).toISOString().slice(0, 10)
+        : null;
+    const land = num(readAttr(a, "LAND_VALUE_CURRENT"));
+    const impr = num(readAttr(a, "IMPROVEMENTS_VALUE_CURRENT"));
+    const pLand = num(readAttr(a, "LAND_VALUE_PRIOR"));
+    const pImpr = num(readAttr(a, "IMPROVEMENTS_VALUE_PRIOR"));
+    const total = land != null || impr != null ? (land ?? 0) + (impr ?? 0) : null;
+    const pTotal = pLand != null || pImpr != null ? (pLand ?? 0) + (pImpr ?? 0) : null;
+    const yearRaw = num(readAttr(a, "TAX_YEAR"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PID")),
+      situs: hn != null ? (unit ? `${line} UNIT ${unit}` : line) : "",
+      situsDisplay:
+        hn != null
+          ? [unit ? `${line} #${unit}` : line, "Henrico", ["VA", zip].filter(Boolean).join(" ")].join(", ")
+          : null,
+      owner: null,
+      legal: simpleParcelCleanStr(readAttr(a, "LEGAL_DESCRIPTION")),
+      landUse: simpleParcelCleanStr(readAttr(a, "USE_DESCRIPTION")),
+      assessed: total,
+      market: total,
+      taxable: null,
+      taxNet: null,
+      land,
+      impr,
+      year: yearRaw,
+      acres: num(readAttr(a, "PARCEL_ACREAGE")),
+      yearBuilt: num(readAttr(a, "YEAR_BUILT")),
+      sqft: num(readAttr(a, "SQFT_FINISHED")),
+      saleAmount: num(readAttr(a, "LAST_SALE_PRICE")),
+      saleYear: saleDate ? saleDate.slice(0, 4) : null,
+      saleDate,
+      deedBook: simpleParcelCleanStr(readAttr(a, "DEED_BOOK")),
+      deedPage: simpleParcelCleanStr(readAttr(a, "DEED_PAGE")),
+      prior: { assessed: pTotal, taxable: null, tax: null },
+    };
+  },
+  imapUrl: "https://henrico.us/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a HOUSE_NUMBER plus ST_NAME query is the fallback. Assessed and market are land plus improvements for the tax year shown; the prior-year land and improvements form a second history row. Condo buildings stack several parcel rows on one polygon, so those stay unavailable unless a unit is given. Owner names are not published on this layer. LAND_VALUE_CURRENT>0: 121,719 of 124,456. Sale prices at or below $1,000 are ignored. Tax bills are not on the layer.",
+  disclaimer:
+    "Henrico County assessed values and sale records are public county data for tax education — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Total is current land plus improvements as published for the tax year shown.",
+};
+
 const CHESTERFIELD_VA_CFG: SimpleParcelCfg = {
   source: "Chesterfield County VA parcels (assessment + owner + last sale + building)",
   county: "Chesterfield",
@@ -67044,6 +67122,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.86));
   if (alexandriaVaHint) {
     return lookupAlexandriaVa(input.lat, input.lng, input.address);
+  }
+
+  const henricoVaNamed =
+    input.regionCode === "VA" &&
+    (county.includes("HENRICO") ||
+      addr.includes("HENRICO") ||
+      addr.includes("GLEN ALLEN") ||
+      addr.includes("SANDSTON") ||
+      addr.includes("HIGHLAND SPRINGS") ||
+      addr.includes("LAKESIDE") ||
+      addr.includes("SHORT PUMP") ||
+      /\b(23058|23059|23060|23075|23228|23229|23233|23238|23294)\b/.test(addr));
+  const henricoVaBbox =
+    input.regionCode === "VA" &&
+    input.lng >= -77.66 &&
+    input.lng <= -77.17 &&
+    input.lat >= 37.35 &&
+    input.lat <= 37.71;
+  if (henricoVaNamed || henricoVaBbox) {
+    const hen = await lookupSimpleParcel(
+      HENRICO_VA_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (hen.status === "ok" || henricoVaNamed) return hen;
   }
 
   const chesterfieldVaNamed =

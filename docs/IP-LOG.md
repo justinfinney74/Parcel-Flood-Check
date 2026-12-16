@@ -5112,6 +5112,29 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Henrico County VA tax parcels + CAMA
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `HENRICO_VA_CFG` on the shared point-first helper: current and prior land + improvements, last sale and deed, year built, finished area, legal |
+| `src/lib/data/parcel-tax.ts` | Virginia routing: Henrico named/zip/bbox ahead of Chesterfield, falling through on a miss |
+
+### Data-sourcing methods
+- Henrico County public `portal.henrico.gov/mapping/rest/services/Layers/Tax_Parcels_and_CAMA_Data_External/MapServer/0`: PID, GPIN, HOUSE_NUMBER (integer), ST_NAME, ST_TYPE, UNIT, ZIP_CODE, LAST_SALE_DATE/PRICE, DEED_BOOK/PAGE, USE_DESCRIPTION, TAX_YEAR, LAND_VALUE_CURRENT, IMPROVEMENTS_VALUE_CURRENT, LAND_VALUE_PRIOR, IMPROVEMENTS_VALUE_PRIOR, YEAR_BUILT, SQFT_FINISHED, PARCEL_ACREAGE, LEGAL_DESCRIPTION. 124,456 parcels; LAND_VALUE_CURRENT>0 121,719. Owner names are not published.
+- Before this entry, Richmond-area Henrico addresses returned "not enabled".
+- Condo buildings stack several parcel rows on one polygon (for example 1001 Logwood Cir, 3+ rows), so those return unavailable unless a unit identifies one. A few rows lack ST_NAME, so the situs falls back to FULL_ADDRESS.
+- Value handling: assessed and market are current land plus improvements; the prior-year land plus improvements is a second history row. Tax bills are not on the layer.
+- Same pass, examined and not shipped: Prince William County `GTS/CAMA_Parcels` (owner, address, use code, deed only, 158,482 parcels), Loudoun `COL/LandRecords` parcel boundaries (geometry and MCPI only), Arlington `REA_Property_Polygons` (RPCMSTR and geometry only), Richmond city `Parcels` (ParcelLine geometry). None publish assessed dollars on open layers.
+
+### Samples
+- `4 Raven Rock Ln, Henrico, VA 23229` → PID 26429 / assessed 939800 / prior-year row / built 2023 / 2996 sqft / last sale 945000 on 2025-05-05 (deed 6660/0858).
+- `1001 Logwood Cir, Henrico` stays unavailable (condo stack).
+- Chesterfield `1730 Kingscross Rd` 547400, Fairfax `1359 Chain Bridge Rd` 874550 unchanged; Richmond city `900 E Broad St` still falls through.
+
+### Still blocked
+Richmond city, Prince William, Loudoun, Arlington (no open assessed dollars); Akron/Summit, Memphis/Shelby (host 403), South Bend, Fort Wayne, Madison/Dane, St. Louis; Kent, Macomb, Washtenaw MI; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-16 — Lucas County OH (Toledo) and the helper enrich hook
 
 ### Original code
