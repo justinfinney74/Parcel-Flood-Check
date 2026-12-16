@@ -55544,6 +55544,180 @@ async function lookupPortsmouthVa(
 }
 
 
+/** Lynchburg VA parcels — Current_Total. */
+const LYNCHBURG_VA_PARCELS_URL =
+  "https://mapviewer.lynchburgva.gov/arcgis/rest/services/Apps/ParcelViewer_CV_FS/FeatureServer/0/query";
+const LYNCHBURG_VA_OUT_FIELDS =
+  "Parcel_ID,LocAddr,LocZip,Owner1,Owner2,Current_Land,Current_Imp,Current_Total,Sale1dt,Sale1Amt,Legal1,PCDesc";
+
+async function queryLynchburgVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(LYNCHBURG_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LocAddr) LIKE '${parts.num}%${stem}%' AND Current_Total>0`,
+  );
+  url.searchParams.set("outFields", LYNCHBURG_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupLynchburgVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Lynchburg VA parcels (Current_Total)";
+  try {
+    const attrs =
+      (await queryLynchburgVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        LYNCHBURG_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: LYNCHBURG_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        LYNCHBURG_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "Current_Total")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Lynchburg VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "Parcel_ID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LocAddr");
+    const zip = readAttr(attrs, "LocZip");
+    const marketUsd = Math.round(total);
+    const ownerRaw = [readAttr(attrs, "Owner1"), readAttr(attrs, "Owner2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "Sale1Amt"));
+    const saleRaw = readAttr(attrs, "Sale1dt");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    } else if (saleRaw != null && String(saleRaw).trim()) {
+      saleDate = String(saleRaw).trim().slice(0, 10);
+    }
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate
+        ? [
+            {
+              id: "lynchburg-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef: null,
+              source: "Lynchburg Sale1dt / Sale1Amt",
+            },
+          ]
+        : [];
+    const use = readAttr(attrs, "PCDesc");
+    const legal = readAttr(attrs, "Legal1");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Lynchburg",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, LYNCHBURG, VA${
+                zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""
+              }`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Lynchburg Current_Total — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.lynchburgva.gov/219/Real-Estate-Assessments",
+        imapLabel: idStr
+          ? `Lynchburg parcel ${idStr}`
+          : "Lynchburg Real Estate Assessments",
+        method:
+          "Address then envelope/point on ParcelViewer_CV_FS FeatureServer/0 (Current_Total + sale).",
+        disclaimer:
+          "Lynchburg assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with Lynchburg Real Estate Assessments.",
+        ownerName: owner,
+        legalDescription:
+          legal != null ? String(legal).trim() : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Lynchburg VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -67402,6 +67576,26 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("YORKTOWN")));
   if (newportNewsVaHint) {
     return lookupNewportNewsVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Lynchburg VA independent city.
+  const lynchburgVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("LYNCHBURG") ||
+      addr.includes("LYNCHBURG") ||
+      /\b2450[1-6]\b/.test(addr) ||
+      (input.lng >= -79.3 &&
+        input.lng <= -79.1 &&
+        input.lat >= 37.30 &&
+        input.lat <= 37.48 &&
+        !county.includes("CAMPBELL") &&
+        !county.includes("BEDFORD") &&
+        !county.includes("AMHERST") &&
+        !addr.includes("FOREST") &&
+        !addr.includes("MADISON HEIGHTS")));
+  if (lynchburgVaHint) {
+    return lookupLynchburgVa(input.lat, input.lng, input.address);
   }
 
 
