@@ -5112,6 +5112,35 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Massachusetts statewide (MassGIS) adapter and Boston routing fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `MASS_STATE_CFG` on the shared `lookupSimpleParcel` helper: assessor total/land/building value, owner, last sale price/date/book/page, year built, living area, use, lot size |
+| `src/lib/data/parcel-tax.ts` | Helper upgrades: point-first nearby search (`pointFirst`, `pointRadiusM`), town filter (`buildExtraWhere`/`requireExtraWhere`), index-friendly upper-case situs queries (`situsStoredUpper`), unit matching, house-number ranges (`127-129`), real `saleDate`, `areaLabel` wording |
+| `src/lib/data/parcel-tax.ts` | Massachusetts routing: Boston city layer only for Boston-named or Boston-zip addresses, statewide MassGIS for every other Massachusetts address |
+
+### Data-sourcing methods
+- MassGIS Property Tax Parcels hosted at `services1.arcgis.com/hGdibHYSPO59RG1h/.../Massachusetts_Property_Tax_Parcels/FeatureServer/0`: LOC_ID, PROP_ID, SITE_ADDR, CITY, ZIP, OWNER1, TOTAL_VAL, LAND_VAL, BLDG_VAL, OTHER_VAL, FY, LOT_SIZE/LOT_UNITS, LS_DATE, LS_PRICE, LS_BOOK, LS_PAGE, USE_DESC, YEAR_BUILT, RES_AREA, UNITS. 2,560,119 parcels; TOTAL_VAL>0 2,519,389. Fiscal year is published per town (FY2025 to FY2027).
+- Before this entry Massachusetts had only the Boston city adapter; every other Massachusetts address returned "adapter not enabled".
+- Performance: the 2.5M-row hosted layer times out on attribute LIKE queries (even without UPPER). Spatial queries are indexed. The helper now searches parcels within 120 m of the geocoded point, keeps those whose situs matches the house number (or range), street tokens, and unit, and only falls back to the slow address query (15 s timeout) when the point search finds nothing. Typical latency is about 2 s.
+- Ambiguity: when several nearby parcels match the address and no unit is given (condo buildings), the lookup returns unavailable rather than guessing one.
+- Value handling: Massachusetts assesses at full value, so TOTAL_VAL is reported as assessed and market. LS_PRICE at or below $1,000 is ignored. Tax bills are not on the layer.
+- Boston routing fix: the Boston hint used a bounding box and any 021xx zip, which captured Cambridge, Quincy, Newton and Somerville. The Boston adapter's buffered point search (up to 2 km) then returned a neighboring Boston parcel for `22 Water St, Cambridge`. The hint is now Boston names and Boston zips only, and a Boston miss falls through to the statewide layer.
+
+### Samples
+- `9 Channing St, Worcester` → LOC_ID F_577202_2925233 / total 633000 / MERCADO,JOSE M + / last sale 370000 on 2019-11-15 / built 1920.
+- `18 Abbe Ave, Springfield` → 281800 / SANCHEZ MADELIN / sale 55000 (2000-04-07).
+- `22 Water St, Cambridge` → 213516800 / BEHRINGER HARVARD 22 WATER STREET / sale 23150000 (2012-12-21). Previously returned a wrong Boston parcel.
+- `77 Squanto Rd, Quincy` → 731300 / LAVEY JENNIFER / sale 329000.
+- `127 Waban St, Newton` → 1244100 / MCCULLEY ANTHONY & NAMIE / sale 1049000.
+- `10 Mooney Rd, Salem` → 594100; `100 Inland St, Lowell` → 494500 (sale 512000 on 2024-10-15); `148 Sumner St W, Brockton` → 538400.
+- Boston `1 City Hall Sq` still returns the Boston adapter's 66501000. Rock Island, Dubuque, Black Hawk, Naperville, Linn and Peoria samples unchanged.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing. Coverage probe gaps found: Kentucky (Louisville/Jefferson and Lexington/Fayette route to the Boone County adapter), Delaware (Wilmington/New Castle routes to Kent), Indiana outside Marion, Michigan outside covered counties, Virginia (Richmond and others).
+
 ## 2026-12-15 — Naperville IL (DuPage + Will) adapter and Illinois routing fix
 
 ### Original code

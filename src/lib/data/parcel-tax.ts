@@ -23422,6 +23422,7 @@ type SimpleParcelNorm = {
   sqft: number | null;
   saleAmount: number | null;
   saleYear: string | null;
+  saleDate?: string | null;
   deedBook: string | null;
   deedPage: string | null;
   prior?: {
@@ -23443,7 +23444,24 @@ type SimpleParcelCfg = {
   method: string;
   disclaimer: string;
   valueNote: string;
+  /** Replaces the default " County" wording in messages and labels (e.g. statewide layers). */
+  areaLabel?: string;
+  /** Extra where-clause fragment derived from the address (statewide layers filter by town). */
+  buildExtraWhere?: (address: string) => string | null;
+  /** When true, skip the address query unless buildExtraWhere returned a fragment. */
+  requireExtraWhere?: boolean;
+  /** Situs is stored upper-case, so the query can avoid UPPER() and stay index-friendly. */
+  situsStoredUpper?: boolean;
+  timeoutMs?: number;
+  /** Search parcels within pointRadiusM of the geocoded point first; the address query is the fallback. */
+  pointFirst?: boolean;
+  pointRadiusM?: number;
 };
+
+function simpleParcelUnit(address: string): string | null {
+  const m = address.toUpperCase().match(/(?:\b(?:UNIT|APT|STE|SUITE)\s*|#\s*)([A-Z0-9-]+)\b/);
+  return m?.[1] ?? null;
+}
 
 function simpleParcelTok(token: string): string {
   return token
@@ -23463,6 +23481,7 @@ function simpleParcelMatches(
   norm: SimpleParcelNorm,
   numStr: string,
   name: string,
+  unit: string | null = null,
 ): boolean {
   const tokens = norm.situs
     .toUpperCase()
@@ -23471,12 +23490,27 @@ function simpleParcelMatches(
     .split(" ")
     .filter(Boolean)
     .map(simpleParcelTok);
-  if (numStr && tokens[0] !== numStr) return false;
+  if (numStr) {
+    const first = tokens[0] ?? "";
+    const range = first.match(/^(\d+)-(\d+)$/);
+    const inRange =
+      range != null &&
+      Number(numStr) >= Number(range[1]) &&
+      Number(numStr) <= Number(range[2]);
+    if (first !== numStr && !inRange) return false;
+  }
   const nameTokens = name
     .split(" ")
     .map((token) => simpleParcelTok(token.trim()))
     .filter((token) => token && !/^[NSEW]$/.test(token));
-  return nameTokens.every((token) => tokens.includes(token));
+  if (!nameTokens.every((token) => tokens.includes(token))) return false;
+  if (unit) {
+    const u = unit.toUpperCase();
+    if (!tokens.some((t) => t === u || t === `#${u}` || t.endsWith(`#${u}`))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function lookupSimpleParcel(
@@ -23486,19 +23520,71 @@ async function lookupSimpleParcel(
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const { source } = cfg;
+  const area = cfg.areaLabel ?? `${cfg.county} County`;
   try {
-    const parts = parseStreetParts(address);
+    const unit = simpleParcelUnit(address);
+    const streetOnly = address.replace(
+      /(?:\b(?:UNIT|APT|STE|SUITE)\s*|#\s*)[A-Z0-9-]+\b/gi,
+      " ",
+    );
+    const parts = parseStreetParts(streetOnly);
     const name = parts?.name ?? "";
     const numStr = parts ? String(parts.num) : "";
     const stem = simpleParcelTok(streetStem(name)).replace(/'/g, "''");
     const safeNum = numStr.replace(/'/g, "''");
+    const extraWhere = cfg.buildExtraWhere ? cfg.buildExtraWhere(address) : null;
     let chosen: SimpleParcelNorm | null = null;
     let matched: SimpleParcelNorm[] = [];
-    if (parts && stem) {
+    let nearbyAmbiguous = false;
+    if (cfg.pointFirst && parts) {
+      try {
+        const nurl = new URL(cfg.url);
+        nurl.searchParams.set("geometry", `${lng},${lat}`);
+        nurl.searchParams.set("geometryType", "esriGeometryPoint");
+        nurl.searchParams.set("inSR", "4326");
+        nurl.searchParams.set("spatialRel", "esriSpatialRelIntersects");
+        nurl.searchParams.set("distance", String(cfg.pointRadiusM ?? 120));
+        nurl.searchParams.set("units", "esriSRUnit_Meter");
+        nurl.searchParams.set("where", "1=1");
+        nurl.searchParams.set("outFields", cfg.outFields);
+        nurl.searchParams.set("returnGeometry", "false");
+        nurl.searchParams.set("resultRecordCount", "60");
+        nurl.searchParams.set("f", "json");
+        const nres = await fetch(nurl.toString(), {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(cfg.timeoutMs ?? 20_000),
+        });
+        if (nres.ok) {
+          const njson = (await nres.json()) as {
+            features?: Array<{ attributes?: Record<string, unknown> }>;
+            error?: unknown;
+          };
+          if (!njson.error) {
+            const near = (njson.features ?? [])
+              .map((feat) => feat.attributes)
+              .filter((a): a is Record<string, unknown> => Boolean(a))
+              .map(cfg.normalize)
+              .filter((norm) => simpleParcelMatches(norm, numStr, name, unit));
+            const nids = new Set(near.map((norm) => norm.id ?? ""));
+            if (nids.size === 1) chosen = near[0];
+            else if (nids.size > 1) nearbyAmbiguous = true;
+          }
+        }
+      } catch {
+        // fall through to the address query
+      }
+    }
+    if (!chosen && !nearbyAmbiguous && parts && stem && (!cfg.requireExtraWhere || extraWhere)) {
       const url = new URL(cfg.url);
       url.searchParams.set(
         "where",
-        `${cfg.situsField} LIKE '${safeNum} %' AND UPPER(${cfg.situsField}) LIKE '%${stem}%'`,
+        cfg.situsStoredUpper
+          ? `(${cfg.situsField} LIKE '${safeNum} %${stem}%' OR ${cfg.situsField} LIKE '${safeNum}-%${stem}%')${
+              unit ? ` AND ${cfg.situsField} LIKE '%${unit.replace(/'/g, "''")}%'` : ""
+            }${extraWhere ? ` AND ${extraWhere}` : ""}`
+          : `(${cfg.situsField} LIKE '${safeNum} %' OR ${cfg.situsField} LIKE '${safeNum}-%') AND UPPER(${cfg.situsField}) LIKE '%${stem}%'${
+              unit ? ` AND UPPER(${cfg.situsField}) LIKE '%${unit.replace(/'/g, "''")}%'` : ""
+            }${extraWhere ? ` AND ${extraWhere}` : ""}`,
       );
       url.searchParams.set("outFields", cfg.outFields);
       url.searchParams.set("returnGeometry", "false");
@@ -23506,7 +23592,7 @@ async function lookupSimpleParcel(
       url.searchParams.set("f", "json");
       const res = await fetch(url.toString(), {
         headers: { Accept: "application/json" },
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(cfg.timeoutMs ?? 20_000),
       });
       if (res.ok) {
         const json = (await res.json()) as {
@@ -23518,13 +23604,13 @@ async function lookupSimpleParcel(
             .map((feat) => feat.attributes)
             .filter((a): a is Record<string, unknown> => Boolean(a))
             .map(cfg.normalize)
-            .filter((norm) => simpleParcelMatches(norm, numStr, name));
+            .filter((norm) => simpleParcelMatches(norm, numStr, name, unit));
         }
       }
       const ids = new Set(matched.map((norm) => norm.id ?? ""));
       if (ids.size === 1) chosen = matched[0];
     }
-    if (!chosen) {
+    if (!chosen && !nearbyAmbiguous) {
       const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
         cfg.url,
         lat,
@@ -23532,7 +23618,7 @@ async function lookupSimpleParcel(
       );
       if (pointAttrs) {
         const norm = cfg.normalize(pointAttrs);
-        if (!parts || simpleParcelMatches(norm, numStr, name)) {
+        if (!parts || simpleParcelMatches(norm, numStr, name, unit)) {
           const ids = new Set(matched.map((m) => m.id ?? ""));
           if (ids.size <= 1 || ids.has(norm.id ?? "")) chosen = norm;
         }
@@ -23543,9 +23629,9 @@ async function lookupSimpleParcel(
         status: "unavailable",
         source,
         note:
-          matched.length > 1
-            ? `Multiple ${cfg.county} County parcels share this street address and the point did not identify one of them.`
-            : `No ${cfg.county} County parcel matched this address/point.`,
+          matched.length > 1 || nearbyAmbiguous
+            ? `Multiple ${area} parcels share this street address and no unit or point identified one of them.`
+            : `No ${area} parcel matched this address/point.`,
       };
     }
     const n = chosen;
@@ -23555,8 +23641,8 @@ async function lookupSimpleParcel(
       sale != null
         ? [
             {
-              id: `${cfg.county}-sale-${n.saleYear ?? "last"}`,
-              dateLabel: n.saleYear,
+              id: `${cfg.county}-sale-${n.saleDate ?? n.saleYear ?? "last"}`,
+              dateLabel: n.saleDate ?? n.saleYear,
               amountUsd: sale,
               grantor: null,
               grantee: n.owner,
@@ -23609,13 +23695,11 @@ async function lookupSimpleParcel(
         yearBuilt: n.yearBuilt != null && n.yearBuilt > 1600 ? n.yearBuilt : null,
         livingAreaSqft: pos(n.sqft),
         lastSalePriceUsd: sale,
-        lastSaleDate: null,
+        lastSaleDate: sale != null ? (n.saleDate ?? null) : null,
         deedBook: n.deedBook,
         deedPage: n.deedPage,
         imapUrl: cfg.imapUrl,
-        imapLabel: n.id
-          ? `${cfg.county} County parcel ${n.id}`
-          : `${cfg.county} County Assessor`,
+        imapLabel: n.id ? `${area} parcel ${n.id}` : `${area} Assessor`,
         method: cfg.method,
         disclaimer: cfg.disclaimer,
         ownerName: n.owner,
@@ -23630,11 +23714,86 @@ async function lookupSimpleParcel(
     return {
       status: "unavailable",
       source,
-      note:
-        e instanceof Error ? e.message : `${cfg.county} County parcel request failed`,
+      note: e instanceof Error ? e.message : `${area} parcel request failed`,
     };
   }
 }
+
+const MASS_STATE_CFG: SimpleParcelCfg = {
+  source: "MassGIS statewide Property Tax Parcels (assessor total value + owner + last sale)",
+  county: "Massachusetts",
+  areaLabel: "Massachusetts town assessor",
+  regionCode: "MA",
+  url: "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0/query",
+  outFields:
+    "LOC_ID,PROP_ID,SITE_ADDR,CITY,ZIP,OWNER1,TOTAL_VAL,LAND_VAL,BLDG_VAL,OTHER_VAL,FY,LOT_SIZE,LOT_UNITS,LS_DATE,LS_PRICE,LS_BOOK,LS_PAGE,USE_DESC,YEAR_BUILT,RES_AREA",
+  situsField: "SITE_ADDR",
+  requireExtraWhere: true,
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 120,
+  buildExtraWhere: (address) => {
+    const city = address.split(",")[1]?.trim().toUpperCase();
+    if (!city || /\d/.test(city) || city.length < 3) return null;
+    return `CITY='${city.replace(/'/g, "''")}'`;
+  },
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "SITE_ADDR")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "CITY"));
+    const zip = simpleParcelCleanStr(readAttr(a, "ZIP"));
+    const lot = num(readAttr(a, "LOT_SIZE"));
+    const units = String(readAttr(a, "LOT_UNITS") ?? "").toUpperCase();
+    const acres =
+      lot != null && lot > 0
+        ? units.startsWith("ACRE")
+          ? lot
+          : units.startsWith("SQ")
+            ? lot / 43560
+            : null
+        : null;
+    const lsd = String(readAttr(a, "LS_DATE") ?? "").trim();
+    const saleDate = /^\d{8}$/.test(lsd)
+      ? `${lsd.slice(0, 4)}-${lsd.slice(4, 6)}-${lsd.slice(6, 8)}`
+      : null;
+    const bldg = (num(readAttr(a, "BLDG_VAL")) ?? 0) + (num(readAttr(a, "OTHER_VAL")) ?? 0);
+    const total = num(readAttr(a, "TOTAL_VAL"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "LOC_ID")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, city, ["MA", zip?.slice(0, 5)].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OWNER1")),
+      legal: null,
+      landUse: simpleParcelCleanStr(readAttr(a, "USE_DESC")),
+      assessed: total,
+      market: total,
+      taxable: null,
+      taxNet: null,
+      land: num(readAttr(a, "LAND_VAL")),
+      impr: bldg > 0 ? bldg : null,
+      year: num(readAttr(a, "FY")),
+      acres,
+      yearBuilt: num(readAttr(a, "YEAR_BUILT")),
+      sqft: num(readAttr(a, "RES_AREA")),
+      saleAmount: num(readAttr(a, "LS_PRICE")),
+      saleYear: saleDate ? saleDate.slice(0, 4) : null,
+      saleDate,
+      deedBook: simpleParcelCleanStr(readAttr(a, "LS_BOOK")),
+      deedPage: simpleParcelCleanStr(readAttr(a, "LS_PAGE")),
+    };
+  },
+  imapUrl: "https://www.mass.gov/info-details/massgis-data-property-tax-parcels",
+  method:
+    "MassGIS Level 3 standardized parcels joined to town assessor data. Address query filters by the town in the address (second comma part), the house number (or a range such as 127-129), street tokens, and a unit when given; point fallback is used when the town name differs from the assessor town and only when situs still matches. Condos and multi-parcel addresses stay unavailable unless a unit or the point identifies one. TOTAL_VAL>0: 2,519,389 of 2,560,119 statewide. Massachusetts assesses at full value, so total value is reported as assessed and market. Fiscal year is as published per town (FY2025 to FY2027). LS_PRICE at or below $1,000 is ignored. Tax bills are not on the layer.",
+  disclaimer:
+    "Massachusetts assessed values and last-sale fields are public town assessor roll data via MassGIS for tax education — not a listing price, appraisal, or insurance quote. Town update years vary.",
+  valueNote:
+    "Total value is the town assessor's full-value assessment for the fiscal year shown.",
+};
 
 const ROCK_ISLAND_IL_CLASS: Record<string, string> = {
   R: "Residential",
@@ -66144,25 +66303,37 @@ async function lookupParcelTaxAdapters(input: {
     return lookupHindsMs(input.lat, input.lng, input.address);
   }
 
+  // Boston city layer only for Boston-named or Boston-zip addresses. The old bbox and any-021xx zip
+  // also captured Cambridge, Quincy and Newton, and the Boston adapter's buffered point search then
+  // returned a neighboring Boston parcel for them.
   const bostonHint =
     input.regionCode === "MA" &&
-    (county.includes("SUFFOLK") ||
-      county.includes("BOSTON") ||
+    (county.includes("BOSTON") ||
       addr.includes("BOSTON") ||
-      addr.includes("EAST BOSTON") ||
-      addr.includes("SOUTH BOSTON") ||
       addr.includes("CHARLESTOWN") ||
       addr.includes("ROXBURY") ||
       addr.includes("DORCHESTER") ||
       addr.includes("JAMAICA PLAIN") ||
-      /\b021[0-9]{2}\b/.test(addr) ||
-      /\b0221[0-5]\b/.test(addr) ||
-      (input.lng >= -71.2 &&
-        input.lng <= -70.95 &&
-        input.lat >= 42.22 &&
-        input.lat <= 42.4));
+      addr.includes("ROSLINDALE") ||
+      addr.includes("WEST ROXBURY") ||
+      addr.includes("HYDE PARK") ||
+      addr.includes("MATTAPAN") ||
+      addr.includes("BRIGHTON") ||
+      addr.includes("ALLSTON") ||
+      /\b02(10[89]|11[0-9]|12[0-9]|13[0-7]|163|199|20[1-9]|21[0-2]|215|217|222)\b/.test(
+        addr,
+      ));
   if (bostonHint) {
-    return lookupBostonMa(input.lat, input.lng, input.address);
+    const boston = await lookupBostonMa(input.lat, input.lng, input.address);
+    if (boston.status === "ok") return boston;
+  }
+  if (input.regionCode === "MA") {
+    return lookupSimpleParcel(
+      MASS_STATE_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
   }
 
   if (input.regionCode === "NJ") {
