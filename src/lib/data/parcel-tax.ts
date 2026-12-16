@@ -23398,6 +23398,221 @@ async function lookupRichlandWa(
   }
 }
 
+/** Franklin County WA / Pasco — city parcels extract TOTALASSES + owner + legal. */
+const FRANKLIN_WA_PARCELS_URL =
+  "https://services5.arcgis.com/Mrjxd32WJFxUIHrM/arcgis/rest/services/Parcels_7_26/FeatureServer/0/query";
+const FRANKLIN_WA_OUT_FIELDS =
+  "PARCELNUMB,Situs,SitusCity,SitusZip,LastName,FirstName,TOTALASSES,TOTALMARKE,ASSESSEDLA,ASSESSEDBU,LegalDesc,Acres,RollYear,DORCode";
+
+function franklinWaStreetName(name: string): string {
+  return name
+    .toUpperCase()
+    .replace(/\bRD\b/g, "ROAD")
+    .replace(/\bST\b/g, "ST")
+    .replace(/\bAVE\b/g, "AVE")
+    .replace(/\bDR\b/g, "DR")
+    .replace(/\bLN\b/g, "LN")
+    .replace(/\bCT\b/g, "CT");
+}
+
+function franklinWaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+): boolean {
+  const situs = String(readAttr(attrs, "Situs") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  if (numStr && !situs.startsWith(`${numStr} `) && !situs.startsWith(`${numStr},`)) {
+    return false;
+  }
+  const nameTokens = franklinWaStreetName(name)
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (!nameTokens.length) return Boolean(situs);
+  return nameTokens.every((token) => situs.includes(token));
+}
+
+async function queryFranklinWaMatches(
+  where: string,
+  numStr: string,
+  name: string,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(FRANKLIN_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", FRANKLIN_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "20");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => franklinWaMatches(attrs, numStr, name));
+}
+
+async function lookupFranklinWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "City of Pasco WA Franklin County parcels (TOTALASSES + owner)";
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const safeNum = numStr.replace(/'/g, "''");
+    const street = franklinWaStreetName(name);
+    const stem = street.split(" ").find((token) => token.length >= 2) ?? street;
+    const safeStem = stem.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && name) {
+      matched =
+        (await queryFranklinWaMatches(
+          `UPPER(Situs) LIKE '${safeNum} ${safeStem}%'`,
+          numStr,
+          name,
+        )) ?? [];
+      if (matched.length === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        FRANKLIN_WA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (pointAttrs && (!parts || franklinWaMatches(pointAttrs, numStr, name))) {
+        const pointId = String(readAttr(pointAttrs, "PARCELNUMB") ?? "").trim();
+        if (
+          matched.length <= 1 ||
+          matched.some(
+            (row) =>
+              String(readAttr(row, "PARCELNUMB") ?? "").trim() === pointId,
+          )
+        ) {
+          attrs = pointAttrs;
+        }
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Franklin County WA parcels share this street address and the point did not identify one of them."
+            : "No Franklin County WA parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "PARCELNUMB");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const assessedUsd = num(readAttr(attrs, "TOTALASSES"));
+    const market = num(readAttr(attrs, "TOTALMARKE"));
+    const land = num(readAttr(attrs, "ASSESSEDLA"));
+    const bldg = num(readAttr(attrs, "ASSESSEDBU"));
+    const situsRaw = readAttr(attrs, "Situs");
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? `${String(situsRaw).replace(/\s+/g, " ").trim()}, WA`
+        : null;
+    const first = String(readAttr(attrs, "FirstName") ?? "").trim();
+    const last = String(readAttr(attrs, "LastName") ?? "").trim();
+    const owner = [first, last].filter(Boolean).join(" ") || null;
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "DORCode");
+    const legalRaw = readAttr(attrs, "LegalDesc");
+    const rollYear = num(readAttr(attrs, "RollYear"));
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Franklin",
+        regionCode: "WA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        taxableUsd:
+          assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+        marketOrJustUsd:
+          market != null && market > 0
+            ? market
+            : assessedUsd != null && assessedUsd > 0
+              ? assessedUsd
+              : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: rollYear,
+        history: [
+          {
+            year: rollYear,
+            assessedUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            taxableUsd:
+              assessedUsd != null && assessedUsd > 0 ? assessedUsd : null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || bldg != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · building $${bldg?.toLocaleString() ?? "—"} · assessed $${assessedUsd?.toLocaleString() ?? "—"} (Franklin County WA ${rollYear ?? ""} roll).`
+                : "Franklin County WA TOTALASSES — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.pasco-wa.gov/",
+        imapLabel: parcelId
+          ? `Franklin County WA parcel ${parcelId}`
+          : "Franklin County WA parcels",
+        method:
+          "Situs starts with the house number and contains the street-name tokens, then point fallback only if situs matches. Shared numbered addresses stay unavailable unless the point parcel is one of the matches. TOTALASSES>0: 32,864 of 34,669. Pasco TOTALASSES>0: 22,844. Roll year 2026.",
+        disclaimer:
+          "Franklin County WA assessed values are public roll amounts for tax education — not a listing price or insurance quote.",
+        ownerName: owner ?? pickOwnerName(attrs),
+        legalDescription:
+          legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Franklin County WA parcel request failed",
+    };
+  }
+}
+
 function waCurrentParcelsSitusMatches(
   attrs: Record<string, unknown>,
   numStr: string,
@@ -70401,6 +70616,42 @@ async function lookupParcelTaxAdapters(input: {
     );
     if (richland.status === "ok" || richlandWaNamed || richlandWaZip) {
       return richland;
+    }
+  }
+
+  // Franklin County WA / Pasco before the statewide extract. Current_Parcels missed Pasco Road 44.
+  const franklinWaNamed =
+    addr.includes("PASCO") ||
+    addr.includes("CONNELL") ||
+    addr.includes("KAHLOTUS") ||
+    addr.includes("ELTOPIA") ||
+    addr.includes("BASIN CITY") ||
+    (addr.includes("MESA") && addr.includes("WA")) ||
+    county.includes("FRANKLIN");
+  const franklinWaZip =
+    /\b99301\b/.test(addr) ||
+    /\b99302\b/.test(addr) ||
+    /\b99326\b/.test(addr) ||
+    /\b99330\b/.test(addr) ||
+    /\b99371\b/.test(addr);
+  const franklinWaBbox =
+    input.lng >= -119.47 &&
+    input.lng <= -118.19 &&
+    input.lat >= 46.18 &&
+    input.lat <= 46.76;
+  if (
+    input.regionCode === "WA" &&
+    (franklinWaNamed || franklinWaZip || franklinWaBbox) &&
+    !addr.includes("RICHLAND") &&
+    !addr.includes("KENNEWICK")
+  ) {
+    const franklin = await lookupFranklinWa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (franklin.status === "ok" || franklinWaNamed || franklinWaZip) {
+      return franklin;
     }
   }
 

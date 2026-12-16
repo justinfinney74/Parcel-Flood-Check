@@ -5111,3 +5111,27 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
+
+## 2026-12-15 — Franklin County WA (Pasco, Connell) assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFranklinWa` TOTALASSES+owner+legal from the Pasco-hosted Franklin County roll |
+| `src/lib/data/parcel-tax.ts` | Franklin routing before the statewide WA Current_Parcels fallback; Richland and Kennewick excluded |
+
+### Data-sourcing methods
+- Public AGOL `services5.arcgis.com/Mrjxd32WJFxUIHrM/.../Parcels_7_26/FeatureServer/0` (City of Pasco org) publishes PARCELNUMB, Situs, LastName/FirstName, TOTALASSES, TOTALMARKE, ASSESSEDLA, ASSESSEDBU, LegalDesc, Acres, RollYear 2026, DORCode. Count 34,669. TOTALASSES>0: 32,864. Pasco TOTALASSES>0: 22,844.
+- Statewide Current_Parcels returned no match for `7821 Road 44, Pasco`; this layer does.
+- Address query uses the house number plus the first street token (ROAD restored from RD). Candidates must start with the house number and contain every street token. Point fallback is kept only when situs still matches. Two numbered addresses are shared by two parcels; those stay unavailable unless the point parcel is one of the matches.
+- Other source hosts probed this pass: Kennewick city `Parcel` layer has APN/zoning only; West Richland parcels have Prop_ID/centroid only; Kennewick/Pasco/Benton hosts either fail DNS or are not publicly reachable.
+
+### Samples
+- `7821 Road 44, Pasco, WA 99301` → parcel 114181136 / 437500 / ULLRICH.
+- `1091 Clark Rd, Pasco, WA 99301` → 114181056 / 318000 / HUNTER.
+- `106 S Chelan Ave, Connell, WA 99326` → 106693063 / 366700 / JOHNSON.
+- `3209 E A St, Pasco` stays unavailable because two parcels share that situs.
+- Richland `1893 Airport Way` still returns 624670. Kennewick `5502 Ryanick Rd` still returns 563230.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
