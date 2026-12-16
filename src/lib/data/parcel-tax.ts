@@ -23795,6 +23795,271 @@ const MASS_STATE_CFG: SimpleParcelCfg = {
     "Total value is the town assessor's full-value assessment for the fiscal year shown.",
 };
 
+const FAIRFAX_VA_BASE =
+  "https://services1.arcgis.com/ioennV6PpG5Xodq0/arcgis/rest/services";
+
+async function fairfaxVaQuery(
+  name: string,
+  params: Record<string, string>,
+): Promise<Record<string, unknown>[]> {
+  const url = new URL(`${FAIRFAX_VA_BASE}/${name}/FeatureServer/0/query`);
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return [];
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((a): a is Record<string, unknown> => Boolean(a));
+}
+
+function fairfaxVaSitus(a: Record<string, unknown>): string {
+  return [
+    readAttr(a, "ADRNO"),
+    readAttr(a, "ADRADD"),
+    readAttr(a, "ADRPRE"),
+    readAttr(a, "ADRDIR"),
+    readAttr(a, "ADRSTR"),
+    readAttr(a, "ADRSUF"),
+    readAttr(a, "ADRSUF2"),
+  ]
+    .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+    .filter(Boolean)
+    .join(" ");
+}
+
+async function lookupFairfaxVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source =
+    "Fairfax County VA Real Estate (assessed values + sales + dwelling + legal)";
+  try {
+    const parts = parseStreetParts(address);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const zipM = address.match(/\b(\d{5})(?:-\d{4})?\s*$/);
+    const zip = zipM?.[1] ?? null;
+    const stem = simpleParcelTok(streetStem(name)).replace(/'/g, "''");
+    const nameTokens = name
+      .split(" ")
+      .map((t) => simpleParcelTok(t.trim()))
+      .filter((t) => t && !/^[NSEW]$/.test(t));
+    const matchesRow = (a: Record<string, unknown>): boolean => {
+      const tokens = fairfaxVaSitus(a)
+        .toUpperCase()
+        .split(" ")
+        .filter(Boolean)
+        .map(simpleParcelTok);
+      if (numStr && String(readAttr(a, "ADRNO") ?? "").trim() !== numStr) return false;
+      if (!nameTokens.every((t) => tokens.includes(t))) return false;
+      const rowZip = String(readAttr(a, "ZIP1") ?? "").trim().slice(0, 5);
+      if (zip && rowZip && rowZip !== zip) return false;
+      return true;
+    };
+    let parid: string | null = null;
+    let legal: Record<string, unknown> | null = null;
+    let candidates: Record<string, unknown>[] = [];
+    if (parts && stem && /^\d+$/.test(numStr)) {
+      const rows = await fairfaxVaQuery("Tax_Administration_Real_Estate_Legal_Data", {
+        where: `ADRNO=${numStr} AND UPPER(ADRSTR) LIKE '%${stem}%'`,
+        outFields:
+          "PARID,TAXYR,ACRES,ADRPRE,ADRNO,ADRADD,ADRDIR,ADRSTR,ADRSUF,ADRSUF2,CITYNAME,ZIP1,SQFT,LEGAL1,LEGAL2,LEGAL3",
+        orderByFields: "TAXYR DESC",
+        resultRecordCount: "40",
+      });
+      const latest = new Map<string, Record<string, unknown>>();
+      for (const row of rows.filter(matchesRow)) {
+        const id = String(readAttr(row, "PARID") ?? "");
+        if (id && !latest.has(id)) latest.set(id, row);
+      }
+      candidates = [...latest.values()];
+      if (candidates.length === 1) {
+        legal = candidates[0];
+        parid = String(readAttr(legal, "PARID"));
+      }
+    }
+    if (!parid) {
+      const parcelUrl = `${FAIRFAX_VA_BASE}/Parcels/FeatureServer/0/query`;
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(parcelUrl, lat, lng);
+      const pin = pointAttrs ? String(readAttr(pointAttrs, "PIN") ?? "").trim() : "";
+      if (pin) {
+        if (candidates.length > 1) {
+          const hit = candidates.find((c) => String(readAttr(c, "PARID")).trim() === pin);
+          if (hit) {
+            legal = hit;
+            parid = pin;
+          }
+        } else {
+          const rows = await fairfaxVaQuery("Tax_Administration_Real_Estate_Legal_Data", {
+            where: `PARID='${pin.replace(/'/g, "''")}'`,
+            outFields:
+              "PARID,TAXYR,ACRES,ADRPRE,ADRNO,ADRADD,ADRDIR,ADRSTR,ADRSUF,ADRSUF2,CITYNAME,ZIP1,SQFT,LEGAL1,LEGAL2,LEGAL3",
+            orderByFields: "TAXYR DESC",
+            resultRecordCount: "1",
+          });
+          if (rows[0] && (!parts || matchesRow(rows[0]))) {
+            legal = rows[0];
+            parid = pin;
+          }
+        }
+      }
+    }
+    if (!parid || !legal) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          candidates.length > 1
+            ? "Multiple Fairfax County parcels share this street address and the point did not identify one of them."
+            : "No Fairfax County parcel matched this address/point.",
+      };
+    }
+    const safeId = parid.replace(/'/g, "''");
+    const [assessRows, saleRows, dwellRows] = await Promise.all([
+      fairfaxVaQuery("Tax_Administration_Real_Estate_Assessed_Values", {
+        where: `PARID='${safeId}'`,
+        outFields: "TAXYR,APRLAND,APRBLDG,APRTOT,PRILAND,PRIBLDG,PRITOT,FLAG4_DESC",
+        orderByFields: "TAXYR DESC",
+        resultRecordCount: "6",
+      }),
+      fairfaxVaQuery("Tax_Administration_Real_Estate_Sales_Data", {
+        where: `PARID='${safeId}'`,
+        outFields: "TAXYR,SALEDT,PRICE,BOOK,PAGE,SALEVAL_DESC",
+        orderByFields: "SALEDT DESC",
+        resultRecordCount: "10",
+      }),
+      fairfaxVaQuery("Tax_Administration_Real_Estate_Dwelling_Data", {
+        where: `PARID='${safeId}'`,
+        outFields: "STYLE_DESC,YRBLT,SFLA,RMBED,FIXBATH",
+        resultRecordCount: "1",
+      }),
+    ]);
+    const byYear = new Map<number, Record<string, unknown>>();
+    for (const row of assessRows) {
+      const y = num(readAttr(row, "TAXYR"));
+      if (y != null && !byYear.has(y)) byYear.set(y, row);
+    }
+    const years = [...byYear.keys()].sort((a, b) => b - a);
+    const cur = years.length ? byYear.get(years[0])! : null;
+    const assessed = cur ? num(readAttr(cur, "APRTOT")) : null;
+    const history: ParcelTaxYear[] = years.map((y) => {
+      const row = byYear.get(y)!;
+      const tot = num(readAttr(row, "APRTOT"));
+      const exm = simpleParcelCleanStr(readAttr(row, "FLAG4_DESC"));
+      return {
+        year: y,
+        assessedUsd: tot != null && tot > 0 ? tot : null,
+        taxableUsd: tot != null && tot > 0 ? tot : null,
+        marketOrJustUsd: tot != null && tot > 0 ? tot : null,
+        taxAmountUsd: null,
+        note: `Land $${num(readAttr(row, "APRLAND"))?.toLocaleString() ?? "—"} · building $${num(readAttr(row, "APRBLDG"))?.toLocaleString() ?? "—"}${exm ? ` · ${exm}` : ""}.`,
+      };
+    });
+    const sales = saleRows
+      .map((row) => {
+        const ms = num(readAttr(row, "SALEDT"));
+        const price = num(readAttr(row, "PRICE"));
+        return {
+          iso: ms != null ? new Date(ms).toISOString().slice(0, 10) : null,
+          price,
+          book: simpleParcelCleanStr(readAttr(row, "BOOK")),
+          page: simpleParcelCleanStr(readAttr(row, "PAGE")),
+          desc: simpleParcelCleanStr(readAttr(row, "SALEVAL_DESC")),
+        };
+      })
+      .filter((s) => s.iso);
+    const seen = new Set<string>();
+    const saleHistory: ParcelOwnershipTransfer[] = [];
+    for (const s of sales) {
+      const key = `${s.iso}-${s.price}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      saleHistory.push({
+        id: `fairfax-sale-${parid}-${s.iso}`,
+        dateLabel: s.iso,
+        amountUsd: s.price != null && s.price > 0 ? s.price : null,
+        grantor: null,
+        grantee: null,
+        deedRef: s.book && s.page ? `${s.book}/${s.page}` : null,
+        source: s.desc ? `${source} (${s.desc})` : source,
+      });
+    }
+    const lastReal = sales.find((s) => s.price != null && s.price > 1000);
+    const dwell = dwellRows[0] ?? null;
+    const city = simpleParcelCleanStr(readAttr(legal, "CITYNAME"));
+    const zipOut = simpleParcelCleanStr(readAttr(legal, "ZIP1"));
+    const situsLine = fairfaxVaSitus(legal);
+    const acres = num(readAttr(legal, "ACRES"));
+    const legalText = [readAttr(legal, "LEGAL1"), readAttr(legal, "LEGAL2"), readAttr(legal, "LEGAL3")]
+      .map((v) => simpleParcelCleanStr(v))
+      .filter(Boolean)
+      .join("; ");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Fairfax",
+        regionCode: "VA",
+        parcelId: parid,
+        situsAddress: situsLine
+          ? [situsLine, city, ["VA", zipOut].filter(Boolean).join(" ")]
+              .filter(Boolean)
+              .join(", ")
+          : null,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: assessed != null && assessed > 0 ? assessed : null,
+        marketOrJustUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: years[0] ?? null,
+        history,
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: simpleParcelCleanStr(readAttr(dwell ?? {}, "STYLE_DESC")),
+        yearBuilt: (() => {
+          const y = num(readAttr(dwell ?? {}, "YRBLT"));
+          return y != null && y > 1600 ? y : null;
+        })(),
+        livingAreaSqft: (() => {
+          const s = num(readAttr(dwell ?? {}, "SFLA"));
+          return s != null && s > 0 ? s : null;
+        })(),
+        lastSalePriceUsd: lastReal?.price ?? null,
+        lastSaleDate: lastReal?.iso ?? null,
+        deedBook: lastReal?.book ?? null,
+        deedPage: lastReal?.page ?? null,
+        imapUrl: "https://icare.fairfaxcounty.gov/ffxcare/search/commonsearch.aspx?mode=parid",
+        imapLabel: `Fairfax County parcel ${parid}`,
+        method:
+          "Address resolved on the county Legal Data table (ADRNO plus street tokens, zip when given), then the Assessed Values, Sales and Dwelling tables are joined on PARID; ambiguous addresses use the parcel under the geocoded point. Virginia assesses at market value, so APRTOT is reported as assessed, taxable and market. Owner names are not published on these open tables. Sale rows with price 0 are kept in history but not used as the last sale price. Tax bills are not on the open tables.",
+        disclaimer:
+          "Fairfax County assessed values and sale records are public county data for tax education — not a listing price, appraisal, or insurance quote.",
+        ownerName: null,
+        legalDescription: legalText || null,
+        ownershipHistory: saleHistory,
+        priorSaleHistory: saleHistory,
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Fairfax County parcel request failed",
+    };
+  }
+}
+
 const CHESTERFIELD_VA_CFG: SimpleParcelCfg = {
   source: "Chesterfield County VA parcels (assessment + owner + last sale + building)",
   county: "Chesterfield",
@@ -66294,6 +66559,36 @@ async function lookupParcelTaxAdapters(input: {
   // Remaining NY counties — statewide NYS Tax Parcels Public (FULL_MARKET_VAL; no sale $)
   if (input.regionCode === "NY") {
     return lookupNysTaxParcels(input.lat, input.lng, input.address, county || null);
+  }
+
+  const fairfaxVaNamed =
+    input.regionCode === "VA" &&
+    (county.includes("FAIRFAX") ||
+      addr.includes("FAIRFAX") ||
+      addr.includes("ANNANDALE") ||
+      addr.includes("RESTON") ||
+      addr.includes("HERNDON") ||
+      addr.includes("VIENNA") ||
+      addr.includes("MCLEAN") ||
+      addr.includes("CHANTILLY") ||
+      addr.includes("CENTREVILLE") ||
+      addr.includes("BURKE") ||
+      addr.includes("FALLS CHURCH") ||
+      addr.includes("LORTON") ||
+      addr.includes("GREAT FALLS") ||
+      addr.includes("OAKTON") ||
+      addr.includes("SPRINGFIELD, VA") ||
+      addr.includes("CLIFTON") ||
+      addr.includes("FORT BELVOIR"));
+  const fairfaxVaBbox =
+    input.regionCode === "VA" &&
+    input.lng >= -77.54 &&
+    input.lng <= -77.04 &&
+    input.lat >= 38.6 &&
+    input.lat <= 39.07;
+  if (fairfaxVaNamed || fairfaxVaBbox) {
+    const ffx = await lookupFairfaxVa(input.lat, input.lng, input.address);
+    if (ffx.status === "ok") return ffx;
   }
 
   const alexandriaVaHint =

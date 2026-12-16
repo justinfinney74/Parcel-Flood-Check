@@ -5112,6 +5112,30 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Fairfax County VA multi-table join
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFairfaxVa`: address resolved on the county Legal Data table, then Assessed Values, Sales and Dwelling tables joined on PARID |
+| `src/lib/data/parcel-tax.ts` | Virginia routing: Fairfax named/bbox tried first, falls through to Alexandria city and Chesterfield on a miss |
+
+### Data-sourcing methods
+- Fairfax County public AGOL org `services1.arcgis.com/ioennV6PpG5Xodq0`: `Tax_Administration_Real_Estate_Legal_Data` (PARID, ADRNO, ADRPRE/ADRDIR/ADRSTR/ADRSUF, CITYNAME, ZIP1, ACRES, LEGAL1-3), `Tax_Administration_Real_Estate_Assessed_Values` (TAXYR, APRLAND, APRBLDG, APRTOT, exemption flag; 369,623 rows), `Tax_Administration_Real_Estate_Sales_Data` (SALEDT, PRICE, BOOK, PAGE, sale validity), `Tax_Administration_Real_Estate_Dwelling_Data` (STYLE_DESC, YRBLT, SFLA, RMBED, FIXBATH), and the `Parcels` polygon layer (PIN = PARID) for point resolution. Each query returns in about 0.2 s.
+- Before this entry Fairfax assessed values were known to exist but had no street address on the value tables, so they were not wired. The Legal Data table carries the situs, which makes the join possible.
+- Matching: `ADRNO` plus street tokens (suffix and direction included) plus zip when the address has one. When several PARIDs share the address, the parcel under the geocoded point is used. Rows are de-duplicated to the latest TAXYR.
+- Value handling: Virginia assesses at market value, so APRTOT is reported as assessed, taxable and market; the history row notes land, building and the exemption flag. Sale rows with price 0 stay in the sale history but are not used as the last sale price. Owner names and tax bills are not on the open tables, so owner is left empty rather than guessed.
+
+### Samples
+- `1359 Chain Bridge Rd, McLean, VA 22101` → PARID 0302 12  0004E1 / assessed 874550 / last sale 289741 on 2005-02-15 / SALONA VILLAGE; PT LT 4E1 SEC 5.
+- `1420 Chain Bridge Rd, McLean` → 3246630 / sale 145000 (1976-11-23).
+- `5863 Monticello Rd, Alexandria, VA 22303` (Fairfax County, not Alexandria city) → 622310 / built 1949 / 816 sqft / sale 580000 on 2022-10-04.
+- `12000 Government Center Pkwy, Fairfax` → 85690830.
+- City of Alexandria `301 King St` still returns 40642545 from the city adapter; Chesterfield `1730 Kingscross Rd` still returns 547400.
+
+### Still blocked
+Richmond city, Henrico, Prince William, Loudoun, Arlington (not probed with values yet); Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-15 — Chesterfield County VA parcels
 
 ### Original code
