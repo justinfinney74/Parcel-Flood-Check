@@ -5494,3 +5494,22 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 **Design decision**
 
 - Disclose "unavailable" rather than present another property's assessed value. Product rule: disclose when a data source cannot confirm the searched parcel.
+
+## 2026-12-16 — Summit County OH tax parcels + unit-parser fix
+
+**Original code**
+
+| Path | Change |
+|------|--------|
+| `src/lib/data/parcel-tax.ts` | `SUMMIT_OH_CFG` (config for `lookupSimpleParcel`), Ohio routing for Summit County ahead of Cuyahoga (named towns, zips, bbox kept south of Cuyahoga), and a corrected unit/suite regex in four address helpers. |
+
+**Data-sourcing method**
+
+- Public Summit County Fiscal Office tax parcels on ArcGIS Online (`Parcels_07162026` FeatureServer layer 0; 266,159 parcels). Fields used: `cntmarval` (appraised market), `cntassdval` (assessed, 35 percent of market in sampled rows), `cnttxblval` (taxable), `lndvalue`/`bldgvalue`, `prvassdval`/`prvtxblval` (prior row), `resyrblt`, `resflrarea`, `statedarea` (acres or sq ft text), owner and legal fields, class letter plus use code for land use.
+- Query shape: parcels within 80 m of the geocoded point are filtered to house number, street tokens and unit; fallback is `siteaddress LIKE 'NUM%STEM%'` because the layer stores two spaces after the house number. Duplicate situs in different cities (175 S Main St Akron vs Hudson) resolve by the point; commercial stacks sharing a situs stay unavailable.
+- Display situs is the layer's site address plus "Summit County, OH" because the layer's city fields are owner mailing city or taxing district, not the parcel's postal city.
+- Bug fix: `\b(?:UNIT|APT|STE|SUITE)\s*` matched `STE` inside street names such as Steels and read "ELS" as a unit, so those addresses never matched. The keyword now needs a word boundary after it.
+
+**Premium estimation & scoring**
+
+- No formula change. Ohio appraised value is market; assessed is 35 percent of it.

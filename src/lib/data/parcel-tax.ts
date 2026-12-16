@@ -23463,7 +23463,7 @@ type SimpleParcelCfg = {
 };
 
 function simpleParcelUnit(address: string): string | null {
-  const m = address.toUpperCase().match(/(?:\b(?:UNIT|APT|STE|SUITE)\s*|#\s*)([A-Z0-9-]+)\b/);
+  const m = address.toUpperCase().match(/(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)([A-Z0-9-]+)\b/);
   return m?.[1] ?? null;
 }
 
@@ -23528,7 +23528,7 @@ async function lookupSimpleParcel(
   try {
     const unit = simpleParcelUnit(address);
     const streetOnly = address.replace(
-      /(?:\b(?:UNIT|APT|STE|SUITE)\s*|#\s*)[A-Z0-9-]+\b/gi,
+      /(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)[A-Z0-9-]+\b/gi,
       " ",
     );
     const parts = parseStreetParts(streetOnly);
@@ -24271,6 +24271,89 @@ const STARK_OH_CFG: SimpleParcelCfg = {
     "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a SITE_ADDRESS1 query is the fallback. Ohio appraised value is full market value and assessed value is 35 percent of it (checked on sampled rows, for example 718,700 to 251,550). TOTAL_BILLED is the tax amount billed as published; it matched about 1.3 to 1.5 percent of appraised value on sampled residential rows, but whether it always represents a full year is not documented on the layer. TAXYR is the roll year as published. APPRAISED_TOTAL_VALUE>0: 193,077 of 202,792.",
   disclaimer:
     "Stark County appraised and assessed values and billed tax are public Auditor data for tax education — not a listing price, appraisal, insurance quote, or tax bill.",
+  valueNote:
+    "Appraised is full market value; assessed is 35 percent of appraised under Ohio law.",
+};
+
+const SUMMIT_OH_CFG: SimpleParcelCfg = {
+  source: "Summit County OH Fiscal Office parcels (appraised + assessed + taxable value)",
+  county: "Summit",
+  areaLabel: "Summit County",
+  regionCode: "OH",
+  url: "https://services3.arcgis.com/3Ukh5HzAdI6WZ3KP/arcgis/rest/services/Parcels_07162026/FeatureServer/0/query",
+  outFields:
+    "parcelid,siteaddress,ownernme1,ownernme2,classcd,usecd,prprtydscrp,lndvalue,bldgvalue,cntmarval,cntassdval,cnttxblval,prvassdval,prvtxblval,resyrblt,resflrarea,statedarea,unit,building",
+  situsField: "siteaddress",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  addressWhere: (num, stem) => `siteaddress LIKE '${num}%${stem}%'`,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "siteaddress")) ?? "";
+    const unit = simpleParcelCleanStr(readAttr(a, "unit"));
+    const owner1 = simpleParcelCleanStr(readAttr(a, "ownernme1"));
+    const owner2 = simpleParcelCleanStr(readAttr(a, "ownernme2"));
+    const cls = simpleParcelCleanStr(readAttr(a, "classcd"));
+    const use = simpleParcelCleanStr(readAttr(a, "usecd"));
+    const clsLabel =
+      cls === "R"
+        ? "Residential"
+        : cls === "C"
+          ? "Commercial"
+          : cls === "A"
+            ? "Agricultural"
+            : cls === "I"
+              ? "Industrial"
+              : cls === "E"
+                ? "Tax-exempt"
+                : cls === "U"
+                  ? "Public utility"
+                  : cls;
+    const prvAssd = num(readAttr(a, "prvassdval"));
+    const prvTxbl = num(readAttr(a, "prvtxblval"));
+    const acresText = simpleParcelCleanStr(readAttr(a, "statedarea"));
+    const acresNum = acresText ? Number(acresText.replace(/[^0-9.]/g, "")) : NaN;
+    const acres =
+      Number.isFinite(acresNum) && acresNum > 0
+        ? /sq/i.test(acresText ?? "")
+          ? acresNum / 43560
+          : acresNum
+        : null;
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "parcelid")),
+      situs: unit ? `${addr} UNIT ${unit}` : addr,
+      situsDisplay: addr
+        ? [unit ? `${addr} #${unit}` : addr, "Summit County", "OH"].filter(Boolean).join(", ")
+        : null,
+      owner: [owner1, owner2].filter(Boolean).join(" / ") || null,
+      legal: simpleParcelCleanStr(readAttr(a, "prprtydscrp")),
+      landUse: clsLabel ? (use ? `${clsLabel} (use ${use})` : clsLabel) : null,
+      assessed: num(readAttr(a, "cntassdval")),
+      market: num(readAttr(a, "cntmarval")),
+      taxable: num(readAttr(a, "cnttxblval")),
+      taxNet: null,
+      land: num(readAttr(a, "lndvalue")),
+      impr: num(readAttr(a, "bldgvalue")),
+      year: null,
+      acres,
+      yearBuilt: num(readAttr(a, "resyrblt")),
+      sqft: num(readAttr(a, "resflrarea")),
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+      prior:
+        prvAssd != null || prvTxbl != null
+          ? { assessed: prvAssd, taxable: prvTxbl, tax: null }
+          : null,
+    };
+  },
+  imapUrl: "https://fiscaloffice.summitoh.net/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a siteaddress query is the fallback. cntmarval is the current appraised (full market) value and cntassdval is 35 percent of it under Ohio law (for example 385,620 to 134,970). Class letter (R/C/A/I/E) and use code come from the layer; the layer's own description fields are blank. Sale, tax-bill and year-of-roll fields are not published on this layer. Layer name carries the 2026-07-16 extract date; 266,159 parcels.",
+  disclaimer:
+    "Summit County appraised and assessed values are public Fiscal Office data for tax education — not a listing price, appraisal, insurance quote, or tax bill.",
   valueNote:
     "Appraised is full market value; assessed is 35 percent of appraised under Ohio law.",
 };
@@ -25042,7 +25125,7 @@ const LINN_IA_OUT_FIELDS =
   "GPN,SitusAddress,SitusCity,SitusZip,LegalDescription,OwnerDeed,OwnerContract,Class,AssessmentYear,ValueLand,ValueImproved,ValueTotal,ValueExemptTotal,ValueAssessedTotal,TaxYear,ValueTaxableTotal,TaxGross,TaxNet,Acres,RecorderDate,RecorderBook,RecorderPage,AssessorUrl,AssessmentYear1,AssessmentYear1Value,AssessmentYear2,AssessmentYear2Value,AssessmentYear3,AssessmentYear3Value,AssessmentYear4,AssessmentYear4Value,AssessmentYear5,AssessmentYear5Value,TaxYear1,TaxYear1ValueTaxable,TaxYear1Net,TaxYear2,TaxYear2ValueTaxable,TaxYear2Net,TaxYear3,TaxYear3ValueTaxable,TaxYear3Net,TaxYear4,TaxYear4ValueTaxable,TaxYear4Net,TaxYear5,TaxYear5ValueTaxable,TaxYear5Net";
 
 function linnIaUnit(address: string): string | null {
-  const m = address.toUpperCase().match(/\b(?:UNIT|APT|STE|SUITE|#)\s*([A-Z0-9-]+)\b/);
+  const m = address.toUpperCase().match(/(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)([A-Z0-9-]+)\b/);
   return m?.[1] ?? null;
 }
 
@@ -25107,7 +25190,7 @@ async function lookupLinnIa(
   try {
     const unit = linnIaUnit(address);
     const streetOnly = address.replace(
-      /\b(?:UNIT|APT|STE|SUITE|#)\s*[A-Z0-9-]+\b/gi,
+      /(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)[A-Z0-9-]+\b/gi,
       " ",
     );
     const parts = parseStreetParts(streetOnly);
@@ -25301,7 +25384,7 @@ const WHATCOM_WA_OUT_FIELDS =
   "prop_id,geo_id,situs_num,situs_street_prefix,situs_street,situs_unit,situs_city,title_owner_name,market,market_land_val,market_improvement_val,appraised_val_total,taxable_val_total,yr_blt,sqft_la,property_use_description,legal_acreage,legal_description,long_legal_description,Hyperlink";
 
 function whatcomWaUnit(address: string): string | null {
-  const m = address.toUpperCase().match(/\b(?:UNIT|APT|STE|SUITE|#)\s*([A-Z0-9-]+)\b/);
+  const m = address.toUpperCase().match(/(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)([A-Z0-9-]+)\b/);
   return m?.[1] ?? null;
 }
 
@@ -25374,7 +25457,7 @@ async function lookupWhatcomWa(
   try {
     const unit = whatcomWaUnit(address);
     const streetOnly = address.replace(
-      /\b(?:UNIT|APT|STE|SUITE|#)\s*[A-Z0-9-]+\b/gi,
+      /(?:\b(?:UNIT|APT|STE|SUITE)\b\.?\s*#?\s*|#\s*)[A-Z0-9-]+\b/gi,
       " ",
     );
     const parts = parseStreetParts(streetOnly);
@@ -73806,6 +73889,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 40.2));
   if (franklinHint) {
     return lookupFranklinOh(input.lat, input.lng, input.address);
+  }
+
+  const summitOhNamed =
+    input.regionCode === "OH" &&
+    (county.includes("SUMMIT") ||
+      /\b(AKRON|CUYAHOGA FALLS|STOW|BARBERTON|TWINSBURG|HUDSON|TALLMADGE|MACEDONIA|NORTHFIELD|FAIRLAWN|MUNROE FALLS|NORTON|COPLEY|MOGADORE|RICHFIELD|REMINDERVILLE|SILVER LAKE|PENINSULA|LAKEMORE)\b/.test(addr) ||
+      /\b(443\d{2}|44203|44221|44222|44223|44224|44232|44236|44237|44250|44260|44264|44278|44286|44056|44067|44087|44202)\b/.test(addr));
+  const summitOhBbox =
+    input.regionCode === "OH" &&
+    input.lng >= -81.72 &&
+    input.lng <= -81.25 &&
+    input.lat >= 40.9 &&
+    input.lat <= 41.25;
+  if (summitOhNamed || summitOhBbox) {
+    const sum = await lookupSimpleParcel(
+      SUMMIT_OH_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (sum.status === "ok" || summitOhNamed) return sum;
   }
 
   // Wave A Midwest flagship — Cuyahoga (Cleveland) public Fiscal Officer fabric
