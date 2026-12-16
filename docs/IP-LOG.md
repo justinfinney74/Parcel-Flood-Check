@@ -5112,6 +5112,30 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Oakland County MI Tax Parcel Plus
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `OAKLAND_MI_CFG` on the shared point-first `lookupSimpleParcel` helper: assessed (SEV) + taxable value, living area, structure/class, owner when published |
+| `src/lib/data/parcel-tax.ts` | Michigan routing: Oakland named/bbox ahead of the Detroit (Wayne) hint; Detroit-named addresses are excluded |
+
+### Data-sourcing methods
+- Oakland County public `gisservices.oakgov.com/arcgis/rest/services/Enterprise/EnterpriseOpenParcelDataMapService/MapServer/1` (Tax Parcel Plus): PIN, NAME1/NAME2, SITEADDRESS, SITECITY, SITEZIP5, CLASSCODE, ASSESSEDVALUE, TAXABLEVALUE, NUM_BEDS, NUM_BATHS, STRUCTURE_DESC, LIVING_AREA_SQFT. 490,797 parcels; ASSESSEDVALUE>0 475,125. Queries return in about 0.2 s.
+- Before this entry Michigan had only the Detroit/Wayne adapter; Oakland (Troy, Royal Oak, Southfield, Rochester Hills and others) returned "not enabled".
+- Value handling: Michigan assessed value is State Equalized Value, by law about 50 percent of true cash value, so it is reported as assessed only (market left empty) and taxable value is the Proposal A capped amount. Owner names are published only for some parcels, so owner is often empty rather than guessed. Year built, last sale and tax bills are not on the open layer.
+- Matching: parcels within 80 m of the geocoded point are filtered by house number, street tokens and unit, with a SITEADDRESS query as fallback. Addresses shared by two parcels (e.g. `16302 Westland Ave, Southfield`, PINs 2436451013 and 2436451014) stay unavailable.
+
+### Samples
+- `134 Tecumseh St, Troy` → PIN 2504276018 / assessed 123520 / taxable 100090 / 1131 sqft / Bungalow class 401.
+- `2500 Barrett Ave, Royal Oak` → 126900 / 100210 / 1027 sqft.
+- `1510 Porter Cir, Rochester Hills` → 92830 / 74190.
+- `1825 E 8 Mile Rd, Hazel Park` → 1024850 / 868050 (commercial class 201).
+- Detroit `2 Woodward Ave` still resolves through the Detroit adapter; Grand Rapids still falls through.
+
+### Still blocked
+Kent County MI (Grand Rapids), Macomb, Genesee, Washtenaw, Ingham and other Michigan counties; Prince William, Loudoun, Arlington VA; Richmond city, Henrico; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-16 — Fairfax County VA multi-table join
 
 ### Original code

@@ -24060,6 +24060,63 @@ async function lookupFairfaxVa(
   }
 }
 
+const OAKLAND_MI_CFG: SimpleParcelCfg = {
+  source: "Oakland County MI Tax Parcel Plus (assessed + taxable value + building)",
+  county: "Oakland",
+  areaLabel: "Oakland County",
+  regionCode: "MI",
+  url: "https://gisservices.oakgov.com/arcgis/rest/services/Enterprise/EnterpriseOpenParcelDataMapService/MapServer/1/query",
+  outFields:
+    "PIN,NAME1,NAME2,SITEADDRESS,SITECITY,SITEZIP5,CLASSCODE,ASSESSEDVALUE,TAXABLEVALUE,NUM_BEDS,NUM_BATHS,STRUCTURE_DESC,LIVING_AREA_SQFT",
+  situsField: "SITEADDRESS",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "SITEADDRESS")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "SITECITY"));
+    const zip = simpleParcelCleanStr(readAttr(a, "SITEZIP5"));
+    const n1 = simpleParcelCleanStr(readAttr(a, "NAME1"));
+    const n2 = simpleParcelCleanStr(readAttr(a, "NAME2"));
+    const desc = simpleParcelCleanStr(readAttr(a, "STRUCTURE_DESC"));
+    const cls = simpleParcelCleanStr(readAttr(a, "CLASSCODE"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PIN")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, city, ["MI", zip].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      owner: [n1, n2].filter(Boolean).join(" & ") || null,
+      legal: null,
+      landUse: [desc, cls ? `class ${cls}` : null].filter(Boolean).join(" · ") || null,
+      assessed: num(readAttr(a, "ASSESSEDVALUE")),
+      market: null,
+      taxable: num(readAttr(a, "TAXABLEVALUE")),
+      taxNet: null,
+      land: null,
+      impr: null,
+      year: null,
+      acres: null,
+      yearBuilt: null,
+      sqft: num(readAttr(a, "LIVING_AREA_SQFT")),
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.oakgov.com/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a SITEADDRESS query (15 s timeout) is the fallback. ASSESSEDVALUE>0: 475,125 of 490,797. Michigan assessed value is State Equalized Value, which is by law about 50 percent of true cash value, so it is reported as assessed only and market is left empty; taxable value reflects the Proposal A cap. Owner names are published only for some parcels (mostly commercial), so owner may be empty. Year built, last sale price, and tax bills are not on the open layer.",
+  disclaimer:
+    "Oakland County assessed (State Equalized) and taxable values are public roll amounts for tax education — Michigan assessed value is about half of market — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is Michigan State Equalized Value (about half of market); taxable is the capped taxable value.",
+};
+
 const CHESTERFIELD_VA_CFG: SimpleParcelCfg = {
   source: "Chesterfield County VA parcels (assessment + owner + last sale + building)",
   county: "Chesterfield",
@@ -71788,6 +71845,58 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 34.0));
   if (maricopaHint) {
     return lookupMaricopa(input.lat, input.lng, input.address);
+  }
+
+  const oaklandMiNamed =
+    input.regionCode === "MI" &&
+    !addr.includes("DETROIT") &&
+    (county.includes("OAKLAND") ||
+      addr.includes("TROY") ||
+      addr.includes("ROYAL OAK") ||
+      addr.includes("SOUTHFIELD") ||
+      addr.includes("ROCHESTER") ||
+      addr.includes("FARMINGTON") ||
+      addr.includes("PONTIAC") ||
+      addr.includes("NOVI") ||
+      addr.includes("WATERFORD") ||
+      addr.includes("WEST BLOOMFIELD") ||
+      addr.includes("BLOOMFIELD") ||
+      addr.includes("BIRMINGHAM, MI") ||
+      addr.includes("AUBURN HILLS") ||
+      addr.includes("CLARKSTON") ||
+      addr.includes("LAKE ORION") ||
+      addr.includes("OXFORD") ||
+      addr.includes("MADISON HEIGHTS") ||
+      addr.includes("HAZEL PARK") ||
+      addr.includes("FERNDALE") ||
+      addr.includes("OAK PARK") ||
+      addr.includes("CLAWSON") ||
+      addr.includes("BERKLEY") ||
+      addr.includes("WALLED LAKE") ||
+      addr.includes("WIXOM") ||
+      addr.includes("MILFORD") ||
+      addr.includes("COMMERCE TOWNSHIP") ||
+      addr.includes("HIGHLAND") ||
+      addr.includes("HOLLY") ||
+      addr.includes("LATHRUP") ||
+      addr.includes("KEEGO HARBOR") ||
+      addr.includes("ORCHARD LAKE") ||
+      addr.includes("HUNTINGTON WOODS") ||
+      addr.includes("PLEASANT RIDGE"));
+  const oaklandMiBbox =
+    input.regionCode === "MI" &&
+    input.lng >= -83.69 &&
+    input.lng <= -83.07 &&
+    input.lat >= 42.43 &&
+    input.lat <= 42.89;
+  if (oaklandMiNamed || oaklandMiBbox) {
+    const oak = await lookupSimpleParcel(
+      OAKLAND_MI_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (oak.status === "ok" || oaklandMiNamed) return oak;
   }
 
   const detroitHint =
