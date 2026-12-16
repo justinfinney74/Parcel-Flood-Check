@@ -5919,3 +5919,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Montgomery appraised value; disclose Ohio 35% assessment.
+
+## 2026-12-16 — Clermont County OH parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClermontOh` TOTALVALUE appraisal; Milford/Batavia/Amelia routing placed before Hamilton because Milford falls inside the Hamilton bbox |
+
+### Data-sourcing methods
+- Clermont Auditor WMAS Sales_and_Value_Information MapServer/0 (2025 Values) — `ADRNO=num AND UPPER(ADRSTR) LIKE '%stem%'`, then envelope/point. TOTALVALUE headline plus PRIORTOTALVALUE as prior-year history row. No assessed field on this layer, so assessedUsd is null and disclosed.
+- Smoke: 205 Rivers Breeze Ct, Milford OH 45150 → PIN 260917A127., appraised **$309,800**, owner CRAMER DANIEL THOMAS & MELODY. Hamilton Cincinnati and Montgomery Englewood protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Clermont TOTALVALUE; disclose missing assessed value.

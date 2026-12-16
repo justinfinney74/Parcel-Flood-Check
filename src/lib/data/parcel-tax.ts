@@ -56067,6 +56067,172 @@ async function lookupMontgomeryOh(
 }
 
 
+/** Clermont County OH Auditor 2025 Values — TOTALVALUE (appraised). */
+const CLERMONT_OH_PARCELS_URL =
+  "https://maps.clermontauditor.org/arcgis/rest/services/WMAS/Sales_and_Value_Information/MapServer/0/query";
+const CLERMONT_OH_OUT_FIELDS =
+  "PIN,TAXYR,ADRNO,ADRDIR,ADRSTR,ADRSUF,OWN1,OWN2,CLASS,TOTALVALUE,PRIORTOTALVALUE,NAME";
+
+async function queryClermontOhByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts || !/^\d+$/.test(parts.num)) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CLERMONT_OH_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `ADRNO=${parts.num} AND UPPER(ADRSTR) LIKE '%${stem}%' AND TOTALVALUE>0`,
+  );
+  url.searchParams.set("outFields", CLERMONT_OH_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClermontOh(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clermont County OH Auditor 2025 Values (TOTALVALUE)";
+  try {
+    const attrs =
+      (await queryClermontOhByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLERMONT_OH_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLERMONT_OH_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLERMONT_OH_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "TOTALVALUE")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clermont County OH parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const situs = [
+      readAttr(attrs, "ADRNO"),
+      readAttr(attrs, "ADRDIR"),
+      readAttr(attrs, "ADRSTR"),
+      readAttr(attrs, "ADRSUF"),
+    ]
+      .map((v) => (v != null ? String(v).trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const marketUsd = Math.round(market);
+    const ownerRaw = [readAttr(attrs, "OWN1"), readAttr(attrs, "OWN2")]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter((v) => v.length >= 2)
+      .join(" & ");
+    const owner = ownerRaw || null;
+    const year = num(readAttr(attrs, "TAXYR"));
+    const prior = num(readAttr(attrs, "PRIORTOTALVALUE"));
+    const cls = readAttr(attrs, "CLASS");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clermont",
+        regionCode: "OH",
+        parcelId: idStr,
+        situsAddress: situs ? `${situs}, OH` : null,
+        assessedUsd: null,
+        taxableUsd: null,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: null,
+            taxableUsd: null,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Clermont TOTALVALUE appraisal — educational; not a listing price.",
+          },
+          ...(prior != null && prior > 0
+            ? [
+                {
+                  year: year != null && year > 1901 ? Math.round(year) - 1 : null,
+                  assessedUsd: null,
+                  taxableUsd: null,
+                  marketOrJustUsd: Math.round(prior),
+                  taxAmountUsd: null,
+                  note: "Clermont PRIORTOTALVALUE prior appraisal.",
+                },
+              ]
+            : []),
+        ],
+        acres: null,
+        landUse: cls != null ? `Class ${String(cls).trim()}` : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.clermontauditor.org/",
+        imapLabel: idStr
+          ? `Clermont County parcel ${idStr}`
+          : "Clermont County Auditor",
+        method:
+          "Address then envelope/point on WMAS Sales_and_Value_Information MapServer/0 (TOTALVALUE).",
+        disclaimer:
+          "Clermont County Auditor appraised values are educational public records — not a listing price, appraisal opinion, or insurance quote. Assessed value is not on this layer; Ohio assessment is 35% of appraised value. Confirm with the Clermont County Auditor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error
+          ? e.message
+          : "Clermont County OH parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -73045,6 +73211,31 @@ async function lookupParcelTaxAdapters(input: {
   if (lehighPaHint) {
     return lookupLehighPa(input.lat, input.lng, input.address);
   }
+
+  // Clermont OH (Milford / Batavia / Amelia / Union Twp) before Hamilton bbox overlap.
+  const clermontOhHint =
+    input.regionCode === "OH" &&
+    !county.includes("HAMILTON") &&
+    !county.includes("WARREN") &&
+    !county.includes("BROWN") &&
+    (county.includes("CLERMONT") ||
+      /\b(MILFORD|BATAVIA|AMELIA|GOSHEN|FELICITY|WILLIAMSBURG|NEW RICHMOND|MOSCOW|OWENSVILLE|WITHAMSVILLE|UNION TOWNSHIP)\b/.test(
+        `${county} ${addr}`,
+      ) ||
+      /\b4510[23]\b/.test(addr) ||
+      /\b4512[2]\b/.test(addr) ||
+      /\b4513[0]\b/.test(addr) ||
+      /\b4515[0136]\b/.test(addr) ||
+      /\b45176\b/.test(addr) ||
+      (input.lng >= -84.3 &&
+        input.lng <= -83.95 &&
+        input.lat >= 38.75 &&
+        input.lat <= 39.2 &&
+        !addr.includes("CINCINNATI")));
+  if (clermontOhHint) {
+    return lookupClermontOh(input.lat, input.lng, input.address);
+  }
+
 
   const hamiltonOhHint =
     input.regionCode === "OH" &&
