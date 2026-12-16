@@ -55364,6 +55364,186 @@ async function lookupIsleOfWightVa(
 }
 
 
+/** Portsmouth VA Parcels 2026 — TOTAL_VAL. */
+const PORTSMOUTH_VA_PARCELS_URL =
+  "https://services1.arcgis.com/nGsguNiHLn7MU4R4/arcgis/rest/services/Parcels_2026/FeatureServer/0/query";
+const PORTSMOUTH_VA_OUT_FIELDS =
+  "MPN,SITE_ADDRE,SITE_ZIP,OWNER,LAND_VAL,BLDG_VAL,TOTAL_VAL,SALE_PRICE,SALE_DATE,ACRES,BLDG_DATE,TOT_SQ_FT,BOOK,PAGE,LEGAL";
+
+async function queryPortsmouthVaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(PORTSMOUTH_VA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITE_ADDRE) LIKE '${parts.num}%${stem}%' AND TOTAL_VAL>0`,
+  );
+  url.searchParams.set("outFields", PORTSMOUTH_VA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupPortsmouthVa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Portsmouth VA Parcels 2026 (TOTAL_VAL)";
+  try {
+    const attrs =
+      (await queryPortsmouthVaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        PORTSMOUTH_VA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: PORTSMOUTH_VA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        PORTSMOUTH_VA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "TOTAL_VAL")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Portsmouth VA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "MPN");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "SITE_ADDRE");
+    const zip = readAttr(attrs, "SITE_ZIP");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "OWNER") != null &&
+      String(readAttr(attrs, "OWNER")).trim().length >= 2
+        ? String(readAttr(attrs, "OWNER")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const salePrice = num(readAttr(attrs, "SALE_PRICE"));
+    const saleRaw = readAttr(attrs, "SALE_DATE");
+    let saleDate: string | null = null;
+    if (typeof saleRaw === "number" && saleRaw > 0) {
+      saleDate = new Date(saleRaw).toISOString().slice(0, 10);
+    }
+    const book = readAttr(attrs, "BOOK");
+    const page = readAttr(attrs, "PAGE");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "portsmouth-va-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Portsmouth SALE_DATE / SALE_PRICE / BOOK-PAGE",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "ACRES"));
+    const yb = num(readAttr(attrs, "BLDG_DATE"));
+    const sqft = num(readAttr(attrs, "TOT_SQ_FT"));
+    const legal = readAttr(attrs, "LEGAL");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Portsmouth",
+        regionCode: "VA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, PORTSMOUTH, VA${
+                zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""
+              }`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Portsmouth TOTAL_VAL — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.portsmouthva.gov/real-estate-data-tax-maps",
+        imapLabel: idStr
+          ? `Portsmouth parcel ${idStr}`
+          : "Portsmouth Real Estate Assessor",
+        method:
+          "Address then envelope/point on Portsmouth Parcels_2026 FeatureServer/0 (TOTAL_VAL + sale).",
+        disclaimer:
+          "Portsmouth assessed values and last sale are educational public records — not a listing price, appraisal, or insurance quote. Confirm with the Portsmouth Real Estate Assessor.",
+        ownerName: owner,
+        legalDescription:
+          legal != null ? String(legal).trim() : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Portsmouth VA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -67222,6 +67402,27 @@ async function lookupParcelTaxAdapters(input: {
         !addr.includes("YORKTOWN")));
   if (newportNewsVaHint) {
     return lookupNewportNewsVa(input.lat, input.lng, input.address);
+  }
+
+
+  // Portsmouth VA before Norfolk / Chesapeake. Independent city.
+  const portsmouthVaHint =
+    input.regionCode === "VA" &&
+    (county.includes("PORTSMOUTH") ||
+      addr.includes("PORTSMOUTH") ||
+      /\b2370[1-9]\b/.test(addr) ||
+      (input.lng >= -76.42 &&
+        input.lng <= -76.28 &&
+        input.lat >= 36.78 &&
+        input.lat <= 36.92 &&
+        !county.includes("NORFOLK") &&
+        !county.includes("CHESAPEAKE") &&
+        !county.includes("SUFFOLK") &&
+        !addr.includes("NORFOLK") &&
+        !addr.includes("CHESAPEAKE") &&
+        !addr.includes("SUFFOLK")));
+  if (portsmouthVaHint) {
+    return lookupPortsmouthVa(input.lat, input.lng, input.address);
   }
 
 
