@@ -56233,6 +56233,171 @@ async function lookupClermontOh(
 }
 
 
+/** Guilford County NC parcels — Total_Assessed (NC assessed equals appraised market value). */
+const GUILFORD_NC_PARCELS_URL =
+  "https://gcgis.guilfordcountync.gov/arcgis/rest/services/GISDV/Parcels/FeatureServer/0/query";
+const GUILFORD_NC_OUT_FIELDS =
+  "REID,PIN,Owner,LOCATION_ADDR,PROPERTY_DESCR,Deed,Total_Assessed,Total_Land_Value,Total_Building_Value,TOTAL_DEFERRED_VALUE,DEED_DATE";
+
+async function queryGuilfordNcByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(GUILFORD_NC_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(LOCATION_ADDR) LIKE '${parts.num}%${stem}%' AND Total_Assessed>0`,
+  );
+  url.searchParams.set("outFields", GUILFORD_NC_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupGuilfordNc(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Guilford County NC parcels (Total_Assessed)";
+  try {
+    const attrs =
+      (await queryGuilfordNcByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        GUILFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: GUILFORD_NC_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        GUILFORD_NC_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const total = attrs ? num(readAttr(attrs, "Total_Assessed")) : null;
+    if (!attrs || total == null || total <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Guilford County NC parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "REID");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "LOCATION_ADDR");
+    const marketUsd = Math.round(total);
+    const owner =
+      readAttr(attrs, "Owner") != null &&
+      String(readAttr(attrs, "Owner")).trim().length >= 2
+        ? String(readAttr(attrs, "Owner")).replace(/\s+/g, " ").trim()
+        : pickOwnerName(attrs);
+    const deedRaw = readAttr(attrs, "DEED_DATE");
+    let deedDate: string | null = null;
+    if (typeof deedRaw === "number" && deedRaw > 0) {
+      deedDate = new Date(deedRaw).toISOString().slice(0, 10);
+    }
+    const deed = readAttr(attrs, "Deed");
+    const deedRef = deed != null && String(deed).trim() ? String(deed).trim() : null;
+    const sales: ParcelTransferRow[] =
+      owner || deedDate || deedRef
+        ? [
+            {
+              id: "guilford-nc-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Guilford DEED_DATE / Deed",
+            },
+          ]
+        : [];
+    const legal = readAttr(attrs, "PROPERTY_DESCR");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Guilford",
+        regionCode: "NC",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}, NC`
+            : null,
+        assessedUsd: marketUsd,
+        taxableUsd: marketUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd: marketUsd,
+            taxableUsd: marketUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Guilford Total_Assessed — educational assessed value; not a listing price.",
+          },
+        ],
+        acres: null,
+        landUse: null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: deedRef,
+        deedPage: null,
+        imapUrl: "https://www.guilfordcountync.gov/our-county/tax",
+        imapLabel: idStr ? `Guilford County parcel ${idStr}` : "Guilford County Tax",
+        method:
+          "Address then envelope/point on GISDV Parcels FeatureServer/0 (Total_Assessed).",
+        disclaimer:
+          "Guilford County assessed values are educational public records — not a listing price, appraisal, or insurance quote. Sale price is not published on this layer. Confirm with Guilford County Tax.",
+        ownerName: owner,
+        legalDescription:
+          legal != null ? String(legal).trim() : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Guilford County NC parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -74746,6 +74911,39 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   // Forsyth (Winston-Salem) before Durham/Wake — Piedmont Triad.
+  // Guilford NC (Greensboro / High Point) before Forsyth / Randolph / Alamance.
+  const guilfordNcHint =
+    input.regionCode === "NC" &&
+    (county.includes("GUILFORD") ||
+      addr.includes("GREENSBORO") ||
+      addr.includes("HIGH POINT") ||
+      addr.includes("JAMESTOWN") ||
+      addr.includes("GIBSONVILLE") ||
+      addr.includes("OAK RIDGE") ||
+      addr.includes("SUMMERFIELD") ||
+      addr.includes("PLEASANT GARDEN") ||
+      addr.includes("MCLEANSVILLE") ||
+      addr.includes("BROWNS SUMMIT") ||
+      /\b274[0-9]{2}\b/.test(addr) ||
+      /\b2726[0-5]\b/.test(addr) ||
+      /\b27282\b/.test(addr) ||
+      /\b27310\b/.test(addr) ||
+      /\b27358\b/.test(addr) ||
+      (input.lng >= -80.02 &&
+        input.lng <= -79.55 &&
+        input.lat >= 35.93 &&
+        input.lat <= 36.26 &&
+        !county.includes("FORSYTH") &&
+        !county.includes("DAVIDSON") &&
+        !county.includes("RANDOLPH") &&
+        !county.includes("ALAMANCE") &&
+        !county.includes("ROCKINGHAM") &&
+        !addr.includes("WINSTON")));
+  if (guilfordNcHint) {
+    return lookupGuilfordNc(input.lat, input.lng, input.address);
+  }
+
+
   const forsythNcHint =
     input.regionCode === "NC" &&
     (county.includes("FORSYTH") ||

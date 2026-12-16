@@ -5936,3 +5936,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Clermont TOTALVALUE; disclose missing assessed value.
+
+## 2026-12-16 — Guilford County NC parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupGuilfordNc` Total_Assessed; Greensboro/High Point routing before Forsyth NC |
+
+### Data-sourcing methods
+- Guilford GISDV Parcels FeatureServer/0 — `UPPER(LOCATION_ADDR) LIKE 'num%stem%'`, then envelope/point (server reprojects from 4326 to NC State Plane). Total_Assessed is the full appraised value in NC, so it is both headline and assessed. Owner, deed ref/date. No sale price on this layer.
+- Smoke: 125 S Elm St, Greensboro NC → PIN 7864655940, Total_Assessed **$3,723,182**, owner THE DIXIE BUILDING LLC. Forsyth Winston-Salem and Wake Holly Springs protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Guilford Total_Assessed.
