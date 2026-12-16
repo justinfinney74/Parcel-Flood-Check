@@ -24064,6 +24064,123 @@ async function lookupFairfaxVa(
   }
 }
 
+function simpleParcelUsDate(raw: unknown): string | null {
+  const m = String(raw ?? "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!m) return null;
+  const iso = `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  return iso >= "1900-01-01" ? iso : null;
+}
+
+const VANDERBURGH_IN_CFG: SimpleParcelCfg = {
+  source: "Vanderburgh County IN assessor parcels (land + improvement valuation + sale)",
+  county: "Vanderburgh",
+  areaLabel: "Vanderburgh County",
+  regionCode: "IN",
+  url: "https://maps.evansvillegis.com/arcgis_server/rest/services/ASSESSOR/PARCEL_DATA/MapServer/0/query",
+  outFields:
+    "PARCELID,NAME,PROPSTREET,PROPCITY,PROPZIP,OwnerName,OWNER1,PROPERTYCLASS,LANDVALUATION,IMPVALUATION,TOTVALUATION,YearBuilt,SquareFootage,LastSaleDate,LastSalePrice,acreage,LEGALDESCRIPTION",
+  situsField: "PROPSTREET",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "PROPSTREET")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "PROPCITY"));
+    const zip = simpleParcelCleanStr(readAttr(a, "PROPZIP"));
+    const saleDate = simpleParcelUsDate(readAttr(a, "LastSaleDate"));
+    const cls = simpleParcelCleanStr(readAttr(a, "PROPERTYCLASS"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PARCELID")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, city, ["IN", zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
+        : null,
+      owner:
+        simpleParcelCleanStr(readAttr(a, "OwnerName")) ??
+        simpleParcelCleanStr(readAttr(a, "OWNER1")),
+      legal: simpleParcelCleanStr(readAttr(a, "LEGALDESCRIPTION")),
+      landUse: cls ? `Property class ${cls}` : null,
+      assessed: num(readAttr(a, "TOTVALUATION")),
+      market: num(readAttr(a, "TOTVALUATION")),
+      taxable: null,
+      taxNet: null,
+      land: num(readAttr(a, "LANDVALUATION")),
+      impr: num(readAttr(a, "IMPVALUATION")),
+      year: null,
+      acres: num(readAttr(a, "acreage")),
+      yearBuilt: num(readAttr(a, "YearBuilt")),
+      sqft: num(readAttr(a, "SquareFootage")),
+      saleAmount: num(readAttr(a, "LastSalePrice")),
+      saleYear: saleDate ? saleDate.slice(0, 4) : null,
+      saleDate,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.vanderburghgov.org/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a PROPSTREET query is the fallback. TOTVALUATION is the assessor's total of land and improvement valuation (Indiana assesses at market value in use) and is reported as assessed and market. TOTVALUATION>0: 78,547 of 79,407. LastSaleDate is parsed from M/D/YYYY text; sale prices at or below $1,000 are ignored and some stored prices may be assessor-adjusted. Tax bills and deductions are not on the layer.",
+  disclaimer:
+    "Vanderburgh County valuations and sale fields are public assessor data for tax education — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Total is the assessor's land plus improvement valuation.",
+};
+
+const STARK_OH_CFG: SimpleParcelCfg = {
+  source: "Stark County OH Auditor parcels (appraised + assessed + billed tax + sale)",
+  county: "Stark",
+  areaLabel: "Stark County",
+  regionCode: "OH",
+  url: "https://scgisa.starkcountyohio.gov/arcgis/rest/services/Auditor/StarkCountyParcels/MapServer/0/query",
+  outFields:
+    "PIN,TAXYR,SITE_ADDRESS1,SITE_ADDRESS3,OWNER,LAND_USE_DESCRIPTION,ACRES,APPRAISED_LAND_VALUE,APPRAISED_BUILDING_VALUE,APPRAISED_TOTAL_VALUE,ASSESSED_TOTAL_VALUE,MOST_RECENT_SALE_DATE,MOST_RECENT_SALE_PRICE,TOTAL_BILLED,LEGAL_DESCRIPTION",
+  situsField: "SITE_ADDRESS1",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "SITE_ADDRESS1")) ?? "";
+    const tail = simpleParcelCleanStr(readAttr(a, "SITE_ADDRESS3"));
+    const ms = num(readAttr(a, "MOST_RECENT_SALE_DATE"));
+    const saleDate =
+      ms != null && ms > Date.UTC(1900, 0, 1)
+        ? new Date(ms).toISOString().slice(0, 10)
+        : null;
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PIN")),
+      situs: addr,
+      situsDisplay: addr ? [addr, tail].filter(Boolean).join(", ") : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OWNER")),
+      legal: simpleParcelCleanStr(readAttr(a, "LEGAL_DESCRIPTION")),
+      landUse: simpleParcelCleanStr(readAttr(a, "LAND_USE_DESCRIPTION")),
+      assessed: num(readAttr(a, "ASSESSED_TOTAL_VALUE")),
+      market: num(readAttr(a, "APPRAISED_TOTAL_VALUE")),
+      taxable: null,
+      taxNet: num(readAttr(a, "TOTAL_BILLED")),
+      land: num(readAttr(a, "APPRAISED_LAND_VALUE")),
+      impr: num(readAttr(a, "APPRAISED_BUILDING_VALUE")),
+      year: num(readAttr(a, "TAXYR")),
+      acres: num(readAttr(a, "ACRES")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: num(readAttr(a, "MOST_RECENT_SALE_PRICE")),
+      saleYear: saleDate ? saleDate.slice(0, 4) : null,
+      saleDate,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.starkcountyohio.gov/auditor",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a SITE_ADDRESS1 query is the fallback. Ohio appraised value is full market value and assessed value is 35 percent of it (checked on sampled rows, for example 718,700 to 251,550). TOTAL_BILLED is the tax amount billed as published; it matched about 1.3 to 1.5 percent of appraised value on sampled residential rows, but whether it always represents a full year is not documented on the layer. TAXYR is the roll year as published. APPRAISED_TOTAL_VALUE>0: 193,077 of 202,792.",
+  disclaimer:
+    "Stark County appraised and assessed values and billed tax are public Auditor data for tax education — not a listing price, appraisal, insurance quote, or tax bill.",
+  valueNote:
+    "Appraised is full market value; assessed is 35 percent of appraised under Ohio law.",
+};
+
 const OTTAWA_MI_CFG: SimpleParcelCfg = {
   source: "Ottawa County MI parcels (assessed + taxable value + owner + legal)",
   county: "Ottawa",
@@ -67451,7 +67568,29 @@ async function lookupParcelTaxAdapters(input: {
     if (beltonMoHint) {
       return lookupBeltonMo(input.lat, input.lng, input.address);
     }
-    return lookupJacksonMo(input.lat, input.lng, input.address);
+    // Jackson only for Kansas City-area addresses. Routing every Missouri address here made
+    // St. Louis addresses return unavailable from the Jackson County layer.
+    const jacksonMoHint =
+      county.includes("JACKSON") ||
+      addr.includes("KANSAS CITY") ||
+      addr.includes("INDEPENDENCE") ||
+      addr.includes("LEE'S SUMMIT") ||
+      addr.includes("LEES SUMMIT") ||
+      addr.includes("BLUE SPRINGS") ||
+      addr.includes("GRANDVIEW") ||
+      addr.includes("RAYTOWN") ||
+      addr.includes("GRAIN VALLEY") ||
+      addr.includes("OAK GROVE") ||
+      addr.includes("LONE JACK") ||
+      addr.includes("SUGAR CREEK") ||
+      /\b64[01]\d{2}\b/.test(addr) ||
+      (input.lng >= -94.65 &&
+        input.lng <= -94.0 &&
+        input.lat >= 38.75 &&
+        input.lat <= 39.2);
+    if (jacksonMoHint) {
+      return lookupJacksonMo(input.lat, input.lng, input.address);
+    }
   }
 
   if (input.regionCode === "IA") {
@@ -73427,6 +73566,36 @@ async function lookupParcelTaxAdapters(input: {
     return lookupCuyahoga(input.lat, input.lng, input.address);
   }
 
+  const starkOhNamed =
+    input.regionCode === "OH" &&
+    (county.includes("STARK") ||
+      addr.includes("CANTON, OH") ||
+      addr.includes("MASSILLON") ||
+      addr.includes("ALLIANCE") ||
+      addr.includes("NORTH CANTON") ||
+      addr.includes("CANAL FULTON") ||
+      addr.includes("LOUISVILLE, OH") ||
+      addr.includes("MINERVA") ||
+      addr.includes("NAVARRE") ||
+      addr.includes("HARTVILLE") ||
+      addr.includes("BREWSTER") ||
+      /\b(447\d{2}|44601|44646|44647|44614|44662|44657|44641|44685|44630|44648)\b/.test(addr));
+  const starkOhBbox =
+    input.regionCode === "OH" &&
+    input.lng >= -81.65 &&
+    input.lng <= -81.08 &&
+    input.lat >= 40.63 &&
+    input.lat <= 40.99;
+  if (starkOhNamed || starkOhBbox) {
+    const stk = await lookupSimpleParcel(
+      STARK_OH_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (stk.status === "ok" || starkOhNamed) return stk;
+  }
+
   const hennepinHint =
     input.regionCode === "MN" &&
     (county.includes("HENNEPIN") ||
@@ -73465,6 +73634,27 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 43.2));
   if (milwaukeeHint) {
     return lookupMilwaukee(input.lat, input.lng, input.address);
+  }
+
+  const vanderburghInNamed =
+    input.regionCode === "IN" &&
+    (county.includes("VANDERBURGH") ||
+      addr.includes("EVANSVILLE") ||
+      /\b477\d{2}\b/.test(addr));
+  const vanderburghInBbox =
+    input.regionCode === "IN" &&
+    input.lng >= -87.7 &&
+    input.lng <= -87.45 &&
+    input.lat >= 37.83 &&
+    input.lat <= 38.17;
+  if (vanderburghInNamed || vanderburghInBbox) {
+    const vb = await lookupSimpleParcel(
+      VANDERBURGH_IN_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (vb.status === "ok" || vanderburghInNamed) return vb;
   }
 
   const marionHint =

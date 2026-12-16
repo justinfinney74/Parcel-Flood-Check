@@ -5112,6 +5112,32 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Vanderburgh County IN, Stark County OH, and Missouri routing fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `VANDERBURGH_IN_CFG` (Evansville) and `STARK_OH_CFG` (Canton, Massillon, Alliance) on the shared point-first helper; `simpleParcelUsDate` M/D/YYYY parser |
+| `src/lib/data/parcel-tax.ts` | Indiana routing: Vanderburgh named/zip/bbox before the Marion (Indianapolis) hint; Ohio routing: Stark after Cuyahoga |
+| `src/lib/data/parcel-tax.ts` | Missouri: Jackson County adapter only for Kansas City-area addresses |
+
+### Data-sourcing methods
+- **Vanderburgh County IN** `maps.evansvillegis.com/arcgis_server/rest/services/ASSESSOR/PARCEL_DATA/MapServer/0` (Tax Parcels): PARCELID, PROPSTREET, OwnerName, PROPERTYCLASS, LANDVALUATION, IMPVALUATION, TOTVALUATION, YearBuilt, SquareFootage, LastSaleDate, LastSalePrice, acreage, LEGALDESCRIPTION. 79,407 parcels; TOTVALUATION>0 78,547.
+- **Stark County OH** `scgisa.starkcountyohio.gov/arcgis/rest/services/Auditor/StarkCountyParcels/MapServer/0`: PIN, SITE_ADDRESS1, OWNER, LAND_USE_DESCRIPTION, ACRES, APPRAISED_LAND/BUILDING/TOTAL_VALUE, ASSESSED_TOTAL_VALUE, MOST_RECENT_SALE_DATE/PRICE, TOTAL_BILLED, LEGAL_DESCRIPTION, TAXYR. 202,792 parcels; appraised>0 193,077. Ohio checks: appraised 718,700 gives assessed 251,550 (35 percent); billed tax is about 1.3 to 1.5 percent of appraised on sampled residential rows. TOTAL_BILLED is reported as published and the method note says its annual scope is not documented on the layer.
+- Before this entry, Evansville and Canton addresses returned "not enabled".
+- Missouri routing defect found by the second coverage probe: every Missouri address outside Cass County went to the Jackson County (Kansas City) adapter, so `1200 Market St, St. Louis` returned unavailable. Jackson is now used only for Jackson-named, Kansas City-area zip (64xxx/65xxx pattern 64[01]xx), or Kansas City bbox addresses; others report "not enabled" until a valued source is wired.
+- Evansville values: TOTVALUATION is land plus improvement valuation and is reported as assessed and market; stored sale prices may be assessor-adjusted.
+
+### Samples
+- `16040 Valley Ct, Evansville` → 82-02-32-009-144.012-030 / assessed 230200 (land 35900 + improvement 194300) / DEYSS, CHRISTOPHER G & TERESA G T / E / built 1975 / 1702 sqft / last sale 80848 on 1996-05-10.
+- `2205 W Buena Vista Rd, Evansville` → 163800 / sale 121888 on 2017-10-26.
+- `13290 Weygandt St NW, Canal Fulton` (Stark) → PIN 10000213 / assessed 251550 / appraised 718700 / billed 10931.05 / sale 160000 on 2022-09-13.
+- `1611 Greenway Rd SE, North Canton` → 58460 / 167000 / 2146.50 / sale 142500 on 2020-03-16.
+- Cleveland `601 Lakeside Ave`, Indianapolis `401 N Meridian St`, Kansas City `414 E 12th St` unchanged; St. Louis now reports "not enabled".
+
+### Still blocked
+St. Louis city/county (no valued open layer found), Toledo/Lucas, Akron/Summit, Memphis/Shelby, South Bend/St Joseph, Fort Wayne/Allen, Madison/Dane; Kent, Macomb, Washtenaw MI; Prince William, Loudoun, Arlington VA; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-16 — Ottawa, Genesee and Kalamazoo County MI
 
 ### Original code
