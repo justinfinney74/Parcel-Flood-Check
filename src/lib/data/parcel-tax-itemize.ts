@@ -17,6 +17,22 @@ import type {
   ParcelTaxPayment,
   ParcelTaxRecord,
 } from "../types";
+import { normalizeSaleDate } from "./sale-date";
+
+/** ISO-normalize a county date label; keep the original text if it cannot be parsed. */
+function isoDateLabel(raw: string | null | undefined): string | null {
+  if (raw == null || raw === "") return null;
+  return normalizeSaleDate(raw) ?? raw;
+}
+
+function normalizeTransferDates(
+  list: ParcelOwnershipTransfer[] | null | undefined,
+): ParcelOwnershipTransfer[] | undefined {
+  if (!list) return undefined;
+  return list.map((t) =>
+    t ? { ...t, dateLabel: isoDateLabel(t.dateLabel) } : t,
+  );
+}
 
 function transferKey(t: ParcelOwnershipTransfer): string {
   return `${t.dateLabel ?? ""}|${t.amountUsd ?? ""}|${t.deedRef ?? ""}|${t.grantee ?? ""}`;
@@ -71,7 +87,17 @@ function lastSaleAsTransfer(tax: ParcelTaxRecord): ParcelOwnershipTransfer[] {
   ];
 }
 
-export function itemizeParcelTaxRecord(tax: ParcelTaxRecord): ParcelTaxRecord {
+export function itemizeParcelTaxRecord(rawTax: ParcelTaxRecord): ParcelTaxRecord {
+  const tax: ParcelTaxRecord = {
+    ...rawTax,
+    lastSaleDate: isoDateLabel(rawTax.lastSaleDate),
+    ownershipHistory: normalizeTransferDates(rawTax.ownershipHistory),
+    priorSaleHistory: normalizeTransferDates(rawTax.priorSaleHistory),
+    taxPaymentHistory: rawTax.taxPaymentHistory?.map((p) => ({
+      ...p,
+      paidDateLabel: isoDateLabel(p.paidDateLabel),
+    })),
+  };
   const fromLastSale = lastSaleAsTransfer(tax);
   const fromOwnerOnly: ParcelOwnershipTransfer[] =
     tax.ownerName &&

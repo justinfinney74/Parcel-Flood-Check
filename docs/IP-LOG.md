@@ -3484,3 +3484,27 @@ No formula change.
 
 ### Known upstream limit
 - On 2026-12-16 the AGO-hosted `Florida_Statewide_Cadastral` returns `Invalid query parameters` after ~55s for `CO_NO + PHY_ADDR1` scans on several bands (66, 67, 48, 29), with or without minimal `outFields`/`resultRecordCount=1`. Recent parcels missing from Health (Santa Rosa 5179 Lake End, St Lucie 3 Golf Dr, Levy 9990 NE 76 St, Franklin 620 Magnolia) therefore disclose a gap instead of a sale. They resolved on earlier runs when AGO was healthy; `PARCELNO` equality (~1s) is unaffected.
+
+## 2026-12-16 — Bogus Lee bulk sale ($162M/$200M) + ISO sale dates (Palmetto `01-DEC-84`)
+
+Reported by another worker on PR #61 (not pushed there): Lee `10542 Diamante Way` showed a ~$162M sale from the FDOR cadastral adapter; Palmetto (Manatee) sale dates came back as `01-DEC-84`.
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryFdorCadastralEnvelope`: a candidate is accepted only when its situs passes `situsMatchesLookupAddress` (house number + direction + street type + stem). Previous scoring used `includes()` (any neighbor on the same street scored >0) and fell back to `feats[0]` — the highest-JV polygon (`orderByFields=JV DESC`). Now returns null unless `allowUnverified` (kept only for rural `preferEnvelope` counties). |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsSalesByCounty`: the address-LIKE fallback validates situs instead of taking row 0; `deepenSalesFromFlHealth` now passes the address (it passed none, so it always took the highest-JV polygon); the point-intersect fallback in `lookupFdorCadastralCounty` rejects a clear house-number mismatch (`houseNumberMismatch`). |
+| `src/lib/data/parcel-tax.ts` | `fdorSaleSlots`: a slot priced >$10M **and** >100x the parcel's own `JV` is dropped as a bulk/assemblage conveyance (Lee Martin Marietta rows: $200M/$420M recorded on parcels with JV $57k–$2.7M). |
+| `src/lib/data/sale-date.ts` (new) | `normalizeSaleDate`: Oracle `DD-MON-YY(YY)`, `M/D/YYYY`, `YYYYMMDD`, `Mon D, YYYY`, epoch ms/s, ISO timestamps, year-only → ISO `YYYY-MM-DD` / `YYYY-MM` / `YYYY`. Two-digit years resolve to 20yy unless that is in the future, else 19yy (84→1984, 05→2005). Rejects impossible dates. |
+| `src/lib/data/parcel-tax-itemize.ts` | Every `ownershipHistory` / `priorSaleHistory` `dateLabel`, `lastSaleDate`, and `paidDateLabel` is ISO-normalized for **all** adapters (original text kept only if unparseable). |
+| `src/lib/data/parcel-tax.ts` (Manatee) + `sale-history-discovery.ts` | Manatee `SALEDATE` and discovery `SALE_DATE` run through the same normalizer at source. |
+| `scripts/test-sale-date.mjs`, `scripts/smoke-fl-bulk-sale-guard.mjs`, `scripts/smoke-fl-iso-dates.mjs` | Unit checks (31), bulk-sale leak regression, Palmetto ISO end-to-end. |
+
+### Data-sourcing methods
+- Root cause reproduced: Lee FDOR South District / FL_Parcels hold bulk multi-parcel prices on single parcels. With a geocode point inside such a parcel, pre-fix code (23544db) returned the *correct* Diamante owner (KENT JOHANSEN TRUST +) with `biggestSale = $200,000,000` merged from the neighbor polygon; the real 10542 Diamante Way row has `SALE_PRC1 = 0`, `JV = $294,258`.
+- Manatee open-data `SALEDATE` is a string `DD-MON-YY` (e.g. 337 8th Ave W Palmetto `01-DEC-84`, $290,000).
+
+### Smoke (2026-12-16)
+- `smoke-fl-bulk-sale-guard`: before `biggestSale 200000000` FAIL; after owner KENT JOHANSEN, no sale, nonexistent number → unavailable. 
+- `smoke-fl-iso-dates`: Palmetto 337 8th Ave W `1984-12-01`, 1506 4th Ave W `1984-05-01`; no non-ISO labels in adapter or itemized record.
+- `test-sale-date`: 31/31.

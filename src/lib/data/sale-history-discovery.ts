@@ -14,6 +14,7 @@
  */
 
 import { readAttr } from "./arcgis";
+import { normalizeSaleDate } from "./sale-date";
 import type { ParcelTaxRecord, PropertyHistoryEvent } from "../types";
 
 const UA =
@@ -95,9 +96,8 @@ export function buildOfficialRecordsCandidates(
 
 function saleDateLabel(raw: unknown): string | null {
   if (raw == null) return null;
-  if (typeof raw === "number" && Number.isFinite(raw)) {
-    return new Date(raw).toISOString().slice(0, 10);
-  }
+  const iso = normalizeSaleDate(raw);
+  if (iso) return iso;
   const s = String(raw).trim();
   return s ? s.slice(0, 10) : null;
 }

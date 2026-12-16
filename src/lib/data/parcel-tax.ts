@@ -6,6 +6,7 @@ import {
   setCachedParcelTax,
 } from "./parcel-lookup-cache";
 import { pickLegalDescription, pickOwnerName } from "./parcel-public-fields";
+import { normalizeSaleDate } from "./sale-date";
 import {
   applyDiscoveredTaxBill,
   discoverTaxBill,
@@ -703,6 +704,14 @@ function streetDirTypeMismatch(situs: string, address: string): boolean {
   }
   if (a.type && b.type && a.type !== b.type) return true;
   return false;
+}
+
+/** True when both sides carry a leading house number and the numbers differ. */
+function houseNumberMismatch(situs: string, address: string): boolean {
+  const parts = parseStreetParts(address);
+  const m = situs.trim().match(/^0*(\d+)\b/);
+  if (!parts || !m) return false;
+  return m[1] !== parts.num.replace(/^0+/, "");
 }
 
 function situsMatchesLookupAddress(
@@ -12792,6 +12801,7 @@ async function deepenSalesFromFlHealth(
       flHealthParcelsUrl(input.layerId),
       input.lat,
       input.lng,
+      input.address,
     ).catch(() => null));
   if (!attrs) return { sales, owner: null, legal: null };
   const fdor = fdorSaleSlots(
@@ -12853,8 +12863,21 @@ function fdorSaleSlots(
     deedRef: string | null;
     source: string;
   }> = [];
+  const justValue = num(readAttr(attrs, "JV"));
   for (const i of [1, 2] as const) {
-    const price = num(readAttr(attrs, `SALE_PRC${i}`));
+    let price = num(readAttr(attrs, `SALE_PRC${i}`));
+    // Bulk / assemblage conveyances recorded on one parcel can carry a multi-parcel
+    // price (e.g. $162M against a $294k home). A price >100x the parcel's own just
+    // value and over $10M is not a usable single-parcel sale.
+    if (
+      price != null &&
+      price > 10_000_000 &&
+      justValue != null &&
+      justValue > 0 &&
+      price > justValue * 100
+    ) {
+      price = null;
+    }
     const dateLabel = fdorSaleDate(
       readAttr(attrs, `SALE_YR${i}`),
       readAttr(attrs, `SALE_MO${i}`),
@@ -13114,7 +13137,18 @@ async function queryFdorCadastralEnvelope(
   lat: number,
   lng: number,
   address?: string,
-  opts?: { timeoutMs?: number; padDeg?: number; outFields?: string },
+  opts?: {
+    timeoutMs?: number;
+    padDeg?: number;
+    outFields?: string;
+    /**
+     * Legacy rural behavior: when no polygon's situs matches the street address,
+     * still return the nearest one. Off by default — an unverified neighbor can
+     * carry another parcel's owner and sale (Lee 10542 Diamante Way showed a $162M
+     * sale from a high-JV neighbor on the same street).
+     */
+    allowUnverified?: boolean;
+  },
 ): Promise<Record<string, unknown> | null> {
   const pad = opts?.padDeg ?? 0.0012;
   const url = new URL(queryUrl);
@@ -13154,21 +13188,23 @@ async function queryFdorCadastralEnvelope(
     const feats = json.features ?? [];
     if (!feats.length) return null;
     const parts = address ? parseStreetParts(address) : null;
-    if (parts) {
-      const numToken = parts.num;
-      const stem = parts.name.split(" ")[0]?.toUpperCase() ?? "";
-      const scored = feats
-        .map((f) => {
-          const phy = String(readAttr(f.attributes, "PHY_ADDR1") ?? "")
-            .toUpperCase()
-            .replace(/\s+/g, " ");
-          let score = 0;
-          if (phy.includes(numToken)) score += 2;
-          if (stem && phy.includes(stem)) score += 1;
-          return { attrs: f.attributes, score };
-        })
-        .sort((a, b) => b.score - a.score);
-      if (scored[0]?.score > 0) return scored[0].attrs;
+    if (parts && address) {
+      const verified = feats.filter((f) =>
+        situsMatchesLookupAddress(
+          String(readAttr(f.attributes, "PHY_ADDR1") ?? ""),
+          address,
+        ),
+      );
+      if (verified.length) {
+        // Same situs can repeat (condo units / assemblage); prefer one with a priced sale.
+        verified.sort(
+          (a, b) =>
+            (num(readAttr(b.attributes, "SALE_PRC1")) ?? 0) -
+            (num(readAttr(a.attributes, "SALE_PRC1")) ?? 0),
+        );
+        return verified[0].attributes;
+      }
+      if (!opts?.allowUnverified) return null;
     }
     return feats[0]?.attributes ?? null;
   } catch {
@@ -13208,14 +13244,29 @@ async function lookupFdorCadastralCounty(input: {
         input.lat,
         input.lng,
         input.address,
-        { timeoutMs: input.addressTimeoutMs ?? 18_000 },
+        {
+          timeoutMs: input.addressTimeoutMs ?? 18_000,
+          allowUnverified: input.preferEnvelope === true,
+        },
       ).catch(() => null);
+    // A geocode point can sit inside the neighbor's polygon; reject only a clear
+    // house-number mismatch so unformatted-situs counties keep working.
     const byPoint = () =>
       queryArcGisPoint<Record<string, unknown>>(
         input.queryUrl,
         input.lat,
         input.lng,
-      ).catch(() => null);
+      )
+        .then((a) =>
+          a &&
+          houseNumberMismatch(
+            String(readAttr(a, "PHY_ADDR1") ?? ""),
+            input.address,
+          )
+            ? null
+            : a,
+        )
+        .catch(() => null);
     const usesFlParcels = input.queryUrl.includes("/FL_Parcels/");
     const usesStatewide =
       input.queryUrl.includes("/Florida_Statewide_Cadastral/") ||
@@ -14099,7 +14150,13 @@ async function queryFlParcelsSalesByCounty(
       error?: unknown;
     };
     if (json.error) return null;
-    return json.features?.[0]?.attributes ?? null;
+    const verified = (json.features ?? []).filter((f) =>
+      situsMatchesLookupAddress(
+        String(readAttr(f.attributes, "PHY_ADDR1") ?? ""),
+        address,
+      ),
+    );
+    return verified[0]?.attributes ?? null;
   } catch {
     return null;
   }
@@ -33070,7 +33127,9 @@ async function lookupManatee(
     }
     const latestBill = taxBills[0] ?? null;
     const owner = pickOwnerName(attrs);
-    const saleDateLabel = saleDate != null ? String(saleDate) : null;
+    // Manatee SALEDATE is Oracle-style ("01-DEC-84"); store ISO like every other adapter.
+    const saleDateLabel =
+      normalizeSaleDate(saleDate) ?? (saleDate != null ? String(saleDate) : null);
     const localTransfer =
       sale || saleDate || owner
         ? [
