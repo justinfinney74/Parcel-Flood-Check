@@ -23398,6 +23398,237 @@ async function lookupRichlandWa(
   }
 }
 
+/** Whatcom County WA — county public tax parcels: market/appraised/taxable + title owner + legal + year built. */
+const WHATCOM_WA_PARCELS_URL =
+  "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
+const WHATCOM_WA_OUT_FIELDS =
+  "prop_id,geo_id,situs_num,situs_street_prefix,situs_street,situs_unit,situs_city,title_owner_name,market,market_land_val,market_improvement_val,appraised_val_total,taxable_val_total,yr_blt,sqft_la,property_use_description,legal_acreage,legal_description,long_legal_description,Hyperlink";
+
+function whatcomWaUnit(address: string): string | null {
+  const m = address.toUpperCase().match(/\b(?:UNIT|APT|STE|SUITE|#)\s*([A-Z0-9-]+)\b/);
+  return m?.[1] ?? null;
+}
+
+function whatcomWaSitusTokens(attrs: Record<string, unknown>): string[] {
+  return [readAttr(attrs, "situs_street_prefix"), readAttr(attrs, "situs_street")]
+    .map((v) => (v != null ? String(v).toUpperCase().replace(/\s+/g, " ").trim() : ""))
+    .join(" ")
+    .split(" ")
+    .filter(Boolean);
+}
+
+function whatcomWaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): boolean {
+  const situsNum = String(readAttr(attrs, "situs_num") ?? "").trim();
+  if (numStr && situsNum !== numStr) return false;
+  const situsTokens = whatcomWaSitusTokens(attrs);
+  const nameTokens = name
+    .toUpperCase()
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (nameTokens.some((token) => !situsTokens.includes(token))) return false;
+  if (unit) {
+    const rowUnit = String(readAttr(attrs, "situs_unit") ?? "")
+      .trim()
+      .toUpperCase();
+    if (rowUnit !== unit) return false;
+  }
+  return true;
+}
+
+async function queryWhatcomWaMatches(
+  where: string,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(WHATCOM_WA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", WHATCOM_WA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "20");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => whatcomWaMatches(attrs, numStr, name, unit));
+}
+
+async function lookupWhatcomWa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Whatcom County WA public tax parcels (market + owner + legal)";
+  try {
+    const unit = whatcomWaUnit(address);
+    const streetOnly = address.replace(
+      /\b(?:UNIT|APT|STE|SUITE|#)\s*[A-Z0-9-]+\b/gi,
+      " ",
+    );
+    const parts = parseStreetParts(streetOnly);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const stem = streetStem(name).replace(/'/g, "''").toUpperCase();
+    const safeNum = numStr.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && stem) {
+      matched =
+        (await queryWhatcomWaMatches(
+          `situs_num='${safeNum}' AND UPPER(situs_street) LIKE '%${stem}%'`,
+          numStr,
+          name,
+          unit,
+        )) ?? [];
+      const ids = new Set(
+        matched.map((row) => String(readAttr(row, "prop_id") ?? "")),
+      );
+      if (ids.size === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        WHATCOM_WA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || whatcomWaMatches(pointAttrs, numStr, name, unit))
+      ) {
+        const pointId = String(readAttr(pointAttrs, "prop_id") ?? "").trim();
+        const ids = new Set(
+          matched.map((row) => String(readAttr(row, "prop_id") ?? "")),
+        );
+        if (ids.size <= 1 || ids.has(pointId)) attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Whatcom County parcels share this street address and no unit or point identified one of them."
+            : "No Whatcom County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "geo_id") ?? readAttr(attrs, "prop_id");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const market = num(readAttr(attrs, "market"));
+    const appraised = num(readAttr(attrs, "appraised_val_total")) ?? market;
+    const taxable = num(readAttr(attrs, "taxable_val_total"));
+    const land = num(readAttr(attrs, "market_land_val"));
+    const impr = num(readAttr(attrs, "market_improvement_val"));
+    const situsRaw = [
+      readAttr(attrs, "situs_num"),
+      readAttr(attrs, "situs_street_prefix"),
+      readAttr(attrs, "situs_street"),
+      readAttr(attrs, "situs_unit"),
+    ]
+      .map((v) => (v != null ? String(v).replace(/\s+/g, " ").trim() : ""))
+      .filter(Boolean)
+      .join(" ");
+    const city = String(readAttr(attrs, "situs_city") ?? "").trim();
+    const situs = situsRaw ? [situsRaw, city, "WA"].filter(Boolean).join(", ") : null;
+    const ownerRaw = readAttr(attrs, "title_owner_name");
+    const yearBuilt = num(readAttr(attrs, "yr_blt"));
+    const sqft = num(readAttr(attrs, "sqft_la"));
+    const acres = num(readAttr(attrs, "legal_acreage"));
+    const landUseRaw = readAttr(attrs, "property_use_description");
+    const legalRaw =
+      readAttr(attrs, "long_legal_description") ??
+      readAttr(attrs, "legal_description");
+    const linkRaw = readAttr(attrs, "Hyperlink");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Whatcom",
+        regionCode: "WA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: appraised != null && appraised > 0 ? appraised : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: market != null && market > 0 ? market : null,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: 2026,
+        history: [
+          {
+            year: 2026,
+            assessedUsd: appraised != null && appraised > 0 ? appraised : null,
+            taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+            marketOrJustUsd: market != null && market > 0 ? market : null,
+            taxAmountUsd: null,
+            note:
+              land != null || impr != null
+                ? `Land $${land?.toLocaleString() ?? "—"} · improvements $${impr?.toLocaleString() ?? "—"} · market $${market?.toLocaleString() ?? "—"} (Whatcom County 2026 roll).`
+                : "Whatcom County market value — educational, not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).replace(/\s+/g, " ").trim()
+            : null,
+        yearBuilt: yearBuilt != null && yearBuilt > 1600 ? yearBuilt : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? sqft : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl:
+          linkRaw != null && String(linkRaw).startsWith("http")
+            ? String(linkRaw)
+            : "https://property.whatcomcounty.us/",
+        imapLabel: parcelId
+          ? `Whatcom County parcel ${parcelId}`
+          : "Whatcom County Assessor",
+        method:
+          "Exact situs_num plus street-name tokens (prefix + street), unit matched when given, then point fallback only if situs matches. Shared addresses stay unavailable unless a unit or the point parcel identifies one. market>0: 107,264 of 111,233. Sale price is not on the public extract.",
+        disclaimer:
+          "Whatcom County market/appraised/taxable values are public roll amounts for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription:
+          legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Whatcom County parcel request failed",
+    };
+  }
+}
+
 /** Franklin County WA / Pasco — city parcels extract TOTALASSES + owner + legal. */
 const FRANKLIN_WA_PARCELS_URL =
   "https://services5.arcgis.com/Mrjxd32WJFxUIHrM/arcgis/rest/services/Parcels_7_26/FeatureServer/0/query";
@@ -70588,6 +70819,44 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 46.0));
   if (clarkWaHint) {
     return lookupClarkWa(input.lat, input.lng, input.address);
+  }
+
+  // Whatcom County WA before the statewide extract. County public tax parcels add owner, legal, year built.
+  const whatcomWaNamed =
+    county.includes("WHATCOM") ||
+    addr.includes("BELLINGHAM") ||
+    addr.includes("FERNDALE") ||
+    addr.includes("LYNDEN") ||
+    addr.includes("BLAINE") ||
+    addr.includes("EVERSON") ||
+    addr.includes("NOOKSACK") ||
+    addr.includes("POINT ROBERTS") ||
+    addr.includes("MAPLE FALLS") ||
+    addr.includes("DEMING") ||
+    addr.includes("LUMMI");
+  const whatcomWaZip =
+    /\b(98220|9822[5-9]|98230|98240|98244|98247|98248|98262|98264|98266|98276|98281|98295)\b/.test(
+      addr,
+    );
+  const whatcomWaBbox =
+    input.lng >= -123.11 &&
+    input.lng <= -120.69 &&
+    input.lat >= 48.66 &&
+    input.lat <= 49.0;
+  if (
+    input.regionCode === "WA" &&
+    (whatcomWaNamed || whatcomWaZip || whatcomWaBbox) &&
+    !addr.includes("SKAGIT") &&
+    !addr.includes("MOUNT VERNON") &&
+    !addr.includes("SEDRO") &&
+    !addr.includes("ISLAND COUNTY")
+  ) {
+    const whatcom = await lookupWhatcomWa(
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (whatcom.status === "ok" || whatcomWaNamed) return whatcom;
   }
 
   // Richland WA city cadastral before the statewide extract. Kennewick and West Richland coverage on this layer is partial.

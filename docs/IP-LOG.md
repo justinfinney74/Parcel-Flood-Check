@@ -5112,6 +5112,30 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Whatcom County WA public tax parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupWhatcomWa` market/appraised/taxable + title owner + legal + year built + living area |
+| `src/lib/data/parcel-tax.ts` | Whatcom routing (named towns, county, zips, bbox) before the Richland and statewide WA fallbacks |
+
+### Data-sourcing methods
+- County public `wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1` (Public Tax Parcels): geo_id, prop_id, situs_num, situs_street_prefix, situs_street, situs_unit, situs_city, title_owner_name, market, market_land_val, market_improvement_val, appraised_val_total, taxable_val_total, yr_blt, sqft_la, property_use_description, legal_acreage, legal/long legal description, property-access Hyperlink. Count 111,233; market>0 107,264. 2026 roll year per Hyperlink.
+- Statewide Current_Parcels already returned a market value for Whatcom addresses but no owner, legal description, year built, or living area. The county layer supplies all four.
+- Address query uses exact situs_num plus the street stem on situs_street; candidates must contain every parsed street token in prefix+street. A unit in the address is stripped before street parsing and matched to situs_unit. Shared addresses stay unavailable unless a unit or the point parcel identifies one (53 duplicate situs groups in Bellingham alone). Point fallback is kept only when situs matches.
+- Sale price is not on the public extract. County server is slow (several seconds per query), so the timeout is 25 s.
+
+### Samples
+- `2707 Huron St, Bellingham, WA 98226` → geo 3803211551910000 / 711436 / KRISTA EYTCHINSON & JASON MARTIN / 1978 / 1518 sqft.
+- `6011 Sunshine Pl, Ferndale, WA 98248` → 502855 / DOUGHERTY LIVING TRUST / 1991 / 1648 sqft.
+- `4827 Cedar Ln, Blaine, WA 98230` → 353226 / SEAN K CHASE / 1932 / 724 sqft.
+- `819 High St, Bellingham` stays unavailable (19 parcels share that situs).
+- Kennewick `5502 Ryanick Rd` still returns statewide 563230.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still on the statewide extract.
+
 ## 2026-12-15 — Franklin County WA (Pasco, Connell) assessed parcels
 
 ### Original code
