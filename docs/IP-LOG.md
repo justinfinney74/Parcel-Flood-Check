@@ -5112,6 +5112,29 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Chesterfield County VA parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `CHESTERFIELD_VA_CFG` on the shared `lookupSimpleParcel` helper (point-first, 100 m): assessment, owner, last sale price/date/deed, year built, finished area |
+| `src/lib/data/parcel-tax.ts` | Virginia routing: Chesterfield named/zip/bbox after Alexandria and before the generic fall-through |
+
+### Data-sourcing methods
+- Chesterfield County public AGOL `services3.arcgis.com/TsynfzBSE6sXfoLq/.../Cadastral_ProdA/FeatureServer/3` (ParcelsEnriched): GPIN, TaxID, Address, OwnerName, DeededAcres, AssessmentYear (2026), FairMarketValue (land), ImprovementValue, TotalAssessment, Exempt, YearBuilt, FinishedArea, UseCode, DeedBook/Page, SaleDate, SalePrice. The layer's count query times out, so coverage totals are not published; spatial queries return in about 1 to 4 s.
+- Before this entry Virginia had only the City of Alexandria adapter; Richmond-area addresses returned "not enabled".
+- TotalAssessment equals land plus improvements in sampled rows and is reported as assessed and market. Sale prices at or below $1,000 are ignored. Parcels near the geocoded point are filtered by house number, street tokens and unit; ambiguous multi-parcel addresses stay unavailable.
+- Richmond city, Henrico, and Fairfax were also probed. Fairfax publishes assessed values (`Tax_Administration_Real_Estate_Assessed_Values`, keyed by PARID: APRLAND/APRBLDG/APRTOT, 369,623 rows) and parcel attributes but no street address on those tables, so it needs a parcel/address join not yet wired. Richmond (`rva.gov` ParcelLine) is lines only.
+
+### Samples
+- `1730 Kingscross Rd, Midlothian` → GPIN 7296969271 / assessed 547400 / ELLS NICHOLAS M & KELLI LYNN / built 1985 / 2855 sqft / last sale 355500 on 2020-09-21 (deed 12968/697).
+- `13643 Prince William Dr, Midlothian` → 545100 / FAIR VALUE HOME BUYERS LLC / sale 335000 on 2026-03-19.
+- `6800 Lucy Corr Blvd, Chesterfield` → 44649600 (exempt county parcel).
+- Alexandria `301 King St` still returns 40642545; Richmond `900 E Broad St` still falls through (not enabled).
+
+### Still blocked
+Fairfax County VA (assessed values need a parcel/address join), Richmond city, Henrico; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-15 — Kentucky and Delaware routing honesty fixes
 
 ### Original code

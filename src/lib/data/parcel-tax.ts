@@ -23795,6 +23795,60 @@ const MASS_STATE_CFG: SimpleParcelCfg = {
     "Total value is the town assessor's full-value assessment for the fiscal year shown.",
 };
 
+const CHESTERFIELD_VA_CFG: SimpleParcelCfg = {
+  source: "Chesterfield County VA parcels (assessment + owner + last sale + building)",
+  county: "Chesterfield",
+  areaLabel: "Chesterfield County",
+  regionCode: "VA",
+  url: "https://services3.arcgis.com/TsynfzBSE6sXfoLq/arcgis/rest/services/Cadastral_ProdA/FeatureServer/3/query",
+  outFields:
+    "GPIN,TaxID,Address,Zip,OwnerName,DeededAcres,AssessmentYear,FairMarketValue,ImprovementValue,TotalAssessment,Exempt,YearBuilt,FinishedArea,UseCode,DeedBook,Page,SaleDate,SalePrice",
+  situsField: "Address",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 100,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "Address")) ?? "";
+    const zip = simpleParcelCleanStr(readAttr(a, "Zip"));
+    const sd = String(readAttr(a, "SaleDate") ?? "").trim().slice(0, 10);
+    const saleDate = /^\d{4}-\d{2}-\d{2}$/.test(sd) ? sd : null;
+    const use = simpleParcelCleanStr(readAttr(a, "UseCode"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "GPIN")) ?? simpleParcelCleanStr(readAttr(a, "TaxID")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, "Chesterfield", ["VA", zip].filter(Boolean).join(" ")].join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OwnerName")),
+      legal: null,
+      landUse: use ? `Use code ${use}` : null,
+      assessed: num(readAttr(a, "TotalAssessment")),
+      market: num(readAttr(a, "TotalAssessment")),
+      taxable: null,
+      taxNet: null,
+      land: num(readAttr(a, "FairMarketValue")),
+      impr: num(readAttr(a, "ImprovementValue")),
+      year: num(readAttr(a, "AssessmentYear")),
+      acres: num(readAttr(a, "DeededAcres")),
+      yearBuilt: num(readAttr(a, "YearBuilt")),
+      sqft: num(readAttr(a, "FinishedArea")),
+      saleAmount: num(readAttr(a, "SalePrice")),
+      saleYear: saleDate ? saleDate.slice(0, 4) : null,
+      saleDate,
+      deedBook: simpleParcelCleanStr(readAttr(a, "DeedBook")),
+      deedPage: simpleParcelCleanStr(readAttr(a, "Page")),
+    };
+  },
+  imapUrl: "https://www.chesterfield.gov/",
+  method:
+    "Parcels within 100 m of the geocoded point are filtered to the house number, street tokens and unit; a slower Address query (15 s timeout) is the fallback. TotalAssessment is FairMarketValue (land) plus ImprovementValue. The layer's count query times out, so coverage totals are not published. Exempt parcels carry the same value fields with Exempt flagged. Sale prices at or below $1,000 are ignored; SaleDate and DeedBook/Page come from the same row.",
+  disclaimer:
+    "Chesterfield County assessed values are public county assessment amounts for tax education — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Land is the fair market land value; total is the county assessment for the year shown.",
+};
+
 const ROCK_ISLAND_IL_CLASS: Record<string, string> = {
   R: "Residential",
   C: "Commercial",
@@ -66254,6 +66308,32 @@ async function lookupParcelTaxAdapters(input: {
         input.lat <= 38.86));
   if (alexandriaVaHint) {
     return lookupAlexandriaVa(input.lat, input.lng, input.address);
+  }
+
+  const chesterfieldVaNamed =
+    input.regionCode === "VA" &&
+    (county.includes("CHESTERFIELD") ||
+      addr.includes("CHESTERFIELD") ||
+      addr.includes("MIDLOTHIAN") ||
+      addr.includes("MOSELEY") ||
+      addr.includes("MATOACA") ||
+      addr.includes("BON AIR") ||
+      addr.includes("CHESTER, VA") ||
+      /\b(23112|23113|23114|23120|23234|23235|23236|23237|23831|23832|23836|23838)\b/.test(addr));
+  const chesterfieldVaBbox =
+    input.regionCode === "VA" &&
+    input.lng >= -77.95 &&
+    input.lng <= -77.2 &&
+    input.lat >= 37.2 &&
+    input.lat <= 37.65;
+  if (chesterfieldVaNamed || chesterfieldVaBbox) {
+    const chf = await lookupSimpleParcel(
+      CHESTERFIELD_VA_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (chf.status === "ok" || chesterfieldVaNamed) return chf;
   }
 
   const orleansLaHint =
