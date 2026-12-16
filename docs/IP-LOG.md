@@ -5112,6 +5112,31 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Ottawa, Genesee and Kalamazoo County MI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `OTTAWA_MI_CFG`, `GENESEE_MI_CFG`, `KALAMAZOO_MI_CFG` on the shared point-first helper |
+| `src/lib/data/parcel-tax.ts` | Helper hook `addressWhere` for layers whose situs is split across fields (Genesee PropNum + PropStreet) |
+| `src/lib/data/parcel-tax.ts` | Michigan routing loop after Oakland: Ottawa, Kalamazoo, Genesee by name, zip, or bbox, falling through to Detroit/skipped on a miss |
+
+### Data-sourcing methods
+- **Ottawa County** (Holland, Grand Haven, Hudsonville, Zeeland) `gis.miottawa.org/arcgis/rest/services/HostedServices/ParcelsPublic/FeatureServer/0`: FinalPIN, OwnerName, PropertyAddress, AssessedValue, SEVValue, CappedValue, TaxableValue, LegalDesc, Acreage, PropertyClassDescription, CondoUnit. 115,417 parcels.
+- **Genesee County** (Flint, Grand Blanc, Fenton, Linden) `services2.arcgis.com/PrYwGqAi1wKjoFb1/.../Parcels2025County/FeatureServer/0`: ParcelID, PropNum/PropDir/PropStreet, OwnName, SEV, Assessment, Cap, PropClass, IsExempt, AcreCalcNM. 189,790 parcels, 2025 roll.
+- **Kalamazoo County** (Kalamazoo, Portage, Plainwell) `services3.arcgis.com/RGltUbqpl4h9E3Qh/.../Parcels_2025/FeatureServer/11`: PELNUMBER, ONERNAME1/2, PCOMBINED, SAR1_MBOR, prv_mbor, TAX, prv_tax, legaldesc, Acres. 100,505 parcels. Source field names are abbreviated; SAR1_MBOR is read as the 2025 board-of-review assessed value and TAX as the taxable value because taxable never exceeds assessed on sampled rows. This inference is stated in the method note.
+- Value handling: Michigan assessed value is State Equalized Value, by law about 50 percent of true cash value, reported as assessed only; taxable is the capped amount. Market is left empty. None of the three layers publishes year built, living area, last sale or tax bills.
+- Before this entry, Michigan outside Oakland and Detroit returned "not enabled". Livingston County (12,944 parcels, assessed values) was found but is partial and not shipped.
+
+### Samples
+- `7569 Alycia Dr, Hudsonville` (Ottawa) → PIN 70-14-17-408-003 / assessed 284200 / taxable 165111 / FORTUNA MATT-TRUSTEE.
+- `16396 Horseshoe Ct, Linden` (Genesee) → 25-06-31-651-012 / 196300 / 149462 / DRAPER, MICHAEL A & REBECCA L.
+- `5981 W Baseline Rd, Plainwell` (Kalamazoo) → 01-01-101-011 / 74900 / 54413 / MEACHAM TIMOTHY & GAVINA, plus a prior-year row (67400 / 52777).
+- Oakland `134 Tecumseh St, Troy` and Detroit `2 Woodward Ave` unchanged.
+
+### Still blocked
+Kent County (Grand Rapids), Macomb, Washtenaw, Ingham, Livingston (partial); Indiana (Lake County IN parcels carry owner/class but no values); Prince William, Loudoun, Arlington VA; Richmond city, Henrico; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-16 — Oakland County MI Tax Parcel Plus
 
 ### Original code

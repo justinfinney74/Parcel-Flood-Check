@@ -23456,6 +23456,8 @@ type SimpleParcelCfg = {
   /** Search parcels within pointRadiusM of the geocoded point first; the address query is the fallback. */
   pointFirst?: boolean;
   pointRadiusM?: number;
+  /** Overrides the default address where-clause (for layers whose situs is split across fields). */
+  addressWhere?: (num: string, stem: string, unit: string | null) => string;
 };
 
 function simpleParcelUnit(address: string): string | null {
@@ -23578,7 +23580,9 @@ async function lookupSimpleParcel(
       const url = new URL(cfg.url);
       url.searchParams.set(
         "where",
-        cfg.situsStoredUpper
+        cfg.addressWhere
+          ? `${cfg.addressWhere(safeNum, stem, unit)}${extraWhere ? ` AND ${extraWhere}` : ""}`
+          : cfg.situsStoredUpper
           ? `(${cfg.situsField} LIKE '${safeNum} %${stem}%' OR ${cfg.situsField} LIKE '${safeNum}-%${stem}%')${
               unit ? ` AND ${cfg.situsField} LIKE '%${unit.replace(/'/g, "''")}%'` : ""
             }${extraWhere ? ` AND ${extraWhere}` : ""}`
@@ -24059,6 +24063,175 @@ async function lookupFairfaxVa(
     };
   }
 }
+
+const OTTAWA_MI_CFG: SimpleParcelCfg = {
+  source: "Ottawa County MI parcels (assessed + taxable value + owner + legal)",
+  county: "Ottawa",
+  areaLabel: "Ottawa County",
+  regionCode: "MI",
+  url: "https://gis.miottawa.org/arcgis/rest/services/HostedServices/ParcelsPublic/FeatureServer/0/query",
+  outFields:
+    "ParentPIN,FinalPIN,OwnerName,PropertyAddress,PropertyCity,PropertyZip,LegalDesc,AssessedValue,SEVValue,TaxableValue,Acreage,PropertyClassDescription,CondoUnit",
+  situsField: "PropertyAddress",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "PropertyAddress")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "PropertyCity"));
+    const zip = simpleParcelCleanStr(readAttr(a, "PropertyZip"));
+    const unit = simpleParcelCleanStr(readAttr(a, "CondoUnit"));
+    return {
+      id:
+        simpleParcelCleanStr(readAttr(a, "FinalPIN")) ??
+        simpleParcelCleanStr(readAttr(a, "ParentPIN")),
+      situs: unit ? `${addr} UNIT ${unit}` : addr,
+      situsDisplay: addr
+        ? [unit ? `${addr} #${unit}` : addr, city, ["MI", zip].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OwnerName")),
+      legal: simpleParcelCleanStr(readAttr(a, "LegalDesc")),
+      landUse: simpleParcelCleanStr(readAttr(a, "PropertyClassDescription")),
+      assessed: num(readAttr(a, "SEVValue")) ?? num(readAttr(a, "AssessedValue")),
+      market: null,
+      taxable: num(readAttr(a, "TaxableValue")),
+      taxNet: null,
+      land: null,
+      impr: null,
+      year: null,
+      acres: num(readAttr(a, "Acreage")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.miottawa.org/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a PropertyAddress query is the fallback. Michigan assessed value is State Equalized Value (about half of true cash value), so it is reported as assessed only; taxable value is the capped amount. Year built, living area, last sale and tax bills are not on the layer. Count 115,417.",
+  disclaimer:
+    "Ottawa County assessed (State Equalized) and taxable values are public roll amounts for tax education — Michigan assessed value is about half of market — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is Michigan State Equalized Value (about half of market); taxable is the capped taxable value.",
+};
+
+const GENESEE_MI_CFG: SimpleParcelCfg = {
+  source: "Genesee County MI parcels (SEV + cap value + owner)",
+  county: "Genesee",
+  areaLabel: "Genesee County",
+  regionCode: "MI",
+  url: "https://services2.arcgis.com/PrYwGqAi1wKjoFb1/arcgis/rest/services/Parcels2025County/FeatureServer/0/query",
+  outFields:
+    "ParcelID,PropNum,PropDir,PropStreet,PropCity,PropZip,OwnName,SEV,Assessment,Cap,PropClass,IsExempt,AcreCalcNM",
+  situsField: "PropStreet",
+  addressWhere: (num, stem) =>
+    `PropNum='${num}' AND UPPER(PropStreet) LIKE '%${stem}%'`,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const num0 = simpleParcelCleanStr(readAttr(a, "PropNum")) ?? "";
+    const dir = simpleParcelCleanStr(readAttr(a, "PropDir"));
+    const street = simpleParcelCleanStr(readAttr(a, "PropStreet")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "PropCity"));
+    const zip = simpleParcelCleanStr(readAttr(a, "PropZip"));
+    const line = [num0, dir, street].filter(Boolean).join(" ");
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "ParcelID")),
+      situs: num0 && street ? line : "",
+      situsDisplay: num0 && street
+        ? [line, city, ["MI", zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
+        : null,
+      owner: simpleParcelCleanStr(readAttr(a, "OwnName")),
+      legal: null,
+      landUse: simpleParcelCleanStr(readAttr(a, "PropClass")),
+      assessed: num(readAttr(a, "SEV")) ?? num(readAttr(a, "Assessment")),
+      market: null,
+      taxable: num(readAttr(a, "Cap")),
+      taxNet: null,
+      land: null,
+      impr: null,
+      year: 2025,
+      acres: num(readAttr(a, "AcreCalcNM")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  imapUrl: "https://www.geneseecountymi.gov/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a PropNum plus PropStreet query is the fallback. SEV is Michigan State Equalized Value (about half of true cash value) and is reported as assessed only; Cap is the capped taxable value. Exempt parcels carry zero values. Year built, living area, last sale and tax bills are not on the layer. Count 189,790; 2025 roll.",
+  disclaimer:
+    "Genesee County SEV and capped values are public roll amounts for tax education — Michigan assessed value is about half of market — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is Michigan State Equalized Value (about half of market); taxable is the capped value.",
+};
+
+const KALAMAZOO_MI_CFG: SimpleParcelCfg = {
+  source: "Kalamazoo County MI parcels 2025 (board-of-review assessed + taxable + owner)",
+  county: "Kalamazoo",
+  areaLabel: "Kalamazoo County",
+  regionCode: "MI",
+  url: "https://services3.arcgis.com/RGltUbqpl4h9E3Qh/arcgis/rest/services/Parcels_2025/FeatureServer/11/query",
+  outFields:
+    "PELNUMBER,ONERNAME1,ONERNAME2,PCOMBINED,PRESSCITY,PDRESSZIP,PRTYCLSTXT,Acres,SAR1_MBOR,prv_mbor,TAX,prv_tax,legaldesc",
+  situsField: "PCOMBINED",
+  situsStoredUpper: true,
+  timeoutMs: 15_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const addr = simpleParcelCleanStr(readAttr(a, "PCOMBINED")) ?? "";
+    const city = simpleParcelCleanStr(readAttr(a, "PRESSCITY"));
+    const zip = simpleParcelCleanStr(readAttr(a, "PDRESSZIP"));
+    const n1 = simpleParcelCleanStr(readAttr(a, "ONERNAME1"));
+    const n2 = simpleParcelCleanStr(readAttr(a, "ONERNAME2"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PELNUMBER")),
+      situs: addr,
+      situsDisplay: addr
+        ? [addr, city, ["MI", zip].filter(Boolean).join(" ")].filter(Boolean).join(", ")
+        : null,
+      owner: [n1, n2].filter(Boolean).join(" & ") || null,
+      legal: simpleParcelCleanStr(readAttr(a, "legaldesc")),
+      landUse: simpleParcelCleanStr(readAttr(a, "PRTYCLSTXT")),
+      assessed: num(readAttr(a, "SAR1_MBOR")),
+      market: null,
+      taxable: num(readAttr(a, "TAX")),
+      taxNet: null,
+      land: null,
+      impr: null,
+      year: 2025,
+      acres: num(readAttr(a, "Acres")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+      prior: {
+        assessed: num(readAttr(a, "prv_mbor")),
+        taxable: num(readAttr(a, "prv_tax")),
+        tax: null,
+      },
+    };
+  },
+  imapUrl: "https://www.kalcounty.com/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a PCOMBINED query is the fallback. SAR1_MBOR is the 2025 board-of-review assessed (State Equalized) value and TAX the taxable value; prv_mbor and prv_tax are the prior-year row. Field names are abbreviated on the source, so these meanings are inferred from the values (taxable is at or below assessed on every sampled row). Michigan assessed value is about half of market. Year built, living area, last sale and tax bills are not on the layer. Count 100,505.",
+  disclaimer:
+    "Kalamazoo County assessed and taxable values are public roll amounts for tax education — Michigan assessed value is about half of market — not a listing price, appraisal, or insurance quote.",
+  valueNote:
+    "Assessed is the 2025 board-of-review (State Equalized) value; taxable is the taxable value.",
+};
 
 const OAKLAND_MI_CFG: SimpleParcelCfg = {
   source: "Oakland County MI Tax Parcel Plus (assessed + taxable value + building)",
@@ -71897,6 +72070,77 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
     );
     if (oak.status === "ok" || oaklandMiNamed) return oak;
+  }
+
+  const westMiCounties: Array<{
+    cfg: SimpleParcelCfg;
+    named: boolean;
+    bbox: [number, number, number, number];
+  }> = [
+    {
+      cfg: OTTAWA_MI_CFG,
+      named:
+        county.includes("OTTAWA") ||
+        addr.includes("HOLLAND, MI") ||
+        addr.includes("GRAND HAVEN") ||
+        addr.includes("HUDSONVILLE") ||
+        addr.includes("ZEELAND") ||
+        addr.includes("JENISON") ||
+        addr.includes("COOPERSVILLE") ||
+        addr.includes("SPRING LAKE") ||
+        addr.includes("FERRYSBURG") ||
+        addr.includes("ALLENDALE") ||
+        /\b(49423|49424|49426|49428|49434|49435|49460|49464|49401|49417)\b/.test(addr),
+      bbox: [-86.28, -85.78, 42.76, 43.21],
+    },
+    {
+      cfg: KALAMAZOO_MI_CFG,
+      named:
+        county.includes("KALAMAZOO") ||
+        addr.includes("KALAMAZOO") ||
+        addr.includes("PORTAGE, MI") ||
+        addr.includes("PLAINWELL") ||
+        addr.includes("PARCHMENT") ||
+        addr.includes("GALESBURG") ||
+        addr.includes("VICKSBURG") ||
+        addr.includes("SCHOOLCRAFT") ||
+        /\b(4900[1-9]|49019|49024|49048|49080|49097)\b/.test(addr),
+      bbox: [-85.77, -85.29, 42.07, 42.42],
+    },
+    {
+      cfg: GENESEE_MI_CFG,
+      named:
+        county.includes("GENESEE") ||
+        addr.includes("FLINT") ||
+        addr.includes("GRAND BLANC") ||
+        addr.includes("FENTON") ||
+        addr.includes("DAVISON") ||
+        addr.includes("BURTON") ||
+        addr.includes("SWARTZ CREEK") ||
+        addr.includes("LINDEN, MI") ||
+        addr.includes("CLIO") ||
+        addr.includes("MOUNT MORRIS") ||
+        addr.includes("FLUSHING") ||
+        addr.includes("GOODRICH") ||
+        addr.includes("MONTROSE") ||
+        /\b(485\d\d|4843[0-9]|4845[0-9])\b/.test(addr),
+      bbox: [-83.93, -83.45, 42.78, 43.22],
+    },
+  ];
+  if (input.regionCode === "MI") {
+    for (const entry of westMiCounties) {
+      const [x0, x1, y0, y1] = entry.bbox;
+      const inBox =
+        input.lng >= x0 && input.lng <= x1 && input.lat >= y0 && input.lat <= y1;
+      if (!entry.named && !inBox) continue;
+      const res = await lookupSimpleParcel(
+        entry.cfg,
+        input.lat,
+        input.lng,
+        input.address,
+      );
+      if (res.status === "ok" || entry.named) return res;
+    }
   }
 
   const detroitHint =
