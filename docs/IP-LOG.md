@@ -5953,3 +5953,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Guilford Total_Assessed.
+
+## 2026-12-16 — Forsyth County GA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupForsythGa` CNTASSDVAL + CNTTXBLVAL; Cumming routing before Cobb/Gwinnett/Fulton; Suwanee/30024 straddle handled by an exact-address Forsyth probe (ZIP must equal 30024) before falling through to Gwinnett |
+
+### Data-sourcing methods
+- Forsyth GIS Public/Tax_Parcel FeatureServer/0 — `UPPER(SITEADDRESS) LIKE 'num%stem%'`, then envelope/point. CNTASSDVAL is the full appraised value (CNTTXBLVAL is exactly 40% of it), so headline market = CNTASSDVAL and assessed/taxable = CNTTXBLVAL. Layer publishes no owner or sale fields; both are disclosed as unavailable.
+- Smoke: 7960 Shakerag Trce, Suwanee GA 30024 → PARCELID 184 270, appraised **$547,720**, taxable $219,088 (tax year 2027). Gwinnett Lawrenceville and Cobb Marietta protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Forsyth appraised value; disclose Georgia 40% taxable and missing owner.

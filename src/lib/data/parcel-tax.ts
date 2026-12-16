@@ -56398,6 +56398,157 @@ async function lookupGuilfordNc(
 }
 
 
+/** Forsyth County GA Tax Parcel — CNTASSDVAL (appraised) + CNTTXBLVAL (40% taxable). */
+const FORSYTH_GA_PARCELS_URL =
+  "https://geo.forsythco.com/gis/rest/services/Public/Tax_Parcel/FeatureServer/0/query";
+const FORSYTH_GA_OUT_FIELDS =
+  "PARCELID,SITEADDRESS,PSTLCITY,PSTLZIP5,USEDSCRP,CNVYNAME,BLDGAREA,RESFLRAREA,RESYRBLT,LNDVALUE,CNTASSDVAL,CNTTXBLVAL,STATEDAREA,TAXYEAR,Link";
+
+async function queryForsythGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(FORSYTH_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRESS) LIKE '${parts.num}%${stem}%' AND CNTASSDVAL>0`,
+  );
+  url.searchParams.set("outFields", FORSYTH_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupForsythGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Forsyth County GA Tax Parcel (CNTASSDVAL + CNTTXBLVAL)";
+  try {
+    const attrs =
+      (await queryForsythGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        FORSYTH_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: FORSYTH_GA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        FORSYTH_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "CNTASSDVAL")) : null;
+    const taxable = attrs ? num(readAttr(attrs, "CNTTXBLVAL")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Forsyth County GA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "SITEADDRESS");
+    const city = readAttr(attrs, "PSTLCITY");
+    const zip = readAttr(attrs, "PSTLZIP5");
+    const marketUsd = Math.round(market);
+    const taxableUsd = taxable != null && taxable > 0 ? Math.round(taxable) : null;
+    const year = num(readAttr(attrs, "TAXYEAR"));
+    const yb = num(readAttr(attrs, "RESYRBLT"));
+    const sqft = num(readAttr(attrs, "RESFLRAREA")) ?? num(readAttr(attrs, "BLDGAREA"));
+    const acres = num(readAttr(attrs, "STATEDAREA"));
+    const use = readAttr(attrs, "USEDSCRP");
+    const subdiv = readAttr(attrs, "CNVYNAME");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Forsyth",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim() ? `, ${String(city).trim()}` : ""
+              }, GA${zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""}`
+            : null,
+        assessedUsd: taxableUsd,
+        taxableUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd: taxableUsd,
+            taxableUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Forsyth CNTASSDVAL appraisal and CNTTXBLVAL (40% taxable) — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : subdiv != null ? String(subdiv).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: null,
+        deedPage: null,
+        imapUrl: "https://www.forsythco.com/Departments-Officials/Tax-Assessor",
+        imapLabel: idStr
+          ? `Forsyth County parcel ${idStr}`
+          : "Forsyth County Tax Assessor",
+        method:
+          "Address then envelope/point on Public/Tax_Parcel FeatureServer/0 (CNTASSDVAL + CNTTXBLVAL).",
+        disclaimer:
+          "Forsyth County GA appraised and taxable values are educational public records — not a listing price, appraisal opinion, or insurance quote. Owner and sale data are not published on this layer. Georgia taxable value is 40% of appraised value before exemptions. Confirm with the Forsyth County Tax Assessor.",
+        ownerName: null,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Forsyth County GA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -73079,6 +73230,46 @@ async function lookupParcelTaxAdapters(input: {
   if (chathamHint) {
     return lookupChathamGa(input.lat, input.lng, input.address);
   }
+
+  // Forsyth GA (Cumming) before Cobb / Gwinnett / Fulton bbox overlap.
+  const forsythGaHint =
+    input.regionCode === "GA" &&
+    !county.includes("FULTON") &&
+    !county.includes("GWINNETT") &&
+    !county.includes("CHEROKEE") &&
+    !county.includes("HALL") &&
+    (county.includes("FORSYTH") ||
+      addr.includes("CUMMING") ||
+      /\b3004[01]\b/.test(addr) ||
+      /\b30028\b/.test(addr) ||
+      (input.lng >= -84.35 &&
+        input.lng <= -84.0 &&
+        input.lat >= 34.1 &&
+        input.lat <= 34.4 &&
+        !addr.includes("ALPHARETTA") &&
+        !addr.includes("JOHNS CREEK") &&
+        !addr.includes("MILTON") &&
+        !addr.includes("DAWSONVILLE") &&
+        !addr.includes("BUFORD")));
+  if (forsythGaHint) {
+    return lookupForsythGa(input.lat, input.lng, input.address);
+  }
+  // Suwanee / 30024 straddles Forsyth and Gwinnett — only take Forsyth on an exact street-number match.
+  if (
+    input.regionCode === "GA" &&
+    !county.includes("GWINNETT") &&
+    (addr.includes("SUWANEE") || /\b30024\b/.test(addr))
+  ) {
+    const forsythHit = await queryForsythGaByAddress(input.address);
+    if (
+      forsythHit &&
+      (num(readAttr(forsythHit, "CNTASSDVAL")) ?? 0) > 0 &&
+      String(readAttr(forsythHit, "PSTLZIP5") ?? "") === "30024"
+    ) {
+      return lookupForsythGa(input.lat, input.lng, input.address);
+    }
+  }
+
 
   // Cobb (Marietta / Smyrna / Kennesaw) before Fulton.
   const cobbGaHint =
