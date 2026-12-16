@@ -5112,6 +5112,31 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Peoria County IL assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupPeoriaIl` assessed value + owner + legal + year built + living area |
+| `src/lib/data/parcel-tax.ts` | Illinois routing: Peoria named/zip/bbox after the Cook hint and before the DuPage fallback |
+
+### Data-sourcing methods
+- Peoria County GIS public AGOL `services.arcgis.com/iPiPjILCMYxPZWTc/.../Tax_Parcels/FeatureServer/5`: PIN, owner_name, prop_street, HOUSE_, DIR, STREET, HSESFX, CITY, PZIP, PropClass, land_lot_value, improvements_value, total_assessed_value, year_built, total_living_area, n_bedrooms, full/half baths, Acres, LEGAL, TAX_. Count 90,350; total_assessed_value>0 84,603.
+- Illinois fix: before this entry every Illinois address outside Cook went to the DuPage adapter. Peoria is the first additional Illinois county.
+- Address query uses exact HOUSE_ plus the STREET stem; every parsed street token must appear in prop_street (DIR+STREET+HSESFX). Point fallback is kept only when situs matches. Condo/multi-parcel addresses (e.g. 100 State St, 19 parcels) stay unavailable unless the point identifies one.
+- Value handling: total_assessed_value is the Illinois assessed value, which is by statute about one third of fair market value. It is reported as `assessedUsd` only; market, taxable, tax bill, and sale price are not published on the extract and are left null. The history note states the roughly 3x implied market as educational, not an appraisal.
+
+### Samples
+- `5108 S Dietrich Ln, Peoria` → PIN 1734400028 / assessed 54080 / LJAK HEUER LIMITED PARTNERSHIP / built 1940 / 2100 sqft.
+- `7312 W Lancaster Rd, Peoria` → 72660 / GLEICHMAN, GEORGE C.
+- `822 E Wilson Ave, Peoria Heights` → 30640.
+- `3809 S Deer Run, Bartonville` → 164900 / built 2014 / 2170 sqft.
+- `11738 N Riverview Rd, Chillicothe` → 61650.
+- `100 State St, Peoria` stays unavailable. Cook `233 S Wacker Dr` still returns the Cook adapter value.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing. Illinois counties with owner/situs/PIN only (no assessed dollars found): Lake, Madison, McLean. Woodbury IA feature has sale price and tax but no assessed value.
+
 ## 2026-12-15 — Linn County IA (Cedar Rapids, Marion) assessed parcels
 
 ### Original code
