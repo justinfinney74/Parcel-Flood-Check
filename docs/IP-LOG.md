@@ -5112,6 +5112,30 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-16 — Lucas County OH (Toledo) and the helper enrich hook
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `LUCAS_OH_CFG` on the shared point-first helper: address, owner, legal from the Auditor's Parcels Addresses layer, then appraised value from the Total Values layer |
+| `src/lib/data/parcel-tax.ts` | Helper hook `enrich` (second-layer lookup keyed by the matched parcel id) |
+| `src/lib/data/parcel-tax.ts` | Ohio routing: Lucas named/zip/bbox after Stark and Cuyahoga |
+
+### Data-sourcing methods
+- Lucas County Auditor GIS `lcaudgis.co.lucas.oh.us/gisaudserver/rest/services`: `LandUse_Zoning/Parcels_Addresses_Generalized_Land_Use_Classification/MapServer/1` (PARID, PROPERTY_ADDRESS, OWNER, LUC, CLASS, TAXYR, ACREAGE_CALC, LEGAL_DESCRIPTION; 204,423 parcels) and `TylerProduction/Parcel_Thematic_Layers/MapServer/3` (Total Values: PARID, APRLAND, APRBLDG, APRTOT, TAXYR; 190,088 parcels). The Parcels layer under `Tyler/` carries geometry and assessor numbers only.
+- The two layers share PARID but not a street address, so the lookup finds the parcel on the address layer (spatial point search, 80 m, filtered by house number and street tokens) and then queries the values layer by PARID.
+- Value handling: APRTOT is Ohio appraised (market) value. Assessed value is 35 percent of appraised by Ohio law and is computed at that ratio; the layers do not publish it, and the method note and disclaimer say so. Last sale, year built and tax bills are not on these layers.
+- Before this entry, Toledo and Lucas County addresses returned "not enabled". The host intermittently times out the TLS handshake from this VM, so exploration used retries; normal lookups returned in about 1.4 s.
+- St. Louis City was also examined this pass: its ASSESSOR folder needs a token, and the open `Livedatabase/AssessedValue*` views time out at 60 s or more and split address and value across layers, so it was not shipped.
+
+### Samples
+- `23 S St Clair St, Toledo` → PARID 1216947 / appraised 279700 / assessed 97895 (computed) / SULLIVAN PAUL R & JACQUELINE K / PORT LAWRENCE LOT 483 1/2 SW 20 FT.
+- `1302 N Superior St, Toledo` → 72600 / 25410 / METCALF CHRISTOPHER M.
+- Stark `13290 Weygandt St NW` and Cuyahoga `601 Lakeside Ave` unchanged.
+
+### Still blocked
+St. Louis (token/timeouts), Akron/Summit, Memphis/Shelby (host 403), South Bend, Fort Wayne, Madison/Dane, Kansas City KS (Wyandotte parcels are geometry only); Kent, Macomb, Washtenaw MI; Prince William, Loudoun, Arlington VA; Jefferson/Fayette KY; New Castle/Sussex DE; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-16 — Vanderburgh County IN, Stark County OH, and Missouri routing fix
 
 ### Original code

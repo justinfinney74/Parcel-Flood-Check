@@ -23458,6 +23458,8 @@ type SimpleParcelCfg = {
   pointRadiusM?: number;
   /** Overrides the default address where-clause (for layers whose situs is split across fields). */
   addressWhere?: (num: string, stem: string, unit: string | null) => string;
+  /** Fills value fields from a second public layer keyed by the matched parcel id. */
+  enrich?: (norm: SimpleParcelNorm) => Promise<Partial<SimpleParcelNorm> | null>;
 };
 
 function simpleParcelUnit(address: string): string | null {
@@ -23638,7 +23640,15 @@ async function lookupSimpleParcel(
             : `No ${area} parcel matched this address/point.`,
       };
     }
-    const n = chosen;
+    let n = chosen;
+    if (cfg.enrich) {
+      try {
+        const extra = await cfg.enrich(n);
+        if (extra) n = { ...n, ...extra };
+      } catch {
+        // keep the base row when the second layer is unavailable
+      }
+    }
     const pos = (v: number | null) => (v != null && v > 0 ? v : null);
     const sale = n.saleAmount != null && n.saleAmount > 1000 ? n.saleAmount : null;
     const saleRow: ParcelOwnershipTransfer[] =
@@ -24125,6 +24135,90 @@ const VANDERBURGH_IN_CFG: SimpleParcelCfg = {
     "Vanderburgh County valuations and sale fields are public assessor data for tax education — not a listing price, appraisal, or insurance quote.",
   valueNote:
     "Total is the assessor's land plus improvement valuation.",
+};
+
+const LUCAS_OH_BASE = "https://lcaudgis.co.lucas.oh.us/gisaudserver/rest/services";
+
+const LUCAS_OH_CFG: SimpleParcelCfg = {
+  source: "Lucas County OH Auditor parcels (appraised value + owner + legal)",
+  county: "Lucas",
+  areaLabel: "Lucas County",
+  regionCode: "OH",
+  url: `${LUCAS_OH_BASE}/LandUse_Zoning/Parcels_Addresses_Generalized_Land_Use_Classification/MapServer/1/query`,
+  outFields:
+    "PARID,PROPERTY_ADDRESS,OWNER,LUC,CLASS,TAXYR,ACREAGE_CALC,LEGAL_DESCRIPTION",
+  situsField: "PROPERTY_ADDRESS",
+  situsStoredUpper: true,
+  timeoutMs: 20_000,
+  pointFirst: true,
+  pointRadiusM: 80,
+  normalize: (a) => {
+    const full = simpleParcelCleanStr(readAttr(a, "PROPERTY_ADDRESS")) ?? "";
+    const street = full.split(",")[0]?.trim() ?? "";
+    const luc = simpleParcelCleanStr(readAttr(a, "LUC"));
+    const cls = simpleParcelCleanStr(readAttr(a, "CLASS"));
+    return {
+      id: simpleParcelCleanStr(readAttr(a, "PARID")),
+      situs: street,
+      situsDisplay: full || null,
+      owner: simpleParcelCleanStr(readAttr(a, "OWNER")),
+      legal: simpleParcelCleanStr(readAttr(a, "LEGAL_DESCRIPTION")),
+      landUse: [luc ? `Land use ${luc}` : null, cls ? `class ${cls}` : null]
+        .filter(Boolean)
+        .join(" · ") || null,
+      assessed: null,
+      market: null,
+      taxable: null,
+      taxNet: null,
+      land: null,
+      impr: null,
+      year: num(readAttr(a, "TAXYR")),
+      acres: num(readAttr(a, "ACREAGE_CALC")),
+      yearBuilt: null,
+      sqft: null,
+      saleAmount: null,
+      saleYear: null,
+      deedBook: null,
+      deedPage: null,
+    };
+  },
+  enrich: async (norm) => {
+    if (!norm.id) return null;
+    const url = new URL(
+      `${LUCAS_OH_BASE}/TylerProduction/Parcel_Thematic_Layers/MapServer/3/query`,
+    );
+    url.searchParams.set("where", `PARID='${norm.id.replace(/'/g, "''")}'`);
+    url.searchParams.set("outFields", "PARID,TAXYR,APRLAND,APRBLDG,APRTOT");
+    url.searchParams.set("returnGeometry", "false");
+    url.searchParams.set("f", "json");
+    const res = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes?: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const row = json.features?.[0]?.attributes;
+    if (!row) return null;
+    const tot = num(readAttr(row, "APRTOT"));
+    return {
+      market: tot,
+      assessed: tot != null && tot > 0 ? Math.round(tot * 0.35) : null,
+      land: num(readAttr(row, "APRLAND")),
+      impr: num(readAttr(row, "APRBLDG")),
+      year: num(readAttr(row, "TAXYR")) ?? norm.year,
+    };
+  },
+  imapUrl: "https://www.lucascountyauditor.org/",
+  method:
+    "Parcels within 80 m of the geocoded point are filtered to the house number, street tokens and unit; a PROPERTY_ADDRESS query is the fallback. The matched PARID is then looked up on the Auditor's Total Values layer for APRLAND, APRBLDG and APRTOT, which is the appraised (market) value. Ohio assessed value is 35 percent of appraised, so assessed is computed at the statutory ratio, not published on the layer. Last sale, year built and tax bills are not on these layers. Parcels Addresses count 204,423; Total Values 190,088.",
+  disclaimer:
+    "Lucas County appraised values are public Auditor data; assessed is computed at Ohio's 35 percent statutory ratio — for tax education only, not a listing price, appraisal, insurance quote, or tax bill.",
+  valueNote:
+    "Appraised is full market value from the Auditor; assessed is computed at Ohio's 35 percent ratio.",
 };
 
 const STARK_OH_CFG: SimpleParcelCfg = {
@@ -73594,6 +73688,35 @@ async function lookupParcelTaxAdapters(input: {
       input.address,
     );
     if (stk.status === "ok" || starkOhNamed) return stk;
+  }
+
+  const lucasOhNamed =
+    input.regionCode === "OH" &&
+    (county.includes("LUCAS") ||
+      addr.includes("TOLEDO") ||
+      addr.includes("MAUMEE") ||
+      addr.includes("SYLVANIA") ||
+      addr.includes("OREGON, OH") ||
+      addr.includes("WATERVILLE") ||
+      addr.includes("HOLLAND, OH") ||
+      addr.includes("SWANTON") ||
+      addr.includes("WHITEHOUSE") ||
+      addr.includes("OTTAWA HILLS") ||
+      /\b(435\d{2}|436\d{2})\b/.test(addr));
+  const lucasOhBbox =
+    input.regionCode === "OH" &&
+    input.lng >= -83.89 &&
+    input.lng <= -83.1 &&
+    input.lat >= 41.41 &&
+    input.lat <= 41.76;
+  if (lucasOhNamed || lucasOhBbox) {
+    const luc = await lookupSimpleParcel(
+      LUCAS_OH_CFG,
+      input.lat,
+      input.lng,
+      input.address,
+    );
+    if (luc.status === "ok" || lucasOhNamed) return luc;
   }
 
   const hennepinHint =
