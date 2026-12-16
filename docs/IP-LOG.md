@@ -5970,3 +5970,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Forsyth appraised value; disclose Georgia 40% taxable and missing owner.
+
+## 2026-12-16 — Clayton County GA parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupClaytonGa` APPRVAL + ASSESSVAL + sale; Jonesboro/Riverdale/Forest Park/Morrow routing before Cobb/Fulton. Henry-ZIP and Hampton mailing addresses are deliberately not claimed by Clayton |
+
+### Data-sourcing methods
+- Clayton TaxAssessor/Parcels MapServer/0 (iasWorld join) — `UPPER(SITEADDRES) LIKE 'num%stem%'`, then envelope/point. String values (APPRVAL, ASSESSVAL, SALEPRICE) parsed; SALEDATE `YYYYMMDD` normalized; owner, deed book/page, year built, square feet, acres.
+- Smoke: 7945 Jonesboro Rd, Jonesboro GA 30236 → PARCELID 12048A A001, appraised **$310,500**, assessed $124,200 (40%), owner SANCHEZ ROGELIO. Fulton Atlanta and DeKalb Decatur protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Clayton appraised value; disclose Georgia 40% assessment and preferential-use parcels.

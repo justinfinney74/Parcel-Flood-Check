@@ -56549,6 +56549,192 @@ async function lookupForsythGa(
 }
 
 
+/** Clayton County GA Tax Assessor parcels — APPRVAL + ASSESSVAL. */
+const CLAYTON_GA_PARCELS_URL =
+  "https://gis.claytoncountyga.gov/server/rest/services/TaxAssessor/Parcels/MapServer/0/query";
+const CLAYTON_GA_OUT_FIELDS =
+  "PARCELID,OWNERNME,SITEADDRES,SITECITY,SITEZIP5,APPRVAL,ASSESSVAL,LANDFMV,SALEDATE,SALEPRICE,CURRENTDEEDBOOK,CURRENTDEEDPAGE,YEARBUILT,SQRFT,ACERAGE,LANDUSED,SUBDNAME";
+
+async function queryClaytonGaByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(CLAYTON_GA_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(SITEADDRES) LIKE '${parts.num}%${stem}%'`,
+  );
+  url.searchParams.set("outFields", CLAYTON_GA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    const feats = json.features ?? [];
+    const valued = feats.find((f) => (num(f.attributes.APPRVAL) ?? 0) > 0);
+    return (valued ?? feats[0])?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupClaytonGa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Clayton County GA Tax Assessor parcels (APPRVAL + ASSESSVAL)";
+  try {
+    const attrs =
+      (await queryClaytonGaByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        CLAYTON_GA_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: CLAYTON_GA_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        CLAYTON_GA_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "APPRVAL")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "ASSESSVAL")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Clayton County GA parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PARCELID");
+    const idStr = pin != null ? String(pin).replace(/\s+/g, " ").trim() : null;
+    const site = readAttr(attrs, "SITEADDRES");
+    const city = readAttr(attrs, "SITECITY");
+    const zip = readAttr(attrs, "SITEZIP5");
+    const marketUsd = Math.round(market);
+    const assessedUsd = assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const owner =
+      readAttr(attrs, "OWNERNME") != null &&
+      String(readAttr(attrs, "OWNERNME")).trim().length >= 2
+        ? String(readAttr(attrs, "OWNERNME")).replace(/\s+/g, " ").trim()
+        : null;
+    const salePrice = num(readAttr(attrs, "SALEPRICE"));
+    const saleRaw = readAttr(attrs, "SALEDATE");
+    const saleStr = saleRaw != null ? String(saleRaw).trim() : "";
+    const saleDate = /^\d{8}$/.test(saleStr)
+      ? `${saleStr.slice(0, 4)}-${saleStr.slice(4, 6)}-${saleStr.slice(6, 8)}`
+      : saleStr
+        ? saleStr.slice(0, 10)
+        : null;
+    const book = readAttr(attrs, "CURRENTDEEDBOOK");
+    const page = readAttr(attrs, "CURRENTDEEDPAGE");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || salePrice || saleDate || deedRef
+        ? [
+            {
+              id: "clayton-ga-sale",
+              dateLabel: saleDate,
+              amountUsd:
+                salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Clayton SALEDATE / SALEPRICE / CURRENTDEEDBOOK-PAGE",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "ACERAGE"));
+    const yb = num(readAttr(attrs, "YEARBUILT"));
+    const sqft = num(readAttr(attrs, "SQRFT"));
+    const use = readAttr(attrs, "LANDUSED");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Clayton",
+        regionCode: "GA",
+        parcelId: idStr,
+        situsAddress:
+          site != null
+            ? `${String(site).replace(/\s+/g, " ").trim()}${
+                city != null && String(city).trim() ? `, ${String(city).trim()}` : ""
+              }, GA${zip != null && String(zip).trim() ? ` ${String(zip).trim()}` : ""}`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: null,
+        history: [
+          {
+            year: null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Clayton APPRVAL appraisal and ASSESSVAL assessed — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: use != null ? String(use).trim() : null,
+        yearBuilt: yb != null && yb > 1800 ? Math.round(yb) : null,
+        livingAreaSqft: sqft != null && sqft > 0 ? Math.round(sqft) : null,
+        lastSalePriceUsd:
+          salePrice != null && salePrice > 0 ? Math.round(salePrice) : null,
+        lastSaleDate: saleDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://publicaccess.claytoncountyga.gov/",
+        imapLabel: idStr
+          ? `Clayton County parcel ${idStr}`
+          : "Clayton County Tax Assessor",
+        method:
+          "Address then envelope/point on TaxAssessor/Parcels MapServer/0 (APPRVAL + ASSESSVAL + sale).",
+        disclaimer:
+          "Clayton County GA appraised and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Georgia assessed value is 40% of appraised value; preferential-use parcels can be lower. Confirm with the Clayton County Tax Assessor.",
+        ownerName: owner,
+        legalDescription: pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: sales.filter((s) => s.amountUsd != null || s.dateLabel != null),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Clayton County GA parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -73268,6 +73454,41 @@ async function lookupParcelTaxAdapters(input: {
     ) {
       return lookupForsythGa(input.lat, input.lng, input.address);
     }
+  }
+
+
+  // Clayton GA (Jonesboro / Riverdale / Forest Park / Morrow) before Cobb / Fulton bbox overlap.
+  const claytonGaHint =
+    input.regionCode === "GA" &&
+    !county.includes("FULTON") &&
+    !county.includes("HENRY") &&
+    !county.includes("DEKALB") &&
+    !county.includes("FAYETTE") &&
+    (county.includes("CLAYTON") ||
+      addr.includes("JONESBORO") ||
+      addr.includes("RIVERDALE") ||
+      addr.includes("FOREST PARK") ||
+      addr.includes("MORROW") ||
+      addr.includes("LOVEJOY") ||
+      addr.includes("LAKE CITY") ||
+      addr.includes("CONLEY") ||
+      /\b3023[6-8]\b/.test(addr) ||
+      /\b30260\b/.test(addr) ||
+      /\b3027[3-4]\b/.test(addr) ||
+      /\b30288\b/.test(addr) ||
+      /\b3029[67]\b/.test(addr) ||
+      (input.lng >= -84.42 &&
+        input.lng <= -84.25 &&
+        input.lat >= 33.35 &&
+        input.lat <= 33.64 &&
+        !addr.includes("ATLANTA") &&
+        !addr.includes("COLLEGE PARK") &&
+        !addr.includes("UNION CITY") &&
+        !addr.includes("FAIRBURN") &&
+        !addr.includes("HAMPTON") &&
+        !addr.includes("MCDONOUGH")));
+  if (claytonGaHint) {
+    return lookupClaytonGa(input.lat, input.lng, input.address);
   }
 
 
