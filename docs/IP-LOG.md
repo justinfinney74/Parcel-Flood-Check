@@ -3314,3 +3314,197 @@ No formula change.
 
 ### Design note
 - Large shared FL layers fail on point queries / UPPER scans; county extracts + envelopes work. Street stem must not be a lone cardinal direction.
+
+## 2026-12-11 — FL prior-sale deepen + Health county extracts (all thin counties)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `flHealthParcelsUrl` / `lookupFlHealthCounty`; `queryFdorCadastralEnvelope` (4326 + explicit SALE/JV/legal outFields + house# scoring); harden `lookupFdorCadastralCounty` + `queryFlParcelsSalesByCounty` off point/`outFields=*`; rewire **40** FL_Parcels-only thin counties onto Health EHWATER MapServer layers; exact FL county-name early routing; Baker CAMA∪FL sale merge |
+| `src/lib/data/geocode.ts` | Census `geographies/onelineaddress` → `Counties.NAME` on `GeocodeResult.county` |
+| `src/lib/report.ts` | `countyHint: geocode.county ?? geocode.city` so ZIP/bbox cannot steal wrong FL adapters |
+| `scripts/smoke-fl-prior-sale.mjs` | Commercial + residential prior-sale / owner / legal smoke across Health + dedicated FL counties |
+
+### Data-sourcing methods
+- Florida Health EHWATER Parcels MapServer layers **0–66** (one per FL county) — FDOR schema `OWN_NAME` / `S_LEGAL` / `JV` / `SALE_PRC1/2` / `OR_BOOK` / `PHY_ADDR1`; address LIKE then envelope.
+- Statewide `FL_Parcels` kept for sale deepen only via envelope + `FL_PARCELS_OUT_FIELDS` (point intersects timed out).
+- Routing: exact Census county name dispatch before Palm Beach `334xx` / Duval bbox / Lake `347xx` heuristics.
+
+### Smoke (local)
+- `npx tsx scripts/smoke-fl-prior-sale.mjs` → **14/14** pass (Clay/Martin/St Johns/Osceola/Bradford/Washington/Seminole/Escambia/Monroe/Hillsborough/Sarasota/Baker commercial+residential). When SALE slots publish, `priorSaleHistory` renders (no empty-prior gap).
+
+## 2026-12-11 — FL Health sale deepen + Baker legal + expanded smoke
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFdorCadastralCounty` merges FL_Parcels SALE when county extract priced sales empty; Baker CAMA pulls Health/1 `S_LEGAL` (+ sale) when thin |
+| `scripts/smoke-fl-prior-sale.mjs` | Expanded Putnam/Citrus/Indian River/Okaloosa/Santa Rosa/Sumter samples |
+
+### Smoke
+- Expanded suite **20/20** pass; Baker Macclenny now returns legal `LEG LOT 9 10 11 BLK 28 KNABB'S` + prior sales.
+
+## 2026-12-11 — CI lint fix (prefer-const sales)
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupFdorCadastralCounty` — `const sales` (mutate via push; ESLint prefer-const). Local `next build` green. |
+
+## 2026-12-11 — FL ZIP/bbox theft fixes + zero-pad situs
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Pinellas before Hillsborough; Hernando before Pasco; Martin before St. Lucie; narrow Lake/Pasco/Escambia/St. Lucie ZIP bands + Duval/Calhoun/Pasco/St. Lucie bboxes; `queryFdorCadastralByAddress` zero-pads house# variants for FDOR situs like Citrus `01795` |
+| `scripts/smoke-fl-routing-fixes.mjs` | No-hint ZIP + zero-pad smoke |
+
+### Design note
+- Census county dispatch covers geocoded lookups; ZIP/bbox heuristics still matter for partial addresses — neighbor ZIP bands (347/346/3253/3495) and metro bboxes were stealing Osceola/Hernando/Okaloosa/Martin/Clay/Pinellas.
+
+## 2026-12-11 — Pasco/Brevard/Flagler/Leon/Nassau owner+sale deepen
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `deepenSalesFromFlHealth`; Pasco prefers Health EHWATER/50 (assemblage ownerless); Brevard/Flagler/Leon merge Health SALE when thin; Nassau prefers Health/44 |
+| `scripts/smoke-fl-pasco-brevard-deepen.mjs` | Owner/sale smoke for the five counties |
+
+### Data-sourcing methods
+- Pasco: `EHWATER/Parcels/MapServer/50` (CO_NO=61) — OWN_NAME + SALE_PRC when assemblage returns empty/ownerless.
+- Brevard Health/4, Flagler Health/16, Leon Health/35, Nassau Health/44 — SALE_PRC1/2 deepen beside county PA layers.
+
+## 2026-12-11 — gis14 CAMA deepen for thin North/Central FL counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFlGis14CamaCounty` + `parseFlCamaSale` (handles Lafayette `price`=date / `adj_price`=amount swap); preferEnvelope option on FDOR/Health cadastral; rewire Lafayette/Bradford/Madison/Hamilton/Columbia/Gulf/Walton/Washington from stale Health extracts onto live `gis14.cama.io` County_Basemap layers; Suwannee/Taylor Health preferEnvelope + CO_NO guard |
+| `scripts/smoke-fl-cama-deepen.mjs` | Owner/sale smoke for CAMA + Flagler + Suwannee/Taylor |
+
+### Data-sourcing methods
+- Lafayette/Bradford/Madison/Hamilton/Columbia/Gulf/Walton/Washington: `https://gis14.cama.io/arcgis/rest/services/{County}/{County}County_Basemap/MapServer/0` — `owner_addr`/`site_addr`/`situs_addr` LIKE (street stem strips cardinals) then 4326 envelope; `tax_val`/`tax`/`price`/`adj_price`/`dos`; Health extract fallback for legal + SALE when CAMA thin.
+- Lafayette Health EHWATER/32 is ~2011 with blank/house#-only `PHY_ADDR1` — not used as primary.
+- Suwannee/Taylor: still Health EHWATER/60–61 with `preferEnvelope` (no gis14 folder); statewide FDOR/FL_Parcels deepen often times out from this host.
+
+## 2026-12-11 — Suwannee/Taylor FDOR statewide prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Suwannee/Taylor prefer `Florida_Statewide_Cadastral` CO_NO=71/72 address-only (skip spatial timeouts); Health envelope fallback; `addressOnly` on `lookupFdorCadastralCounty`; keep FDOR outFields without `CountyName` (400s statewide) |
+| `scripts/smoke-fl-suw-tay-fdor.mjs` | Residential sale $ smoke |
+
+### Data-sourcing methods
+- Suwannee: `services9…/Florida_Statewide_Cadastral/FeatureServer/0` `CO_NO=71 AND PHY_ADDR1 LIKE` — live SALE_PRC (e.g. 21870 71st Ln **$500,700**).
+- Taylor: same layer `CO_NO=72` (e.g. 2437 Mary Esther **$100k**, 6715 US 19 S **$260k**).
+- Health EHWATER/60–61 retained as fallback only (stale/blank situs).
+
+## 2026-12-12 — FDOR statewide deepen for 11 more thin FL counties
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Shared `lookupFlFdorStatewideWithHealthFallback`; wire Calhoun/Dixie/Gilchrist/Glades/Holmes/Jackson/Jefferson/Liberty/DeSoto/Okeechobee/Union/Wakulla (+ Suwannee/Taylor refactor) with Health-extract CO_NO values |
+| `scripts/smoke-fl-fdor-thin.mjs` | Residential sale $ smoke across 10 thin counties |
+
+### Data-sourcing methods
+- CO_NO from Health EHWATER extracts (e.g. Calhoun=17, Dixie=25, Jefferson=43, Liberty=49, Union=73, Wakulla=75) — not classic 1–67 ordinals.
+- Address-only on `Florida_Statewide_Cadastral` (spatial times out); Health envelope fallback.
+- Smoke: Jefferson **$244.9k**, Holmes **$200k**, Calhoun **$60k**, Dixie **$187k**, Liberty **$130k**, Gilchrist **$200k**, Union **$330k**, DeSoto **$600k**, Glades **$145k**.
+
+## 2026-12-12 — FDOR deepen batch 2 + Lane-St stem fix
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Wire Sumter/Highlands/Putnam/Levy/Franklin/Gadsden/Hardee/Hendry to FDOR statewide helper; `parseStreetParts` keeps LANE/DRIVE as stem for "Lane St"; FDOR address rank by situs+SALE_PRC (not JV); skip JV orderBy on statewide |
+| `scripts/smoke-fl-fdor-thin2.mjs` | Batch-2 sale $ smoke |
+
+### Data-sourcing methods
+- CO_NO: Sumter=70, Highlands=38, Putnam=64, Levy=48, Franklin=29, Gadsden=30, Hardee=35, Hendry=36.
+- Smoke: Sumter **$410k**, Highlands **$170k**, Putnam Lane **$110k**, Levy **$153.2k**, Franklin **$264.6k**, Gadsden **$239.9k**, Hardee **$535k**, Hendry **$190k**, Wakulla **$219k**.
+
+## 2026-12-13 — smoke-markets hung-report retry + Charleston ENERGOV timeout
+
+### Original code
+| Path | Role |
+|------|------|
+| `scripts/smoke-markets.mjs` | Keep `AbortSignal.timeout(180_000)` on every `/api/report` and `/api/unlock`. On hung fetch (`TimeoutError` / abort / undici header-body-connect timeout) retry **once**, then continue the case loop so Charleston SC is never skipped without a retry. Unlock fetch errors fail that case and continue instead of aborting the suite. |
+| `src/lib/data/parcel-tax.ts` | `queryCharlestonScValuedNearPoint` caps each ENERGOV MapServer/4 attempt at 12s (`AbortSignal.timeout`) so a stalled `gisccapps.charlestoncounty.org` host cannot hold `/api/report` until the smoke 180s abort. |
+
+### Design note
+- CI at `c2d4ad9` still failed `SC Charleston: report fetch TimeoutError` after 180s on both Actions jobs because the first harden aborted and continued with **no retry**. Vercel preview stayed green.
+- Charleston public ENERGOV currently times out from this agent (0 bytes / 15s curl). Retry + adapter timeout keep the funnel moving without dropping the market.
+
+## 2026-12-13 — remaining Health-primary FL counties via Health situs + FDOR PARCELNO
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Rewire Clay/Citrus/Hernando/Indian River/Okaloosa/Santa Rosa/St Johns/St Lucie/Martin/Seminole/Osceola off Health-only. Helper now: Health PHY_ADDR1 situs match → FDOR statewide `PARCELNO`/`PARCEL_ID` join (dash-stripped Okaloosa, Citrus prefix suffix, Martin 18-digit dashed PCN). FDOR address fallback when Health situs misses (Santa Rosa Lake End, St Lucie Golf, Osceola condo situs). Exact `PHY_ADDR1` before LIKE (Citrus/Okaloosa LIKE 400). Situs token rank so `5179 LAKE` does not steal `EAST LAKE RD`. |
+| `scripts/smoke-fl-fdor-thin3.mjs` | Owner/legal/SALE_PRC smoke for the 11 remaining Health-primary counties |
+| `scripts/smoke-fl-fdor-thin3-retry.mjs` | Retry subset used while AGO address scans 400/timeout |
+
+### Data-sourcing methods
+- Health EHWATER MapServer layers for situs + parcel id (fast). FDOR `Florida_Statewide_Cadastral` `CO_NO` + `PARCELNO` for live `SALE_PRC1` / current owner / legal when Health sale slots are 0.
+- CO_NO: Clay=20, Citrus=19, Hernando=37, Indian River=41, Okaloosa=56, Santa Rosa=67, Saint Johns=65, Saint Lucie=66, Martin=53, Seminole=69, Osceola=59.
+- Smoke **11/11**: Clay **$312k**, Citrus **$160k**, Hernando **$340k**, Indian River **$650k**, Okaloosa **$455k**, Santa Rosa **$245k**, St Johns **$515k**, St Lucie **$255.1k**, Martin **$1.385M**, Seminole **$520k**, Osceola **$323k**.
+
+## 2026-12-13 — Lafayette + Nassau residential prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Nassau uses Health+FDOR PARCELNO helper (Health extract PHY_ADDR1 often blank/wrong situs). Lafayette keeps gis14 CAMA when situs+sale match; otherwise FDOR statewide CO_NO=44 (Foster Dr **$300k**). |
+
+### Smoke
+- Lafayette 117 SE Foster **$300k** (CAMA had matched 205 SE Foster with no sale).
+- Nassau 1857 Turtle Dunes **$950k**; 310 Sargasso **$725k** on retry after AGO address timeout.
+
+## 2026-12-16 — Neighbor-parcel rejection + Gulf/Hamilton/Franklin/Jefferson/DeSoto prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `streetDirTypeSignature` / `streetDirTypeMismatch`: directional (N/S/E/W…) and street-type (ST/AVE/RD…) comparison, used by `situsMatchesLookupAddress` and by `queryFdorCadastralByAddress` ranking (-20) so `624 PINE ST` never resolves to `624 E PINE AVE` and `201 N 6TH AVE` never to `201 6TH AVE S`. |
+| `src/lib/data/parcel-tax.ts` | `lookupFlFdorStatewideWithHealthFallback`: a Health parcel whose situs is a different street, or blank/"0", is no longer shown as the answer — returns `unavailable` with a disclosure note (Health extracts predate new subdivisions). |
+| `src/lib/data/parcel-tax.ts` | `queryFdorCadastralByAddress` statewide path: exact-situs variants and the situs-validated LIKE now race concurrently under one deadline (was sequential, up to 170s). |
+| `src/lib/data/parcel-tax.ts` | Gulf (CO_NO 33) and Hamilton (CO_NO 34) moved from gis14 CAMA to the Health-situs + FDOR `PARCELNO` helper. |
+| `scripts/smoke-fl-fdor-thin4.mjs` | 26-case smoke across Calhoun, Gulf, Franklin, Jefferson, Liberty, Hamilton, Dixie, Gilchrist, Glades, Hendry, Hardee, DeSoto; tier `old` (on Health extract) must equal FDOR `SALE_PRC1`, tier `new` must equal it or disclose a gap. |
+
+### Data-sourcing methods
+- gis14.cama.io `*_Basemap` layers carry only the owner **mailing** address (no situs). Gulf `owner_addr LIKE '168 %DEER%'` matched an out-of-state mailing address and returned the wrong parcel (owner Lowe's Discount Liquors, $80k/2002) — CAMA is used only where a situs field exists or by envelope.
+- Health EHWATER layer id ≠ FDOR `CO_NO` and `CO_NO` differs per layer vintage: Gulf Health 21 = CO_NO 33; Hamilton Health 22 = CO_NO 34 (FDOR CO_NO 22 is Columbia — the White Springs US-441 sample belonged to Columbia, Census routed it correctly).
+- Health `PARCELNO` dashes stripped joins FDOR `PARCELNO` (Gulf `00091-000R` → `00091000R`, Franklin `03-07S-02W-…` → `0307S02W…`).
+- Health situs word order differs (`160TH LN SE` vs `SE 160th Ln`); comparison uses direction/type sets, not token order.
+
+### Smoke (2026-12-16)
+- `smoke-fl-fdor-thin4`: **26/26** — exact FDOR sales: Calhoun $181.9k, Gulf $550k/$500k/$186k, Franklin $340k/$80k/$112.5k, Jefferson $180k/$244.9k, Liberty $29k/$75.2k, Hamilton $399k/$120k, Dixie $120k/$205k, Gilchrist $120k/$440k, Glades $58.3k/$327.9k, Hendry $406.9k/$300k, Hardee $250k/$250k, DeSoto $375k. Hamilton 1926 NW 30th Pl and DeSoto 209 S Manatee are disclosed gaps (parcel absent from Health; FDOR address scan timed out).
+
+### Known upstream limit
+- On 2026-12-16 the AGO-hosted `Florida_Statewide_Cadastral` returns `Invalid query parameters` after ~55s for `CO_NO + PHY_ADDR1` scans on several bands (66, 67, 48, 29), with or without minimal `outFields`/`resultRecordCount=1`. Recent parcels missing from Health (Santa Rosa 5179 Lake End, St Lucie 3 Golf Dr, Levy 9990 NE 76 St, Franklin 620 Magnolia) therefore disclose a gap instead of a sale. They resolved on earlier runs when AGO was healthy; `PARCELNO` equality (~1s) is unaffected.
+
+## 2026-12-16 — Bogus Lee bulk sale ($162M/$200M) + ISO sale dates (Palmetto `01-DEC-84`)
+
+Reported by another worker on PR #61 (not pushed there): Lee `10542 Diamante Way` showed a ~$162M sale from the FDOR cadastral adapter; Palmetto (Manatee) sale dates came back as `01-DEC-84`.
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `queryFdorCadastralEnvelope`: a candidate is accepted only when its situs passes `situsMatchesLookupAddress` (house number + direction + street type + stem). Previous scoring used `includes()` (any neighbor on the same street scored >0) and fell back to `feats[0]` — the highest-JV polygon (`orderByFields=JV DESC`). Now returns null unless `allowUnverified` (kept only for rural `preferEnvelope` counties). |
+| `src/lib/data/parcel-tax.ts` | `queryFlParcelsSalesByCounty`: the address-LIKE fallback validates situs instead of taking row 0; `deepenSalesFromFlHealth` now passes the address (it passed none, so it always took the highest-JV polygon); the point-intersect fallback in `lookupFdorCadastralCounty` rejects a clear house-number mismatch (`houseNumberMismatch`). |
+| `src/lib/data/parcel-tax.ts` | `fdorSaleSlots`: a slot priced >$10M **and** >100x the parcel's own `JV` is dropped as a bulk/assemblage conveyance (Lee Martin Marietta rows: $200M/$420M recorded on parcels with JV $57k–$2.7M). |
+| `src/lib/data/sale-date.ts` (new) | `normalizeSaleDate`: Oracle `DD-MON-YY(YY)`, `M/D/YYYY`, `YYYYMMDD`, `Mon D, YYYY`, epoch ms/s, ISO timestamps, year-only → ISO `YYYY-MM-DD` / `YYYY-MM` / `YYYY`. Two-digit years resolve to 20yy unless that is in the future, else 19yy (84→1984, 05→2005). Rejects impossible dates. |
+| `src/lib/data/parcel-tax-itemize.ts` | Every `ownershipHistory` / `priorSaleHistory` `dateLabel`, `lastSaleDate`, and `paidDateLabel` is ISO-normalized for **all** adapters (original text kept only if unparseable). |
+| `src/lib/data/parcel-tax.ts` (Manatee) + `sale-history-discovery.ts` | Manatee `SALEDATE` and discovery `SALE_DATE` run through the same normalizer at source. |
+| `scripts/test-sale-date.mjs`, `scripts/smoke-fl-bulk-sale-guard.mjs`, `scripts/smoke-fl-iso-dates.mjs` | Unit checks (31), bulk-sale leak regression, Palmetto ISO end-to-end. |
+
+### Data-sourcing methods
+- Root cause reproduced: Lee FDOR South District / FL_Parcels hold bulk multi-parcel prices on single parcels. With a geocode point inside such a parcel, pre-fix code (23544db) returned the *correct* Diamante owner (KENT JOHANSEN TRUST +) with `biggestSale = $200,000,000` merged from the neighbor polygon; the real 10542 Diamante Way row has `SALE_PRC1 = 0`, `JV = $294,258`.
+- Manatee open-data `SALEDATE` is a string `DD-MON-YY` (e.g. 337 8th Ave W Palmetto `01-DEC-84`, $290,000).
+
+### Smoke (2026-12-16)
+- `smoke-fl-bulk-sale-guard`: before `biggestSale 200000000` FAIL; after owner KENT JOHANSEN, no sale, nonexistent number → unavailable. 
+- `smoke-fl-iso-dates`: Palmetto 337 8th Ave W `1984-12-01`, 1506 4th Ave W `1984-05-01`; no non-ISO labels in adapter or itemized record.
+- `test-sale-date`: 31/31.

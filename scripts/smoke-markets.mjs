@@ -57,19 +57,61 @@ const cases = [
   { label: "MP Saipan", address: "Garapan, Saipan, Northern Mariana Islands", expectRegion: "MP" },
 ];
 
+const REPORT_TIMEOUT_MS = 180_000;
+
+function fetchErrorMsg(err) {
+  return err?.cause?.code || err?.name || err?.message || String(err);
+}
+
+function isHungFetch(err) {
+  const name = String(err?.name || "");
+  const code = String(err?.cause?.code || "");
+  const msg = String(err?.message || "");
+  return (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    code === "UND_ERR_HEADERS_TIMEOUT" ||
+    code === "UND_ERR_BODY_TIMEOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    /timeout|aborted/i.test(msg)
+  );
+}
+
 async function post(path, body) {
   const res = await fetch(`${base}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REPORT_TIMEOUT_MS),
   });
   const json = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, json };
 }
 
+/** One hung /api/report is retried; the suite then continues. AbortSignal.timeout stays on every attempt. */
+async function postReportWithHungRetry(address, label) {
+  try {
+    return await post("/api/report", { address });
+  } catch (err) {
+    if (!isHungFetch(err)) throw err;
+    console.error(
+      `RETRY ${label}: report fetch ${fetchErrorMsg(err)} — retrying once`,
+    );
+    return await post("/api/report", { address });
+  }
+}
+
 let failed = 0;
 for (const c of cases) {
-  const report = await post("/api/report", { address: c.address });
+  let report;
+  try {
+    report = await postReportWithHungRetry(c.address, c.label);
+  } catch (err) {
+    const msg = fetchErrorMsg(err);
+    console.error(`FAIL ${c.label}: report fetch ${msg}`);
+    failed++;
+    continue;
+  }
   if (!report.ok) {
     console.error(`FAIL ${c.label}: report ${report.status}`, report.json.error || report.json);
     failed++;
@@ -118,12 +160,19 @@ for (const c of cases) {
       continue;
     }
   }
-  const unlock = await post("/api/unlock", {
-    searchId: report.json.searchId,
-    reportToken: report.json.reportToken,
-    name: "Smoke Lead",
-    email: "smoke@example.com",
-  });
+  let unlock;
+  try {
+    unlock = await post("/api/unlock", {
+      searchId: report.json.searchId,
+      reportToken: report.json.reportToken,
+      name: "Smoke Lead",
+      email: "smoke@example.com",
+    });
+  } catch (err) {
+    console.error(`FAIL ${c.label}: unlock fetch ${fetchErrorMsg(err)}`);
+    failed++;
+    continue;
+  }
   if (!unlock.ok || !unlock.json.unlocked) {
     console.error(`FAIL ${c.label}: unlock`, unlock.json.error || unlock.json);
     failed++;
