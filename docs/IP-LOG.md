@@ -5112,6 +5112,32 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Linn County IA (Cedar Rapids, Marion) assessed parcels
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupLinnIa` assessed/taxable/net tax + owner + legal + recorder book/page + 5-year history |
+| `src/lib/data/parcel-tax.ts` | Iowa routing: Linn named/zip/bbox before the Polk catch-all |
+
+### Data-sourcing methods
+- Linn County public AGOL `services.arcgis.com/i14SLLmXo7Hn9vNc/.../RealEstateParcel/FeatureServer/0`: GPN, SitusAddress, OwnerDeed, LegalDescription, Class, AssessmentYear (2026), ValueLand/Improved/Total/AssessedTotal, TaxYear (2025), ValueTaxableTotal, TaxGross, TaxNet, Acres, RecorderBook/Page/Date, AssessmentYear1-5 values, TaxYear1-5 taxable/net. Count 105,958; ValueTotal>0 105,227.
+- Iowa previously had only the Polk County adapter for every Iowa address. Linn is the first additional Iowa county.
+- Address query uses the house number prefix plus the street stem on SitusAddress; candidates must contain every parsed street token (suffix/direction included, e.g. `4081 CHARTER OAK LN SE`). A unit is stripped before street parsing and pushed into the query as a trailing `UNIT n` match. Shared addresses stay unavailable unless a unit or the point parcel identifies one; some unit numbers map to two parcels and correctly stay unavailable.
+- History is built by merging assessment years (AssessmentYear/AssessmentYear1-5) and tax years (TaxYear/TaxYear1-5) into per-year rows; TaxNet is reported as the billed net property tax, not an estimate.
+- Recorder book/page is the latest recorded instrument and is not asserted to be a sale. Sale price is not on the public extract.
+
+### Samples
+- `4081 Charter Oak Ln SE, Cedar Rapids` → GPN 141112601700000 / assessed 255400 / taxable 113741 / net tax 3952 / BURROUGHS AMY L & WADE D ASHLOCK / book 5720.
+- `5722 Shiloh Ln NE, Cedar Rapids` → 500000 / 222673 / 8376.
+- `2590 17th Ave, Marion` → 180900 / 80563 / 3254.
+- `1208 Bowler St, Hiawatha` → 183300 / 81632 / 2498.
+- `1005 Blairs Ferry Rd NE` stays unavailable (3 parcels share that situs).
+- Polk `400 Locust St, Des Moines` still returns 22000000.
+
+### Still blocked
+Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing. Next candidates found this pass: Peoria County IL Tax_Parcels (90,350 rows with assessed value, year built, living area), Woodbury County IA parcel data (no assessed dollars on the feature), Lake IL / Madison IL / McLean IL parcels (owner/situs/PIN only).
+
 ## 2026-12-15 — Whatcom County WA public tax parcels
 
 ### Original code

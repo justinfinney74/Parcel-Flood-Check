@@ -23398,6 +23398,265 @@ async function lookupRichlandWa(
   }
 }
 
+/** Linn County IA (Cedar Rapids, Marion) — county RealEstateParcel assessed/taxable/tax + owner + legal + recorder. */
+const LINN_IA_PARCELS_URL =
+  "https://services.arcgis.com/i14SLLmXo7Hn9vNc/arcgis/rest/services/RealEstateParcel/FeatureServer/0/query";
+const LINN_IA_OUT_FIELDS =
+  "GPN,SitusAddress,SitusCity,SitusZip,LegalDescription,OwnerDeed,OwnerContract,Class,AssessmentYear,ValueLand,ValueImproved,ValueTotal,ValueExemptTotal,ValueAssessedTotal,TaxYear,ValueTaxableTotal,TaxGross,TaxNet,Acres,RecorderDate,RecorderBook,RecorderPage,AssessorUrl,AssessmentYear1,AssessmentYear1Value,AssessmentYear2,AssessmentYear2Value,AssessmentYear3,AssessmentYear3Value,AssessmentYear4,AssessmentYear4Value,AssessmentYear5,AssessmentYear5Value,TaxYear1,TaxYear1ValueTaxable,TaxYear1Net,TaxYear2,TaxYear2ValueTaxable,TaxYear2Net,TaxYear3,TaxYear3ValueTaxable,TaxYear3Net,TaxYear4,TaxYear4ValueTaxable,TaxYear4Net,TaxYear5,TaxYear5ValueTaxable,TaxYear5Net";
+
+function linnIaUnit(address: string): string | null {
+  const m = address.toUpperCase().match(/\b(?:UNIT|APT|STE|SUITE|#)\s*([A-Z0-9-]+)\b/);
+  return m?.[1] ?? null;
+}
+
+function linnIaMatches(
+  attrs: Record<string, unknown>,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): boolean {
+  const situs = String(readAttr(attrs, "SitusAddress") ?? "")
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  const tokens = situs.split(" ").filter(Boolean);
+  if (numStr && tokens[0] !== numStr) return false;
+  const nameTokens = name
+    .toUpperCase()
+    .split(" ")
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (nameTokens.some((token) => !tokens.includes(token))) return false;
+  if (unit && !situs.endsWith(` UNIT ${unit}`) && !situs.endsWith(` ${unit}`)) {
+    return false;
+  }
+  return true;
+}
+
+async function queryLinnIaMatches(
+  where: string,
+  numStr: string,
+  name: string,
+  unit: string | null,
+): Promise<Record<string, unknown>[] | null> {
+  const url = new URL(LINN_IA_PARCELS_URL);
+  url.searchParams.set("where", where);
+  url.searchParams.set("outFields", LINN_IA_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "20");
+  url.searchParams.set("f", "json");
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    features?: Array<{ attributes?: Record<string, unknown> }>;
+    error?: unknown;
+  };
+  if (json.error) return null;
+  return (json.features ?? [])
+    .map((feat) => feat.attributes)
+    .filter((attrs): attrs is Record<string, unknown> => Boolean(attrs))
+    .filter((attrs) => linnIaMatches(attrs, numStr, name, unit));
+}
+
+async function lookupLinnIa(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Linn County IA assessor parcels (assessed + taxable + net tax + owner)";
+  try {
+    const unit = linnIaUnit(address);
+    const streetOnly = address.replace(
+      /\b(?:UNIT|APT|STE|SUITE|#)\s*[A-Z0-9-]+\b/gi,
+      " ",
+    );
+    const parts = parseStreetParts(streetOnly);
+    const name = parts?.name ?? "";
+    const numStr = parts ? String(parts.num) : "";
+    const stem = streetStem(name).replace(/'/g, "''").toUpperCase();
+    const safeNum = numStr.replace(/'/g, "''");
+    let attrs: Record<string, unknown> | null = null;
+    let matched: Record<string, unknown>[] = [];
+    if (parts && stem) {
+      matched =
+        (await queryLinnIaMatches(
+          `SitusAddress LIKE '${safeNum} %' AND UPPER(SitusAddress) LIKE '%${stem}%'${
+            unit ? ` AND UPPER(SitusAddress) LIKE '% ${unit.replace(/'/g, "''")}'` : ""
+          }`,
+          numStr,
+          name,
+          unit,
+        )) ?? [];
+      const ids = new Set(
+        matched.map((row) => String(readAttr(row, "GPN") ?? "")),
+      );
+      if (ids.size === 1) attrs = matched[0];
+    }
+    if (!attrs) {
+      const pointAttrs = await queryArcGisPoint<Record<string, unknown>>(
+        LINN_IA_PARCELS_URL,
+        lat,
+        lng,
+      );
+      if (
+        pointAttrs &&
+        (!parts || linnIaMatches(pointAttrs, numStr, name, unit))
+      ) {
+        const pointId = String(readAttr(pointAttrs, "GPN") ?? "").trim();
+        const ids = new Set(
+          matched.map((row) => String(readAttr(row, "GPN") ?? "")),
+        );
+        if (ids.size <= 1 || ids.has(pointId)) attrs = pointAttrs;
+      }
+    }
+    if (!attrs) {
+      return {
+        status: "unavailable",
+        source,
+        note:
+          matched.length > 1
+            ? "Multiple Linn County parcels share this street address and no unit or point identified one of them."
+            : "No Linn County parcel matched this address/point.",
+      };
+    }
+    const parcelIdRaw = readAttr(attrs, "GPN");
+    const parcelId =
+      parcelIdRaw != null ? String(parcelIdRaw).trim() : null;
+    const total = num(readAttr(attrs, "ValueTotal"));
+    const assessedRaw = num(readAttr(attrs, "ValueAssessedTotal"));
+    const assessed = assessedRaw != null && assessedRaw > 0 ? assessedRaw : total;
+    const taxable = num(readAttr(attrs, "ValueTaxableTotal"));
+    const land = num(readAttr(attrs, "ValueLand"));
+    const impr = num(readAttr(attrs, "ValueImproved"));
+    const taxNet = num(readAttr(attrs, "TaxNet"));
+    const assessYear = num(readAttr(attrs, "AssessmentYear"));
+    const taxYear = num(readAttr(attrs, "TaxYear"));
+    const byYear = new Map<number, ParcelTaxYear>();
+    const slot = (year: number): ParcelTaxYear => {
+      let row = byYear.get(year);
+      if (!row) {
+        row = {
+          year,
+          assessedUsd: null,
+          taxableUsd: null,
+          marketOrJustUsd: null,
+          taxAmountUsd: null,
+          note: "Linn County assessor roll.",
+        };
+        byYear.set(year, row);
+      }
+      return row;
+    };
+    if (assessYear != null) {
+      const row = slot(assessYear);
+      row.assessedUsd = assessed != null && assessed > 0 ? assessed : null;
+      row.marketOrJustUsd = total != null && total > 0 ? total : null;
+      row.note =
+        land != null || impr != null
+          ? `Land $${land?.toLocaleString() ?? "—"} · improved $${impr?.toLocaleString() ?? "—"} · total $${total?.toLocaleString() ?? "—"} (Linn County ${assessYear} assessment).`
+          : "Linn County assessment.";
+    }
+    if (taxYear != null) {
+      const row = slot(taxYear);
+      row.taxableUsd = taxable != null && taxable > 0 ? taxable : null;
+      row.taxAmountUsd = taxNet != null && taxNet > 0 ? taxNet : null;
+    }
+    for (let i = 1; i <= 5; i += 1) {
+      const ay = num(readAttr(attrs, `AssessmentYear${i}`));
+      const av = num(readAttr(attrs, `AssessmentYear${i}Value`));
+      if (ay != null && av != null && av > 0) {
+        const row = slot(ay);
+        if (row.assessedUsd == null) row.assessedUsd = av;
+      }
+      const ty = num(readAttr(attrs, `TaxYear${i}`));
+      const tv = num(readAttr(attrs, `TaxYear${i}ValueTaxable`));
+      const tn = num(readAttr(attrs, `TaxYear${i}Net`));
+      if (ty != null) {
+        const row = slot(ty);
+        if (row.taxableUsd == null && tv != null && tv > 0) row.taxableUsd = tv;
+        if (row.taxAmountUsd == null && tn != null && tn > 0) row.taxAmountUsd = tn;
+      }
+    }
+    const history = [...byYear.values()].sort(
+      (a, b) => (b.year ?? 0) - (a.year ?? 0),
+    );
+    const situsRaw = readAttr(attrs, "SitusAddress");
+    const city = String(readAttr(attrs, "SitusCity") ?? "").trim();
+    const zip = String(readAttr(attrs, "SitusZip") ?? "").trim();
+    const situs =
+      situsRaw != null && String(situsRaw).trim()
+        ? [String(situsRaw).replace(/\s+/g, " ").trim(), city, ["IA", zip].filter(Boolean).join(" ")]
+            .filter(Boolean)
+            .join(", ")
+        : null;
+    const ownerRaw = readAttr(attrs, "OwnerDeed") ?? readAttr(attrs, "OwnerContract");
+    const acres = num(readAttr(attrs, "Acres"));
+    const landUseRaw = readAttr(attrs, "Class");
+    const legalRaw = readAttr(attrs, "LegalDescription");
+    const bookRaw = readAttr(attrs, "RecorderBook");
+    const pageRaw = readAttr(attrs, "RecorderPage");
+    const urlRaw = readAttr(attrs, "AssessorUrl");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Linn",
+        regionCode: "IA",
+        parcelId,
+        situsAddress: situs,
+        assessedUsd: assessed != null && assessed > 0 ? assessed : null,
+        taxableUsd: taxable != null && taxable > 0 ? taxable : null,
+        marketOrJustUsd: total != null && total > 0 ? total : null,
+        taxAmountUsd: taxNet != null && taxNet > 0 ? taxNet : null,
+        taxAmountEstimated: false,
+        valuationYear: assessYear,
+        history,
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse:
+          landUseRaw != null && String(landUseRaw).trim()
+            ? String(landUseRaw).trim()
+            : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: null,
+        deedBook: bookRaw != null && String(bookRaw).trim() ? String(bookRaw).trim() : null,
+        deedPage: pageRaw != null && String(pageRaw).trim() ? String(pageRaw).trim() : null,
+        imapUrl:
+          urlRaw != null && String(urlRaw).startsWith("http")
+            ? String(urlRaw)
+            : "https://www.linncountyiowa.gov/",
+        imapLabel: parcelId ? `Linn County parcel ${parcelId}` : "Linn County Assessor",
+        method:
+          "SitusAddress starts with the house number and contains every street token, unit matched when given, then point fallback only if situs matches. Shared addresses stay unavailable unless a unit or the point parcel identifies one. ValueTotal>0: 105,227 of 105,958. TaxNet is the billed net property tax for the tax year shown. Recorder book/page is the latest recorded instrument, not necessarily a sale; sale price is not on the public extract.",
+        disclaimer:
+          "Linn County assessed, taxable, and net tax amounts are public roll figures for tax education — not a listing price or insurance quote.",
+        ownerName:
+          ownerRaw != null && String(ownerRaw).trim()
+            ? String(ownerRaw).replace(/\s+/g, " ").trim()
+            : pickOwnerName(attrs),
+        legalDescription:
+          legalRaw != null && String(legalRaw).trim()
+            ? String(legalRaw).replace(/\s+/g, " ").trim()
+            : pickLegalDescription(attrs),
+        ownershipHistory: [],
+        priorSaleHistory: [],
+        sourceLabel: source,
+        fetchedAt: new Date().toISOString(),
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note: e instanceof Error ? e.message : "Linn County parcel request failed",
+    };
+  }
+}
+
 /** Whatcom County WA — county public tax parcels: market/appraised/taxable + title owner + legal + year built. */
 const WHATCOM_WA_PARCELS_URL =
   "https://wcgis.whatcomcounty.us/arcgis/rest/services/EnterprisePublishing/WhatcomCo_Property/MapServer/1/query";
@@ -65648,6 +65907,32 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "IA") {
+    const linnIaNamed =
+      county.includes("LINN") ||
+      addr.includes("CEDAR RAPIDS") ||
+      addr.includes("MARION") ||
+      addr.includes("HIAWATHA") ||
+      addr.includes("FAIRFAX") ||
+      addr.includes("ROBINS") ||
+      addr.includes("MOUNT VERNON") ||
+      addr.includes("LISBON") ||
+      addr.includes("SPRINGVILLE") ||
+      addr.includes("CENTRAL CITY") ||
+      addr.includes("ALBURNETT");
+    const linnIaZip =
+      /\b524(0[1-9]|1[01])\b/.test(addr) ||
+      /\b(52302|52314|52318|52324|52328|52213|52214|52228|52233|52302|52305|52315|52338|52346|52349)\b/.test(
+        addr,
+      );
+    const linnIaBbox =
+      input.lng >= -91.84 &&
+      input.lng <= -91.36 &&
+      input.lat >= 41.86 &&
+      input.lat <= 42.3;
+    if (linnIaNamed || linnIaZip || linnIaBbox) {
+      const linn = await lookupLinnIa(input.lat, input.lng, input.address);
+      if (linn.status === "ok" || linnIaNamed || linnIaZip) return linn;
+    }
     return lookupPolkIa(input.lat, input.lng, input.address);
   }
 
