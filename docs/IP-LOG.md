@@ -5112,6 +5112,22 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
 
+## 2026-12-15 — Kentucky and Delaware routing honesty fixes
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Kentucky: Boone County adapter now only for Boone-named, Boone-zip, or Boone-bbox addresses |
+| `src/lib/data/parcel-tax.ts` | Delaware: Kent County adapter now only for Kent-hinted addresses |
+
+### Data-sourcing methods and findings
+- A 30-state probe of civic-building addresses showed Kentucky and Delaware catch-alls. Every Kentucky address went to the Boone County PVA adapter, whose address query ignores city; `200 E Main St, Lexington` returned a Boone parcel (assessed 4540400), a false positive, and `527 W Jefferson St, Louisville` returned unavailable. Every Delaware address went to the Kent adapter, so Wilmington returned unavailable.
+- Louisville Metro / Jefferson County open data (`gis.lojic.org/.../OpenDataPVA/MapServer/1`: PARCELID, PIN, LRSN only; `PvaGis/CamaViewer` is annotation) and Lexington-Fayette LFUCG `Parcel/FeatureServer` (PVANUM, address, acres, class only) publish no assessed dollars. Delaware FirstMap `DE_StateParcels` is PIN and acreage only, and no New Castle or Sussex valued layer was found.
+- Behavior now: non-Boone Kentucky and non-Kent Delaware addresses report that no county adapter is enabled yet rather than returning a wrong or misleading parcel. Boone `6000 Dixie Hwy, Florence` still returns 4000000; Kent `401 Federal St, Dover` still returns 10244100.
+
+### Still blocked
+Jefferson/Fayette KY and New Castle/Sussex DE assessed dollars; Knox TN; Sacramento; Ventura County; Foster City CA; Palo Alto TLS; Mountain View; Gilroy; Watsonville; Oxnard/Simi Valley.
+
 ## 2026-12-15 — Massachusetts statewide (MassGIS) adapter and Boston routing fix
 
 ### Original code

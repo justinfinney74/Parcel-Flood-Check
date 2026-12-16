@@ -66975,7 +66975,30 @@ async function lookupParcelTaxAdapters(input: {
   }
 
   if (input.regionCode === "KY") {
-    return lookupBooneKy(input.lat, input.lng, input.address);
+    // Boone only for Boone-area addresses. The Boone address query ignores city, so routing every
+    // Kentucky address here returned a Boone parcel for Lexington and unavailable for Louisville.
+    // Jefferson (LOJIC) and Fayette (LFUCG) open parcel layers publish no assessed dollars.
+    const booneKyNamed =
+      county.includes("BOONE") ||
+      addr.includes("BURLINGTON") ||
+      addr.includes("FLORENCE") ||
+      addr.includes("HEBRON") ||
+      addr.includes("UNION, KY") ||
+      addr.includes("WALTON") ||
+      addr.includes("PETERSBURG") ||
+      addr.includes("VERONA") ||
+      addr.includes("CRITTENDEN") ||
+      addr.includes("INDEPENDENCE") ||
+      addr.includes("ERLANGER");
+    const booneKyZip = /\b(41005|41042|41048|41080|41091|41092|41094|41018|41017)\b/.test(addr);
+    const booneKyBbox =
+      input.lng >= -84.9 &&
+      input.lng <= -84.59 &&
+      input.lat >= 38.77 &&
+      input.lat <= 39.15;
+    if (booneKyNamed || booneKyZip || booneKyBbox) {
+      return lookupBooneKy(input.lat, input.lng, input.address);
+    }
   }
 
   if (input.regionCode === "ND") {
@@ -67015,9 +67038,9 @@ async function lookupParcelTaxAdapters(input: {
         input.lng <= -75.3 &&
         input.lat >= 38.9 &&
         input.lat <= 39.3));
-  if (kentDeHint || input.regionCode === "DE") {
-    // Kent is the live DE flagship; other DE counties fall through to Kent spatial only when hinted,
-    // else still attempt Kent address match for Dover-area samples.
+  if (kentDeHint) {
+    // Kent only. New Castle and Sussex have no open layer with assessed dollars (FirstMap State
+    // Parcels is PIN/acres only), and routing them here returned unavailable for Wilmington.
     return lookupKentDe(input.lat, input.lng, input.address);
   }
 
