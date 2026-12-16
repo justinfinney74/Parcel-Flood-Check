@@ -4298,3 +4298,24 @@ No formula change. Michigan headlines use published SEV (fallback assessed), mat
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational.
+
+## 2026-12-13 — Assessor wave34: Livingston·Eaton·Lapeer·Montcalm MI
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | Four more Michigan county wrappers on the shared helper; Livingston/Eaton/Lapeer/Montcalm routed before the Detroit fallback. Eaton is kept west of Lansing/Ingham. |
+
+### Data-sourcing methods
+- **Livingston MI** AGO Livingston_County_Parcels/0 — P_ADDR_F LIKE → ASSESS_VAL + EQ_VAL + TAXABL_VAL + O_NAME1.
+- **Eaton MI** AGO Parcels_AGO/0 — SITEADDRESS LIKE → CNTASSDVAL + CNTTXBLVAL + OWNERNME1.
+- **Lapeer MI** AGO Parcels_2023/0 — Address LIKE → Assessed + SaleAmt + Owner.
+- **Montcalm MI** AGO Tax_Parcels/0 — BSAEXPORT_PCOMBINED LIKE → BSAEXPORT_AAR1_MBOR + TAR1_MBOR + ONERNAME1.
+- Genesee CountyRealProperty has situs/owner but no SEV; Saginaw SONAR queries currently fail; Jackson County GIS returns an HTML error page.
+- Smokes: Howell Ridge Run → assessed $103.3k; Charlotte Chads → assessed $107.3k; Lapeer Oregon → assessed $127.3k; Howard City Washburn → assessed $81.9k. Grand Rapids stayed on Kent; Detroit Woodward stayed on Wayne.
+
+### Premium / scoring
+No formula change. Michigan headlines use published SEV/assessed, matching the existing Muskegon adapter.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational.
