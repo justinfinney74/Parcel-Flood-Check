@@ -58051,8 +58051,18 @@ async function lookupMontanaCadastral(
 ): Promise<SourceResult<ParcelTaxRecord>> {
   const source = "Montana DNRC cadastral (TotalValue)";
   try {
+    const searchedZip = address.match(/\b(\d{5})(?:-\d{4})?\s*$/)?.[1] ?? null;
+    const searchedCity = (address.split(",")[1] || "").trim().toUpperCase();
+    const addressHit = await queryMontanaByAddress(address);
+    const hitCityZip = String(readAttr(addressHit ?? {}, "CityStateZip") ?? "").toUpperCase();
+    const addressHitInCity =
+      !addressHit ||
+      !hitCityZip ||
+      (searchedZip ? hitCityZip.includes(searchedZip) : false) ||
+      (searchedCity ? hitCityZip.includes(searchedCity) : false) ||
+      (!searchedZip && !searchedCity);
     const attrs =
-      (await queryMontanaByAddress(address)) ||
+      (addressHitInCity ? addressHit : null) ||
       (await queryArcGisPoint<Record<string, unknown>>(MONTANA_CADASTRAL_URL, lat, lng));
     if (!attrs) {
       return {
@@ -58070,6 +58080,13 @@ async function lookupMontanaCadastral(
     const cityZip = readAttr(attrs, "CityStateZip");
     const idStr = pid != null ? String(pid).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
+    if (marketUsd == null && !(site != null && String(site).trim())) {
+      return {
+        status: "unavailable",
+        source,
+        note: "The Montana cadastral parcel nearest this point has no site address or value, so it was not used.",
+      };
+    }
     return {
       status: "ok",
       source,
@@ -59862,6 +59879,13 @@ async function lookupWyomingParcels(
     const county = readAttr(attrs, "jurisdicti");
     const idStr = pid != null ? String(pid).trim() : null;
     const marketUsd = market != null && market > 0 ? market : null;
+    if (marketUsd == null && !(site != null && String(site).trim())) {
+      return {
+        status: "unavailable",
+        source,
+        note: "The Wyoming parcel nearest this point has no site address or value, so it was not used.",
+      };
+    }
     return {
       status: "ok",
       source,
@@ -65075,6 +65099,44 @@ async function enrichParcelTaxWithDiscoveredBill(
  * Tax bills: GIS amount when published, else nationwide auto-discovery
  * (Manatee ptaxweb template), else UI "tax bill not published by county".
  */
+/**
+ * Several older adapters match the house number as a substring (for example `LIKE '%800%'`) or fall
+ * back to the nearest parcel, so a lookup for 800 5th Ave could return 1800 5th Ave. A returned
+ * parcel whose own street number or street name clearly differs from the searched address is
+ * reported as unavailable instead of being presented as the requested property.
+ */
+function situsMatchesSearchedAddress(situs: string, address: string): boolean {
+  const parts = parseStreetParts(address);
+  if (!parts) return true;
+  const s = situs.toUpperCase().replace(/\s+/g, " ").trim();
+  const lead = s.match(/^(\d+)(?:\s*-\s*(\d+))?\b/);
+  if (!lead) return true;
+  const searched = Number(parts.num);
+  const lo = Number(lead[1]);
+  const hi = lead[2] ? Number(lead[2]) : lo;
+  if (Number.isFinite(searched) && !(searched >= lo && searched <= hi)) return false;
+  const sTokens = s.replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(Boolean).map(simpleParcelTok);
+  const wanted = parts.name
+    .split(" ")
+    .map((t) => simpleParcelTok(t.trim()))
+    .filter((t) => t.length >= 3 && !/^[NSEW]$/.test(t));
+  if (!wanted.length) return true;
+  return wanted.some((t) => sTokens.includes(t) || s.includes(t));
+}
+
+function guardParcelSitusMismatch(
+  result: SourceResult<ParcelTaxRecord>,
+  address: string,
+): SourceResult<ParcelTaxRecord> {
+  if (result.status !== "ok" || !result.data?.situsAddress) return result;
+  if (situsMatchesSearchedAddress(result.data.situsAddress, address)) return result;
+  return {
+    status: "unavailable",
+    source: result.source,
+    note: `The nearest public parcel record (${result.data.situsAddress}) has a different street address than the one searched, so it was not used.`,
+  };
+}
+
 export async function lookupParcelTax(input: {
   lat: number;
   lng: number;
@@ -65092,7 +65154,8 @@ export async function lookupParcelTax(input: {
         : "Parcel tax (cached)",
     };
   }
-  const raw = await lookupParcelTaxAdapters(input);
+  const rawAdapter = await lookupParcelTaxAdapters(input);
+  const raw = guardParcelSitusMismatch(rawAdapter, input.address);
   const enriched = await enrichParcelTaxWithDiscoveredBill(raw, input);
   if (enriched.data) {
     enriched.data = {

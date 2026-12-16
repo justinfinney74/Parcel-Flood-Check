@@ -5476,3 +5476,21 @@ Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; 
 
 ### Still blocked
 Knox TN assessed REST; Sacramento assessed REST; Ventura County query failures; Foster City CA 403; Palo Alto TLS; Mountain View citywide values; Gilroy token/situs-only; Watsonville assessed dollars missing; Oxnard/Simi Valley assessed REST missing; Kennewick and West Richland citywide values still come from the statewide extract.
+
+## 2026-12-16 — Wrong-parcel guard on parcel-tax lookups
+
+**Original code**
+
+| Path | Change |
+|------|--------|
+| `src/lib/data/parcel-tax.ts` | New `situsMatchesSearchedAddress` / `guardParcelSitusMismatch` applied in `lookupParcelTax` to every adapter result; Montana city/zip check on address hits; Wyoming and Montana empty point-fallback rejection. |
+
+**Data-sourcing method**
+
+- No new endpoints. Coverage probes of other-city civic addresses (ND, SD, NE, ID, NM, WV, AR, SC, MT, KS, WY) exposed substring and nearest-parcel matches that returned a neighbouring or distant parcel.
+- Rule: parse the searched address (`parseStreetParts`). If the returned situs begins with a number (or number range) that does not contain the searched number, or no searched street token (ordinals and directions normalized, directions ignored) appears in the situs, the result is converted to `unavailable` with a note naming the parcel that was found. Situs with no leading number is not rejected.
+- Regression check: 3 probe sets (about 70 addresses) compared with and without the guard; all differences were wrong or neighbouring parcels or large civic parcels with a different postal address.
+
+**Design decision**
+
+- Disclose "unavailable" rather than present another property's assessed value. Product rule: disclose when a data source cannot confirm the searched parcel.
