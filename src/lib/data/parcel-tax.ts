@@ -56735,6 +56735,184 @@ async function lookupClaytonGa(
 }
 
 
+/** Madison County AL parcels — TotalAppraisedValue + TotalAssessedValue. */
+const MADISON_AL_PARCELS_URL =
+  "https://madmaps1.madisonal.gov/server/rest/services/DV_BoundariesPro_MIL1/MapServer/10/query";
+const MADISON_AL_OUT_FIELDS =
+  "PIN,ParcelNum,PropertyAddress,PropertyOwner,TotalLandValue,TotalBuildingValue,TotalAppraisedValue,TotalAssessedValue,Acres,Subdivision,DeedBook,DeedPage,DeedDate,TaxYear,PropertyDescription";
+
+async function queryMadisonAlByAddress(
+  address: string,
+): Promise<Record<string, unknown> | null> {
+  const parts = parseStreetParts(address);
+  if (!parts) return null;
+  const tokens = parts.name
+    .split(" ")
+    .map((t) => t.trim())
+    .filter((t) => t && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
+  const stem = (tokens[0] || "").replace(/'/g, "''");
+  if (!stem || stem.length < 2) return null;
+  const url = new URL(MADISON_AL_PARCELS_URL);
+  url.searchParams.set(
+    "where",
+    `UPPER(PropertyAddress) LIKE '${parts.num}%${stem}%' AND TotalAppraisedValue>0`,
+  );
+  url.searchParams.set("outFields", MADISON_AL_OUT_FIELDS);
+  url.searchParams.set("returnGeometry", "false");
+  url.searchParams.set("resultRecordCount", "8");
+  url.searchParams.set("f", "json");
+  try {
+    const res = await fetch(url.toString(), {
+      next: { revalidate: 86400 },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      features?: Array<{ attributes: Record<string, unknown> }>;
+      error?: unknown;
+    };
+    if (json.error) return null;
+    return json.features?.[0]?.attributes ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function lookupMadisonAl(
+  lat: number,
+  lng: number,
+  address: string,
+): Promise<SourceResult<ParcelTaxRecord>> {
+  const source = "Madison County AL parcels (TotalAppraisedValue + TotalAssessedValue)";
+  try {
+    const attrs =
+      (await queryMadisonAlByAddress(address)) ||
+      (await queryArcGisEnvelope<Record<string, unknown>>(
+        MADISON_AL_PARCELS_URL,
+        lat,
+        lng,
+        {
+          outFields: MADISON_AL_OUT_FIELDS,
+          resultRecordCount: 5,
+          timeoutMs: 15000,
+        },
+      )) ||
+      (await queryArcGisPoint<Record<string, unknown>>(
+        MADISON_AL_PARCELS_URL,
+        lat,
+        lng,
+      ));
+    const market = attrs ? num(readAttr(attrs, "TotalAppraisedValue")) : null;
+    const assessed = attrs ? num(readAttr(attrs, "TotalAssessedValue")) : null;
+    if (!attrs || market == null || market <= 0) {
+      return {
+        status: "unavailable",
+        source,
+        note: "No Madison County AL parcel matched this address/point.",
+      };
+    }
+    const pin = readAttr(attrs, "PIN") ?? readAttr(attrs, "ParcelNum");
+    const idStr = pin != null ? String(pin).trim() : null;
+    const site = readAttr(attrs, "PropertyAddress");
+    const marketUsd = Math.round(market);
+    const assessedUsd = assessed != null && assessed > 0 ? Math.round(assessed) : null;
+    const owner =
+      readAttr(attrs, "PropertyOwner") != null &&
+      String(readAttr(attrs, "PropertyOwner")).trim().length >= 2
+        ? String(readAttr(attrs, "PropertyOwner")).replace(/\s+/g, " ").trim()
+        : null;
+    const deedRaw = readAttr(attrs, "DeedDate");
+    let deedDate: string | null = null;
+    if (typeof deedRaw === "number" && deedRaw > 0) {
+      deedDate = new Date(deedRaw).toISOString().slice(0, 10);
+    }
+    const book = readAttr(attrs, "DeedBook");
+    const page = readAttr(attrs, "DeedPage");
+    const deedRef =
+      book != null && String(book).trim()
+        ? `Book ${String(book).trim()}${page != null && String(page).trim() ? `/${String(page).trim()}` : ""}`
+        : null;
+    const sales: ParcelTransferRow[] =
+      owner || deedDate || deedRef
+        ? [
+            {
+              id: "madison-al-deed",
+              dateLabel: deedDate,
+              amountUsd: null,
+              grantor: null,
+              grantee: owner,
+              deedRef,
+              source: "Madison DeedDate / DeedBook-Page",
+            },
+          ]
+        : [];
+    const acres = num(readAttr(attrs, "Acres"));
+    const year = num(readAttr(attrs, "TaxYear"));
+    const subdiv = readAttr(attrs, "Subdivision");
+    const legal = readAttr(attrs, "PropertyDescription");
+    return {
+      status: "ok",
+      source,
+      data: {
+        county: "Madison",
+        regionCode: "AL",
+        parcelId: idStr,
+        situsAddress:
+          site != null && String(site).trim()
+            ? `${String(site).replace(/\s+/g, " ").trim()}, AL`
+            : null,
+        assessedUsd,
+        taxableUsd: assessedUsd,
+        marketOrJustUsd: marketUsd,
+        taxAmountUsd: null,
+        taxAmountEstimated: false,
+        valuationYear: year != null && year > 1900 ? Math.round(year) : null,
+        history: [
+          {
+            year: year != null && year > 1900 ? Math.round(year) : null,
+            assessedUsd,
+            taxableUsd: assessedUsd,
+            marketOrJustUsd: marketUsd,
+            taxAmountUsd: null,
+            note: "Madison TotalAppraisedValue and TotalAssessedValue — educational; not a listing price.",
+          },
+        ],
+        acres: acres != null && acres > 0 ? acres : null,
+        landUse: subdiv != null && String(subdiv).trim() ? String(subdiv).trim() : null,
+        yearBuilt: null,
+        livingAreaSqft: null,
+        lastSalePriceUsd: null,
+        lastSaleDate: deedDate,
+        deedBook: book != null ? String(book).trim() : null,
+        deedPage: page != null ? String(page).trim() : null,
+        imapUrl: "https://www.madisoncountyal.gov/departments/revenue-commissioner",
+        imapLabel: idStr
+          ? `Madison County parcel ${idStr}`
+          : "Madison County Revenue Commissioner",
+        method:
+          "Address then envelope/point on DV_BoundariesPro_MIL1 MapServer/10 (TotalAppraisedValue + TotalAssessedValue).",
+        disclaimer:
+          "Madison County AL appraised and assessed values are educational public records — not a listing price, appraisal opinion, or insurance quote. Alabama assessed value is 10% of appraised value for residential property (higher for commercial). Sale price is not published on this layer. Confirm with the Madison County Revenue Commissioner.",
+        ownerName: owner,
+        legalDescription:
+          legal != null && String(legal).trim()
+            ? String(legal).trim().slice(0, 300)
+            : pickLegalDescription(attrs),
+        ownershipHistory: sales,
+        priorSaleHistory: [],
+      },
+    };
+  } catch (e) {
+    return {
+      status: "unavailable",
+      source,
+      note:
+        e instanceof Error ? e.message : "Madison County AL parcel request failed",
+    };
+  }
+}
+
+
 const SF_ASSESSOR_URL = "https://data.sfgov.org/resource/wv5m-vpq2.json";
 
 async function querySfAssessorByAddress(
@@ -68193,6 +68371,33 @@ async function lookupParcelTaxAdapters(input: {
   if (laCountyHint) {
     return lookupLaCounty(input.lat, input.lng, input.address);
   }
+
+  // Madison AL (Huntsville / Madison / Hazel Green) before Jefferson AL.
+  const madisonAlHint =
+    input.regionCode === "AL" &&
+    (county.includes("MADISON") ||
+      addr.includes("HUNTSVILLE") ||
+      addr.includes("MADISON, AL") ||
+      addr.includes("MADISON AL") ||
+      addr.includes("HAZEL GREEN") ||
+      addr.includes("MERIDIANVILLE") ||
+      addr.includes("NEW MARKET") ||
+      addr.includes("OWENS CROSS ROADS") ||
+      addr.includes("GURLEY") ||
+      addr.includes("TRIANA") ||
+      /\b358[0-9]{2}\b/.test(addr) ||
+      (input.lng >= -86.95 &&
+        input.lng <= -86.2 &&
+        input.lat >= 34.5 &&
+        input.lat <= 35.0 &&
+        !county.includes("LIMESTONE") &&
+        !county.includes("MORGAN") &&
+        !county.includes("MARSHALL") &&
+        !county.includes("JACKSON")));
+  if (madisonAlHint) {
+    return lookupMadisonAl(input.lat, input.lng, input.address);
+  }
+
 
   const jeffersonAlHint =
     input.regionCode === "AL" &&

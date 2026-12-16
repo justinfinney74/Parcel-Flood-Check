@@ -5987,3 +5987,20 @@ No formula change.
 
 ### Original design / UI decisions
 - Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Clayton appraised value; disclose Georgia 40% assessment and preferential-use parcels.
+
+## 2026-12-16 — Madison County AL parcels adapter
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `lookupMadisonAl` TotalAppraisedValue + TotalAssessedValue; Huntsville/Madison/Hazel Green routing before Jefferson AL |
+
+### Data-sourcing methods
+- Madison County GIS DV_BoundariesPro_MIL1 MapServer/10 — `UPPER(PropertyAddress) LIKE 'num%stem%'`, then envelope/point. The Huntsville-hosted Tiled/MadisonCountyParcels service was stopped (HTTP 500 "not started"), so the county host madmaps1.madisonal.gov is used. Appraised headline, assessed value (10% residential), deed book/page/date, acres, tax year. No sale price on this layer.
+- Smoke: 296 Dawn Dr, Huntsville AL 35811 → PIN 1000, appraised **$203,800**, assessed $20,400 (tax year 2026), owner WILLIAMS, GREGORY ANDREW. Jefferson Birmingham and Mobile protects green. Douglas Omaha NE re-smoked green (TOTAL_VALU $1,580,300).
+
+### Premium / scoring
+No formula change.
+
+### Original design / UI decisions
+- Soft-preview → lead unlock → full report unchanged; insurance educational. Headline Madison appraised value; disclose Alabama 10% assessment ratio.
