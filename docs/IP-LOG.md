@@ -3461,3 +3461,26 @@ No formula change.
 ### Smoke
 - Lafayette 117 SE Foster **$300k** (CAMA had matched 205 SE Foster with no sale).
 - Nassau 1857 Turtle Dunes **$950k**; 310 Sargasso **$725k** on retry after AGO address timeout.
+
+## 2026-12-16 — Neighbor-parcel rejection + Gulf/Hamilton/Franklin/Jefferson/DeSoto prior-sale
+
+### Original code
+| Path | Role |
+|------|------|
+| `src/lib/data/parcel-tax.ts` | `streetDirTypeSignature` / `streetDirTypeMismatch`: directional (N/S/E/W…) and street-type (ST/AVE/RD…) comparison, used by `situsMatchesLookupAddress` and by `queryFdorCadastralByAddress` ranking (-20) so `624 PINE ST` never resolves to `624 E PINE AVE` and `201 N 6TH AVE` never to `201 6TH AVE S`. |
+| `src/lib/data/parcel-tax.ts` | `lookupFlFdorStatewideWithHealthFallback`: a Health parcel whose situs is a different street, or blank/"0", is no longer shown as the answer — returns `unavailable` with a disclosure note (Health extracts predate new subdivisions). |
+| `src/lib/data/parcel-tax.ts` | `queryFdorCadastralByAddress` statewide path: exact-situs variants and the situs-validated LIKE now race concurrently under one deadline (was sequential, up to 170s). |
+| `src/lib/data/parcel-tax.ts` | Gulf (CO_NO 33) and Hamilton (CO_NO 34) moved from gis14 CAMA to the Health-situs + FDOR `PARCELNO` helper. |
+| `scripts/smoke-fl-fdor-thin4.mjs` | 26-case smoke across Calhoun, Gulf, Franklin, Jefferson, Liberty, Hamilton, Dixie, Gilchrist, Glades, Hendry, Hardee, DeSoto; tier `old` (on Health extract) must equal FDOR `SALE_PRC1`, tier `new` must equal it or disclose a gap. |
+
+### Data-sourcing methods
+- gis14.cama.io `*_Basemap` layers carry only the owner **mailing** address (no situs). Gulf `owner_addr LIKE '168 %DEER%'` matched an out-of-state mailing address and returned the wrong parcel (owner Lowe's Discount Liquors, $80k/2002) — CAMA is used only where a situs field exists or by envelope.
+- Health EHWATER layer id ≠ FDOR `CO_NO` and `CO_NO` differs per layer vintage: Gulf Health 21 = CO_NO 33; Hamilton Health 22 = CO_NO 34 (FDOR CO_NO 22 is Columbia — the White Springs US-441 sample belonged to Columbia, Census routed it correctly).
+- Health `PARCELNO` dashes stripped joins FDOR `PARCELNO` (Gulf `00091-000R` → `00091000R`, Franklin `03-07S-02W-…` → `0307S02W…`).
+- Health situs word order differs (`160TH LN SE` vs `SE 160th Ln`); comparison uses direction/type sets, not token order.
+
+### Smoke (2026-12-16)
+- `smoke-fl-fdor-thin4`: **26/26** — exact FDOR sales: Calhoun $181.9k, Gulf $550k/$500k/$186k, Franklin $340k/$80k/$112.5k, Jefferson $180k/$244.9k, Liberty $29k/$75.2k, Hamilton $399k/$120k, Dixie $120k/$205k, Gilchrist $120k/$440k, Glades $58.3k/$327.9k, Hendry $406.9k/$300k, Hardee $250k/$250k, DeSoto $375k. Hamilton 1926 NW 30th Pl and DeSoto 209 S Manatee are disclosed gaps (parcel absent from Health; FDOR address scan timed out).
+
+### Known upstream limit
+- On 2026-12-16 the AGO-hosted `Florida_Statewide_Cadastral` returns `Invalid query parameters` after ~55s for `CO_NO + PHY_ADDR1` scans on several bands (66, 67, 48, 29), with or without minimal `outFields`/`resultRecordCount=1`. Recent parcels missing from Health (Santa Rosa 5179 Lake End, St Lucie 3 Golf Dr, Levy 9990 NE 76 St, Franklin 620 Magnolia) therefore disclose a gap instead of a sale. They resolved on earlier runs when AGO was healthy; `PARCELNO` equality (~1s) is unaffected.

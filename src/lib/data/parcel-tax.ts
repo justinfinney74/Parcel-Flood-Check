@@ -639,6 +639,72 @@ function parseStreetParts(address: string): { num: string; name: string } | null
   return { num: m[1], name };
 }
 
+const STREET_DIR_WORDS: Record<string, string> = {
+  NORTH: "N",
+  SOUTH: "S",
+  EAST: "E",
+  WEST: "W",
+  NORTHEAST: "NE",
+  NORTHWEST: "NW",
+  SOUTHEAST: "SE",
+  SOUTHWEST: "SW",
+};
+const STREET_DIRS = new Set(["N", "S", "E", "W", "NE", "NW", "SE", "SW"]);
+const STREET_TYPE_WORDS: Record<string, string> = {
+  STREET: "ST",
+  AVENUE: "AVE",
+  ROAD: "RD",
+  DRIVE: "DR",
+  LANE: "LN",
+  COURT: "CT",
+  PLACE: "PL",
+  CIRCLE: "CIR",
+  BOULEVARD: "BLVD",
+  TERRACE: "TER",
+  TERR: "TER",
+  HIGHWAY: "HWY",
+  PARKWAY: "PKWY",
+  TRAIL: "TRL",
+  WAY: "WAY",
+  POINT: "PT",
+  LOOP: "LOOP",
+};
+const STREET_TYPES = new Set(Object.values(STREET_TYPE_WORDS));
+
+/** Directional + street-type signature of a street line, for neighbor-parcel rejection. */
+function streetDirTypeSignature(line: string): {
+  dirs: string[];
+  type: string | null;
+} {
+  const toks = line
+    .toUpperCase()
+    .replace(/[#,.]/g, " ")
+    .replace(/^\d+\s+/, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => STREET_DIR_WORDS[t] ?? STREET_TYPE_WORDS[t] ?? t);
+  const dirs = toks.filter((t) => STREET_DIRS.has(t)).sort();
+  let type: string | null = null;
+  for (let i = toks.length - 1; i >= 0; i--) {
+    if (STREET_TYPES.has(toks[i])) {
+      type = toks[i];
+      break;
+    }
+  }
+  return { dirs, type };
+}
+
+/** True when both sides state a direction/type and they disagree (e.g. 6TH AVE N vs 6TH AVE S). */
+function streetDirTypeMismatch(situs: string, address: string): boolean {
+  const a = streetDirTypeSignature(address.split(",")[0] ?? address);
+  const b = streetDirTypeSignature(situs.split(",")[0] ?? situs);
+  if (a.dirs.length && b.dirs.length && a.dirs.join() !== b.dirs.join()) {
+    return true;
+  }
+  if (a.type && b.type && a.type !== b.type) return true;
+  return false;
+}
+
 function situsMatchesLookupAddress(
   situs: string | null | undefined,
   address: string,
@@ -651,6 +717,7 @@ function situsMatchesLookupAddress(
     phy.startsWith(parts.num) ||
     phy.startsWith(parts.num.padStart(5, "0"));
   if (!houseOk) return false;
+  if (streetDirTypeMismatch(phy, address)) return false;
   const tokens = parts.name
     .split(/\s+/)
     .filter((t) => t.length > 1 && !/^(N|S|E|W|NE|NW|SE|SW)$/.test(t));
@@ -12860,6 +12927,7 @@ async function queryFdorCadastralByAddress(
   }
   url.searchParams.set("f", "json");
   const timeoutMs = opts?.timeoutMs ?? 25_000;
+  const deadline = Date.now() + timeoutMs;
   const fetchFdorWhere = async (clause: string, clauseTimeoutMs = timeoutMs) => {
     const q = new URL(queryUrl);
     q.searchParams.set("where", clause);
@@ -12886,8 +12954,10 @@ async function queryFdorCadastralByAddress(
     return json.features ?? [];
   };
 
+  const isStatewide = queryUrl.includes("/Florida_Statewide_Cadastral/");
+  const exactAttempts: Array<Promise<Record<string, unknown> | null>> = [];
   // Citrus (and some other CO_NO bands) 400 on PHY_ADDR1 LIKE; exact situs still answers.
-  if (queryUrl.includes("/Florida_Statewide_Cadastral/")) {
+  if (isStatewide) {
     const streetLine = address
       .split(",")[0]
       ?.trim()
@@ -12896,32 +12966,31 @@ async function queryFdorCadastralByAddress(
       .replace(/\s+/g, " ")
       .replace(/'/g, "''");
     if (streetLine) {
-      // Equality first. Prefix LIKE 400s on some CO_NO bands (Citrus/Okaloosa)
-      // after ~55s and burns the address timeout.
       const houseRest = streetLine.match(/^(\d+)\s+(.+)$/);
       const exactLines = [streetLine];
       if (houseRest) {
         // Some FDOR rows store a double space after the house number (Indian River).
         exactLines.push(`${houseRest[1]}  ${houseRest[2]}`);
       }
-      // One equality attempt per situs variant. Extra retries stacked 55s AGO 400s.
+      // AGO answers an equality scan in ~25s or 400s after ~55s, and sequential
+      // variants once stacked to 170s. Fire them concurrently under one deadline.
       for (const line of exactLines) {
         const exactClause = `${filterClause}PHY_ADDR1 = '${line}'`;
-        try {
-          const exactFeats = await fetchFdorWhere(exactClause, timeoutMs);
-          if (exactFeats?.length) {
-            return exactFeats[0]?.attributes ?? null;
-          }
-        } catch {
-          /* try next situs variant, then LIKE */
-        }
+        exactAttempts.push(
+          fetchFdorWhere(exactClause, Math.max(4_000, deadline - Date.now()))
+            .then((feats) => feats?.[0]?.attributes ?? null)
+            .catch(() => null),
+        );
       }
     }
   }
 
+  const rankLike = async (): Promise<Record<string, unknown> | null> => {
+  const likeBudget = isStatewide ? deadline - Date.now() : timeoutMs;
+  if (likeBudget < 4_000) return null;
   const res = await fetch(url.toString(), {
     next: { revalidate: 86400 },
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: AbortSignal.timeout(likeBudget),
   });
   if (!res.ok) return null;
   const json = (await res.json()) as {
@@ -12945,6 +13014,8 @@ async function queryFdorCadastralByAddress(
       for (const tok of parts.name.split(/\s+/).filter((t) => t.length > 1)) {
         if (phy.includes(tok.toUpperCase())) s += 3;
       }
+      // 624 PINE ST must not rank below 624 E PINE AVE (or 201 N 6TH AVE below 201 6TH AVE S).
+      if (streetDirTypeMismatch(phy, address)) s -= 20;
       const sale = num(readAttr(attrs, "SALE_PRC1")) ?? 0;
       if (sale > 100) s += 4;
       return s;
@@ -12952,6 +13023,33 @@ async function queryFdorCadastralByAddress(
     return score(b.attributes) - score(a.attributes);
   });
   return ranked[0]?.attributes ?? null;
+  };
+
+  if (!isStatewide) return rankLike();
+
+  // Statewide: first usable answer wins. A LIKE hit only counts when its situs really
+  // is the requested street (exact equality needs no such check).
+  const likeAttempt = rankLike()
+    .then((attrs) =>
+      attrs &&
+      situsMatchesLookupAddress(
+        String(readAttr(attrs, "PHY_ADDR1") ?? ""),
+        address,
+      )
+        ? attrs
+        : null,
+    )
+    .catch(() => null);
+  const attempts = [...exactAttempts, likeAttempt];
+  return new Promise<Record<string, unknown> | null>((resolve) => {
+    let pending = attempts.length;
+    for (const attempt of attempts) {
+      attempt.then((attrs) => {
+        if (attrs) resolve(attrs);
+        else if (--pending === 0) resolve(null);
+      });
+    }
+  });
 }
 
 /** FDOR statewide PARCELNO/PARCEL_ID equality — fast even when PHY_ADDR1 scans 400. */
@@ -18132,12 +18230,14 @@ async function lookupGulfFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlGis14CamaCounty({
+  // gis14 Gulf CAMA exposes only the owner mailing address (no situs), so an
+  // address LIKE matches the wrong parcel. Health situs → FDOR PARCELNO join instead.
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Gulf",
-    folderPath: "Gulf/GulfCounty_Basemap",
+    coNo: 33,
     healthLayerId: 21,
     imapUrl: "https://www.gulfpa.com/",
     imapLabel: "Gulf County Property Appraiser",
@@ -18150,12 +18250,12 @@ async function lookupHamiltonFl(
   lng: number,
   address: string,
 ): Promise<SourceResult<ParcelTaxRecord>> {
-  return lookupFlGis14CamaCounty({
+  return lookupFlFdorStatewideWithHealthFallback({
     lat,
     lng,
     address,
     county: "Hamilton",
-    folderPath: "Hamilton/HamiltonCounty_Basemap",
+    coNo: 34,
     healthLayerId: 22,
     imapUrl: "https://www.hamiltonpa.com/",
     imapLabel: "Hamilton County Property Appraiser",
@@ -18660,6 +18760,24 @@ async function lookupFlFdorStatewideWithHealthFallback(input: {
     imapLabel: input.imapLabel,
   });
   if (fdor.status === "ok") return fdor;
+  const healthSitus = health.data?.situsAddress ?? "";
+  // A Health parcel whose situs is a different street, or blank/"0", is only the
+  // nearest polygon to the geocode point (Health extracts predate new subdivisions).
+  // Disclose the gap instead of showing another parcel's owner and sale.
+  if (
+    health.status === "ok" &&
+    !healthSitusOk &&
+    parseStreetParts(input.address) != null
+  ) {
+    const nearest = /[A-Za-z]/.test(healthSitus)
+      ? ` Nearest Health parcel (${healthSitus}) was not shown.`
+      : " The nearest Health parcel has no published situs, so it was not shown.";
+    return {
+      status: "unavailable",
+      source: `${input.county} County parcels (Florida Health EHWATER + FDOR statewide)`,
+      note: `No ${input.county} County parcel matched "${input.address.split(",")[0]}" on the Health extract or FDOR statewide situs.${nearest}`,
+    };
+  }
   return health;
 }
 
